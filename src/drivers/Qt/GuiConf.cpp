@@ -468,9 +468,9 @@ void GuiConfDialog_t::styleChanged(int index)
 
 	s = styleComboBox->currentText();
 
-	QApplication::setStyle( new fceuStyle() );
-
 	g_config->setOption("SDL.GuiStyle", s.toLocal8Bit().constData() );
+
+	QApplication::setStyle( new fceuStyle() );
 }
 //----------------------------------------------------
 void GuiConfDialog_t::presetChanged(int index)
@@ -791,7 +791,7 @@ QStyle *fceuStyle::styleBase(QStyle *style) const
 	{
 		g_config->getOption("SDL.GuiStyle", &styleName );
 	}
-	if (!presetResourceBase(stylePreset()).isEmpty())
+	if (styleName.isEmpty() || !presetResourceBase(stylePreset()).isEmpty())
 	{
 		styleName = QStringLiteral("fusion");
 	}

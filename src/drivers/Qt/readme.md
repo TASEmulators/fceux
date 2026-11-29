@@ -30,6 +30,9 @@ Built-in presets need no external theme files. Changes apply immediately and
 your choice is remembered. Switching presets preserves your custom theme
 settings and selected base style.
 
+An unset base style uses Fusion, including on first launch. Base style changes
+apply immediately.
+
 The window title bar's appearance is controlled by your operating system.
 State Slots and State Recorder Timeline contents follow the video background
 color, regardless of the selected preset.
