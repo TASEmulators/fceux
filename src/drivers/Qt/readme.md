@@ -37,6 +37,16 @@ The window title bar's appearance is controlled by your operating system.
 State Slots and State Recorder Timeline contents follow the video background
 color, regardless of the selected preset.
 
+## RetroAchievements display
+
+In **Options > RetroAchievements**, separate checkboxes control achievement
+challenge and progress indicators, live leaderboard score/time overlays,
+leaderboard start, failure, and submission popups, and achievement unlock and
+game completion popups. All are on by default and changes apply immediately.
+Hiding them does not affect achievement or leaderboard tracking, score
+submissions, or the achievement-unlock sound setting. Mode, connection, and
+server-error notifications remain visible.
+
 ## Configuration and storage
 
 On Windows, macOS, and Linux, the Qt frontend checks for `fceux.cfg` before

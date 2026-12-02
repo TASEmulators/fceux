@@ -9,8 +9,12 @@
 typedef ConsoleTextOverlay T;
 
 //----------------------------------------------------------------------------
-RaOverlayIndicators::RaOverlayIndicators(void)
-	: progressItem(T::INVALID_HANDLE)
+RaOverlayIndicators::RaOverlayIndicators(bool showTrackers, bool showChallenges, bool showProgress)
+	: trackersVisible(showTrackers)
+	, challengesVisible(showChallenges)
+	, progressVisible(showProgress)
+	, progressActive(false)
+	, progressItem(T::INVALID_HANDLE)
 {
 }
 //----------------------------------------------------------------------------
@@ -40,8 +44,8 @@ void RaOverlayIndicators::showChallenge(uint32_t achievementId, const QString &t
 	{
 		it = challenges.emplace(achievementId, createItem(T::ANCHOR_BOTTOM_RIGHT, QColor(255, 200, 0))).first;
 	}
+	overlay->setVisible(it->second, challengesVisible);
 	overlay->setText(it->second, QString("Challenge: %1").arg(title));
-	overlay->setVisible(it->second, true);
 }
 //----------------------------------------------------------------------------
 void RaOverlayIndicators::hideChallenge(uint32_t achievementId)
@@ -55,6 +59,16 @@ void RaOverlayIndicators::hideChallenge(uint32_t achievementId)
 	}
 }
 //----------------------------------------------------------------------------
+void RaOverlayIndicators::setChallengesVisible(bool visible)
+{
+	challengesVisible = visible;
+
+	for (const auto &kv : challenges)
+	{
+		ConsoleTextOverlay::instance()->setVisible(kv.second, visible);
+	}
+}
+//----------------------------------------------------------------------------
 void RaOverlayIndicators::showProgress(const QString &text)
 {
 	ConsoleTextOverlay *overlay = ConsoleTextOverlay::instance();
@@ -63,8 +77,9 @@ void RaOverlayIndicators::showProgress(const QString &text)
 	{
 		progressItem = createItem(T::ANCHOR_BOTTOM_CENTER, QColor(120, 220, 255));
 	}
+	progressActive = true;
 	overlay->setText(progressItem, text);
-	overlay->setVisible(progressItem, true);
+	overlay->setVisible(progressItem, progressVisible);
 }
 //----------------------------------------------------------------------------
 void RaOverlayIndicators::hideProgress(void)
@@ -73,6 +88,17 @@ void RaOverlayIndicators::hideProgress(void)
 	{
 		ConsoleTextOverlay::instance()->destroyItem(progressItem);
 		progressItem = T::INVALID_HANDLE;
+	}
+	progressActive = false;
+}
+//----------------------------------------------------------------------------
+void RaOverlayIndicators::setProgressVisible(bool visible)
+{
+	progressVisible = visible;
+
+	if (progressItem != T::INVALID_HANDLE)
+	{
+		ConsoleTextOverlay::instance()->setVisible(progressItem, visible && progressActive);
 	}
 }
 //----------------------------------------------------------------------------
@@ -85,8 +111,8 @@ void RaOverlayIndicators::showTracker(uint32_t leaderboardId, const QString &dis
 	{
 		it = trackers.emplace(leaderboardId, createItem(T::ANCHOR_TOP_CENTER, QColor(255, 255, 255))).first;
 	}
+	overlay->setVisible(it->second, trackersVisible);
 	overlay->setText(it->second, display);
-	overlay->setVisible(it->second, true);
 }
 //----------------------------------------------------------------------------
 void RaOverlayIndicators::hideTracker(uint32_t leaderboardId)
@@ -97,6 +123,16 @@ void RaOverlayIndicators::hideTracker(uint32_t leaderboardId)
 	{
 		ConsoleTextOverlay::instance()->destroyItem(it->second);
 		trackers.erase(it);
+	}
+}
+//----------------------------------------------------------------------------
+void RaOverlayIndicators::setTrackersVisible(bool visible)
+{
+	trackersVisible = visible;
+
+	for (const auto &kv : trackers)
+	{
+		ConsoleTextOverlay::instance()->setVisible(kv.second, visible);
 	}
 }
 //----------------------------------------------------------------------------

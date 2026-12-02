@@ -44,9 +44,12 @@ class RaToastManager : public QObject
 
 	private slots:
 		void achievementUnlocked(const QString &title, const QString &description,
-			unsigned int points, const QString &badgeUrl);
-		void gameCompleted(const QString &title);
+			unsigned int points, const QString &badgeUrl, quint64 generation);
+		void gameCompleted(const QString &title, quint64 generation);
 		void notification(const QString &title, const QString &text, const QString &imageUrl);
+		void leaderboardNotification(const QString &title, const QString &text, quint64 generation);
+		void leaderboardNotificationsChanged(bool show);
+		void achievementNotificationsChanged(bool show);
 		void imageReady(const QString &url);
 
 	private:
@@ -56,6 +59,8 @@ class RaToastManager : public QObject
 			QString text;
 			QString imageUrl;
 			bool    highlight = false;
+			bool    leaderboard = false;
+			bool    achievement = false;
 		};
 
 		void enqueue(const Toast &toast);
@@ -64,6 +69,8 @@ class RaToastManager : public QObject
 		QWidget *window;
 		QPointer<RaToastWidget> current;
 		QString currentImageUrl;
+		bool currentIsLeaderboard = false;
+		bool currentIsAchievement = false;
 		QQueue<Toast> queue;
 };
 

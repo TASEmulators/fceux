@@ -141,6 +141,20 @@ class RetroAchievements : public QObject
 		// GUI thread only. Takes the emulator lock. Turning hardcore on resets the loaded game.
 		void setHardcore(bool enable);
 
+		// GUI thread only. These display preferences do not affect achievement or leaderboard tracking.
+		bool getShowChallengeIndicators(void) const { return showChallengeIndicators; }
+		bool getShowProgressIndicators(void) const { return showProgressIndicators; }
+		bool getShowLeaderboardTrackers(void) const { return showLeaderboardTrackers; }
+		bool getShowLeaderboardNotifications(void) const { return showLeaderboardNotifications; }
+		bool getShowAchievementNotifications(void) const { return showAchievementNotifications; }
+		quint64 getLeaderboardNotificationGeneration(void) const { return leaderboardNotificationGeneration; }
+		quint64 getAchievementNotificationGeneration(void) const { return achievementNotificationGeneration; }
+		void setShowChallengeIndicators(bool show);
+		void setShowProgressIndicators(bool show);
+		void setShowLeaderboardTrackers(bool show);
+		void setShowLeaderboardNotifications(bool show);
+		void setShowAchievementNotifications(bool show);
+
 		// GUI thread only. On success the user name and token (never the password) are stored in the config.
 		void loginWithPassword(const QString &user, const QString &password);
 		void logout(void);
@@ -177,8 +191,9 @@ class RetroAchievements : public QObject
 		void gameIdentified(unsigned int gameId, const QString &title);
 		void gameUnrecognized(void);
 		void achievementUnlocked(const QString &title, const QString &description,
-			unsigned int points, const QString &badgeUrl);
-		void gameCompleted(const QString &title);
+			unsigned int points, const QString &badgeUrl, quint64 generation);
+		void gameCompleted(const QString &title, quint64 generation);
+		void achievementNotificationsChanged(bool show);
 		// Emitted when the last request that rc_client started has been answered.
 		void requestsDrained(void);
 		void gameUnloaded(void);
@@ -188,7 +203,9 @@ class RetroAchievements : public QObject
 		void leaderboardStateChanged(void);
 		// The score of an attempt was accepted by the server, which can change the scores of that leaderboard.
 		void leaderboardSubmitted(unsigned int leaderboardId);
-		// Short messages for the user, such as leaderboard and connection events.
+		void leaderboardNotification(const QString &title, const QString &text, quint64 generation);
+		void leaderboardNotificationsChanged(bool show);
+		// Short messages for the user, such as mode and connection events.
 		void notification(const QString &title, const QString &text, const QString &imageUrl);
 
 	private:
@@ -255,6 +272,13 @@ class RetroAchievements : public QObject
 		bool debugLog;
 		bool hardcoreSetting;
 		bool encoreSetting;
+		bool showChallengeIndicators;
+		bool showProgressIndicators;
+		bool showLeaderboardTrackers;
+		bool showLeaderboardNotifications;
+		bool showAchievementNotifications;
+		quint64 leaderboardNotificationGeneration;
+		quint64 achievementNotificationGeneration;
 		std::atomic<bool> hardcoreActive;
 		std::atomic<bool> configSavePending;
 

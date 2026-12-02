@@ -75,6 +75,11 @@ RetroAchievementsDialog_t::RetroAchievementsDialog_t(QWidget *parent)
 	QGridLayout *grid = new QGridLayout();
 	QHBoxLayout *buttonBox = new QHBoxLayout();
 	QPushButton *closeButton = new QPushButton(tr("Close"));
+	QCheckBox *challengesCbox = new QCheckBox(tr("Show achievement challenge indicators"));
+	QCheckBox *progressCbox = new QCheckBox(tr("Show achievement progress indicators"));
+	QCheckBox *trackersCbox = new QCheckBox(tr("Show leaderboard trackers"));
+	QCheckBox *leaderboardNotificationsCbox = new QCheckBox(tr("Show leaderboard notifications"));
+	QCheckBox *achievementNotificationsCbox = new QCheckBox(tr("Show achievement notifications"));
 	std::string user;
 
 	setWindowTitle(tr("RetroAchievements"));
@@ -92,6 +97,11 @@ RetroAchievementsDialog_t::RetroAchievementsDialog_t(QWidget *parent)
 	encoreCbox->setToolTip(tr("Lets achievements you have already unlocked be earned again. "
 		"Changing it reloads the achievements of the running game."));
 	soundCbox = new QCheckBox(tr("Play a sound when an achievement is unlocked"));
+	challengesCbox->setToolTip(tr("Show the titles of achievements with an active challenge on the game screen."));
+	progressCbox->setToolTip(tr("Show temporary achievement progress text on the game screen."));
+	trackersCbox->setToolTip(tr("Show the current score or time for active leaderboard attempts on the game screen."));
+	leaderboardNotificationsCbox->setToolTip(tr("Show popups when leaderboard attempts start, fail, or are submitted."));
+	achievementNotificationsCbox->setToolTip(tr("Show popups when achievements are unlocked or the game is completed."));
 	userEdit = new QLineEdit();
 	passwordEdit = new QLineEdit();
 	userEdit->setToolTip(tr("RetroAchievements account username."));
@@ -147,6 +157,11 @@ RetroAchievementsDialog_t::RetroAchievementsDialog_t(QWidget *parent)
 	mainLayout->addWidget(encoreCbox);
 	mainLayout->addWidget(accountBox);
 	mainLayout->addWidget(soundCbox);
+	mainLayout->addWidget(challengesCbox);
+	mainLayout->addWidget(progressCbox);
+	mainLayout->addWidget(trackersCbox);
+	mainLayout->addWidget(leaderboardNotificationsCbox);
+	mainLayout->addWidget(achievementNotificationsCbox);
 	mainLayout->addLayout(buttonBox);
 	setLayout(mainLayout);
 
@@ -168,6 +183,16 @@ RetroAchievementsDialog_t::RetroAchievementsDialog_t(QWidget *parent)
 
 	RetroAchievements *ra = RetroAchievements::instance();
 
+	challengesCbox->setChecked(ra->getShowChallengeIndicators());
+	progressCbox->setChecked(ra->getShowProgressIndicators());
+	trackersCbox->setChecked(ra->getShowLeaderboardTrackers());
+	leaderboardNotificationsCbox->setChecked(ra->getShowLeaderboardNotifications());
+	achievementNotificationsCbox->setChecked(ra->getShowAchievementNotifications());
+	connect(challengesCbox, &QCheckBox::toggled, ra, &RetroAchievements::setShowChallengeIndicators);
+	connect(progressCbox, &QCheckBox::toggled, ra, &RetroAchievements::setShowProgressIndicators);
+	connect(trackersCbox, &QCheckBox::toggled, ra, &RetroAchievements::setShowLeaderboardTrackers);
+	connect(leaderboardNotificationsCbox, &QCheckBox::toggled, ra, &RetroAchievements::setShowLeaderboardNotifications);
+	connect(achievementNotificationsCbox, &QCheckBox::toggled, ra, &RetroAchievements::setShowAchievementNotifications);
 	connect(ra, &RetroAchievements::loginStateChanged, this, &RetroAchievementsDialog_t::loginStateChanged);
 	connect(ra, &RetroAchievements::loginFailed, this, &RetroAchievementsDialog_t::loginFailed);
 	connect(ra, &RetroAchievements::hardcoreChanged, this, &RetroAchievementsDialog_t::hardcoreChanged);

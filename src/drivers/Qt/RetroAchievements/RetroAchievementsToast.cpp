@@ -102,6 +102,9 @@ RaToastManager::RaToastManager(QWidget *mainWindow)
 	connect(ra, &RetroAchievements::achievementUnlocked, this, &RaToastManager::achievementUnlocked, Qt::QueuedConnection);
 	connect(ra, &RetroAchievements::gameCompleted, this, &RaToastManager::gameCompleted, Qt::QueuedConnection);
 	connect(ra, &RetroAchievements::notification, this, &RaToastManager::notification, Qt::QueuedConnection);
+	connect(ra, &RetroAchievements::leaderboardNotification, this, &RaToastManager::leaderboardNotification, Qt::QueuedConnection);
+	connect(ra, &RetroAchievements::leaderboardNotificationsChanged, this, &RaToastManager::leaderboardNotificationsChanged);
+	connect(ra, &RetroAchievements::achievementNotificationsChanged, this, &RaToastManager::achievementNotificationsChanged);
 	connect(ra->images(), &RaImageCache::imageReady, this, &RaToastManager::imageReady);
 }
 //----------------------------------------------------------------------------
@@ -110,17 +113,24 @@ RaToastManager::~RaToastManager(void)
 }
 //----------------------------------------------------------------------------
 void RaToastManager::achievementUnlocked(const QString &title, const QString &description,
-	unsigned int points, const QString &badgeUrl)
+	unsigned int points, const QString &badgeUrl, quint64 generation)
 {
-	Toast toast;
+	RetroAchievements *ra = RetroAchievements::instance();
 	bool playSound = true;
 
-	toast.title = tr("Achievement Unlocked: %1").arg(title);
-	toast.text = tr("%1 (%2 points)").arg(description).arg(points);
-	toast.imageUrl = badgeUrl;
-	toast.highlight = true;
+	if ((ra != nullptr) && ra->getShowAchievementNotifications() &&
+		(generation == ra->getAchievementNotificationGeneration()))
+	{
+		Toast toast;
 
-	enqueue(toast);
+		toast.title = tr("Achievement Unlocked: %1").arg(title);
+		toast.text = tr("%1 (%2 points)").arg(description).arg(points);
+		toast.imageUrl = badgeUrl;
+		toast.highlight = true;
+		toast.achievement = true;
+
+		enqueue(toast);
+	}
 
 	g_config->getOption("SDL.RetroAchSound", &playSound);
 
@@ -130,15 +140,22 @@ void RaToastManager::achievementUnlocked(const QString &title, const QString &de
 	}
 }
 //----------------------------------------------------------------------------
-void RaToastManager::gameCompleted(const QString &title)
+void RaToastManager::gameCompleted(const QString &title, quint64 generation)
 {
-	Toast toast;
+	RetroAchievements *ra = RetroAchievements::instance();
 
-	toast.title = tr("Game Completed");
-	toast.text = tr("All achievements for %1 have been earned.").arg(title);
-	toast.highlight = true;
+	if ((ra != nullptr) && ra->getShowAchievementNotifications() &&
+		(generation == ra->getAchievementNotificationGeneration()))
+	{
+		Toast toast;
 
-	enqueue(toast);
+		toast.title = tr("Game Completed");
+		toast.text = tr("All achievements for %1 have been earned.").arg(title);
+		toast.highlight = true;
+		toast.achievement = true;
+
+		enqueue(toast);
+	}
 }
 //----------------------------------------------------------------------------
 void RaToastManager::notification(const QString &title, const QString &text, const QString &imageUrl)
@@ -150,6 +167,75 @@ void RaToastManager::notification(const QString &title, const QString &text, con
 	toast.imageUrl = imageUrl;
 
 	enqueue(toast);
+}
+//----------------------------------------------------------------------------
+void RaToastManager::leaderboardNotification(const QString &title, const QString &text, quint64 generation)
+{
+	RetroAchievements *ra = RetroAchievements::instance();
+
+	// A notification can already be queued for delivery when the setting changes.
+	if ((ra == nullptr) || !ra->getShowLeaderboardNotifications() ||
+		(generation != ra->getLeaderboardNotificationGeneration()))
+	{
+		return;
+	}
+	Toast toast;
+	toast.title = title;
+	toast.text = text;
+	toast.leaderboard = true;
+	enqueue(toast);
+}
+//----------------------------------------------------------------------------
+void RaToastManager::leaderboardNotificationsChanged(bool show)
+{
+	if (show)
+	{
+		return;
+	}
+	for (auto it = queue.begin(); it != queue.end(); )
+	{
+		if (it->leaderboard)
+		{
+			it = queue.erase(it);
+		}
+		else
+		{
+			++it;
+		}
+	}
+	if (!current.isNull() && currentIsLeaderboard)
+	{
+		delete current.data();
+		currentImageUrl.clear();
+		currentIsLeaderboard = false;
+		showNext();
+	}
+}
+//----------------------------------------------------------------------------
+void RaToastManager::achievementNotificationsChanged(bool show)
+{
+	if (show)
+	{
+		return;
+	}
+	for (auto it = queue.begin(); it != queue.end(); )
+	{
+		if (it->achievement)
+		{
+			it = queue.erase(it);
+		}
+		else
+		{
+			++it;
+		}
+	}
+	if (!current.isNull() && currentIsAchievement)
+	{
+		delete current.data();
+		currentImageUrl.clear();
+		currentIsAchievement = false;
+		showNext();
+	}
 }
 //----------------------------------------------------------------------------
 void RaToastManager::enqueue(const Toast &toast)
@@ -176,6 +262,8 @@ void RaToastManager::showNext(void)
 
 	current = widget;
 	currentImageUrl = toast.imageUrl;
+	currentIsLeaderboard = toast.leaderboard;
+	currentIsAchievement = toast.achievement;
 
 	if (ra != nullptr)
 	{

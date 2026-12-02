@@ -954,6 +954,11 @@ InitConfig()
 	config->addOption("SDL.RetroAchUser", "");
 	config->addOption("SDL.RetroAchToken", "");
 	config->addOption("SDL.RetroAchSound", 1);
+	config->addOption("SDL.RetroAchShowChallengeIndicators", 1);
+	config->addOption("SDL.RetroAchShowProgressIndicators", 1);
+	config->addOption("SDL.RetroAchShowLeaderboardTrackers", 1);
+	config->addOption("SDL.RetroAchShowLeaderboardNotifications", 1);
+	config->addOption("SDL.RetroAchShowAchievementNotifications", 1);
 	// Hardcore is on unless the user turned it off. It only takes effect while RetroAchievements is enabled.
 	config->addOption("SDL.RetroAchHardcore", 1);
 	config->addOption("SDL.RetroAchEncore", 0);

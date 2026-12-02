@@ -47,6 +47,11 @@ static const char *cfgToken  = "SDL.RetroAchToken";
 static const char *cfgDebug  = "SDL.RetroAchDebug";
 static const char *cfgHardcore = "SDL.RetroAchHardcore";
 static const char *cfgEncore = "SDL.RetroAchEncore";
+static const char *cfgShowChallengeIndicators = "SDL.RetroAchShowChallengeIndicators";
+static const char *cfgShowProgressIndicators = "SDL.RetroAchShowProgressIndicators";
+static const char *cfgShowLeaderboardTrackers = "SDL.RetroAchShowLeaderboardTrackers";
+static const char *cfgShowLeaderboardNotifications = "SDL.RetroAchShowLeaderboardNotifications";
+static const char *cfgShowAchievementNotifications = "SDL.RetroAchShowAchievementNotifications";
 static const char *resultsFileName = "retroachievements_leaderboards";
 static const QString gameGroupPrefix = QStringLiteral("Game_");
 
@@ -115,6 +120,13 @@ RetroAchievements::RetroAchievements(void)
 	, debugLog(false)
 	, hardcoreSetting(true)
 	, encoreSetting(false)
+	, showChallengeIndicators(true)
+	, showProgressIndicators(true)
+	, showLeaderboardTrackers(true)
+	, showLeaderboardNotifications(true)
+	, showAchievementNotifications(true)
+	, leaderboardNotificationGeneration(0)
+	, achievementNotificationGeneration(0)
 	, hardcoreActive(false)
 	, configSavePending(false)
 	, generation(0)
@@ -138,6 +150,11 @@ RetroAchievements::RetroAchievements(void)
 	g_config->getOption(cfgDebug, &debugLog);
 	g_config->getOption(cfgHardcore, &hardcoreSetting);
 	g_config->getOption(cfgEncore, &encoreSetting);
+	g_config->getOption(cfgShowChallengeIndicators, &showChallengeIndicators);
+	g_config->getOption(cfgShowProgressIndicators, &showProgressIndicators);
+	g_config->getOption(cfgShowLeaderboardTrackers, &showLeaderboardTrackers);
+	g_config->getOption(cfgShowLeaderboardNotifications, &showLeaderboardNotifications);
+	g_config->getOption(cfgShowAchievementNotifications, &showAchievementNotifications);
 
 	loadResults();
 
@@ -252,7 +269,8 @@ void RetroAchievements::initClient(void)
 	FCEU_printf("RetroAchievements: user agent: %s\n", userAgent.constData());
 
 	imageCache->setUserAgent(userAgent);
-	indicators.reset(new RaOverlayIndicators());
+	indicators.reset(new RaOverlayIndicators(showLeaderboardTrackers, showChallengeIndicators,
+		showProgressIndicators));
 
 	idleTimer.start();
 
@@ -455,6 +473,81 @@ void RetroAchievements::setHardcore(bool enable)
 	hardcoreSetting = enable;
 
 	refreshHardcore();
+}
+//----------------------------------------------------------------------------
+void RetroAchievements::setShowChallengeIndicators(bool show)
+{
+	FCEU_WRAPPER_SCOPED_LOCK();
+
+	showChallengeIndicators = show;
+	g_config->setOption(cfgShowChallengeIndicators, show ? 1 : 0);
+	saveConfigLater();
+
+	if (indicators)
+	{
+		indicators->setChallengesVisible(show);
+	}
+}
+//----------------------------------------------------------------------------
+void RetroAchievements::setShowProgressIndicators(bool show)
+{
+	FCEU_WRAPPER_SCOPED_LOCK();
+
+	showProgressIndicators = show;
+	g_config->setOption(cfgShowProgressIndicators, show ? 1 : 0);
+	saveConfigLater();
+
+	if (indicators)
+	{
+		indicators->setProgressVisible(show);
+	}
+}
+//----------------------------------------------------------------------------
+void RetroAchievements::setShowLeaderboardTrackers(bool show)
+{
+	FCEU_WRAPPER_SCOPED_LOCK();
+
+	showLeaderboardTrackers = show;
+	g_config->setOption(cfgShowLeaderboardTrackers, show ? 1 : 0);
+	saveConfigLater();
+
+	if (indicators)
+	{
+		indicators->setTrackersVisible(show);
+	}
+}
+//----------------------------------------------------------------------------
+void RetroAchievements::setShowLeaderboardNotifications(bool show)
+{
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+
+		showLeaderboardNotifications = show;
+		if (!show)
+		{
+			// Invalidate notifications already queued to the GUI, even if they arrive after re-enabling.
+			++leaderboardNotificationGeneration;
+		}
+		g_config->setOption(cfgShowLeaderboardNotifications, show ? 1 : 0);
+		saveConfigLater();
+	}
+	emit leaderboardNotificationsChanged(show);
+}
+//----------------------------------------------------------------------------
+void RetroAchievements::setShowAchievementNotifications(bool show)
+{
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+
+		showAchievementNotifications = show;
+		if (!show)
+		{
+			++achievementNotificationGeneration;
+		}
+		g_config->setOption(cfgShowAchievementNotifications, show ? 1 : 0);
+		saveConfigLater();
+	}
+	emit achievementNotificationsChanged(show);
 }
 //----------------------------------------------------------------------------
 void RetroAchievements::requestAnswered(void)
@@ -1169,7 +1262,8 @@ void RC_CCONV RetroAchievements::eventHandler(const rc_client_event_t *event, rc
 				ach->title, ach->points, ach->description);
 
 			emit self->achievementUnlocked(QString::fromUtf8(ach->title), QString::fromUtf8(ach->description),
-				ach->points, QString::fromUtf8(ach->badge_url ? ach->badge_url : ""));
+				ach->points, QString::fromUtf8(ach->badge_url ? ach->badge_url : ""),
+				self->achievementNotificationGeneration);
 		}
 		break;
 		case RC_CLIENT_EVENT_GAME_COMPLETED:
@@ -1178,7 +1272,7 @@ void RC_CCONV RetroAchievements::eventHandler(const rc_client_event_t *event, rc
 
 			FCEU_printf("RetroAchievements: all achievements for '%s' have been earned.\n", game->title);
 
-			emit self->gameCompleted(QString::fromUtf8(game->title));
+			emit self->gameCompleted(QString::fromUtf8(game->title), self->achievementNotificationGeneration);
 		}
 		break;
 		case RC_CLIENT_EVENT_ACHIEVEMENT_CHALLENGE_INDICATOR_SHOW:
@@ -1206,13 +1300,21 @@ void RC_CCONV RetroAchievements::eventHandler(const rc_client_event_t *event, rc
 		case RC_CLIENT_EVENT_LEADERBOARD_STARTED:
 			FCEU_printf("RetroAchievements: leaderboard attempt started: %s\n", event->leaderboard->title);
 
-			emit self->notification(tr("Leaderboard Attempt Started"), QString::fromUtf8(event->leaderboard->title), QString());
+			if (self->showLeaderboardNotifications)
+			{
+				emit self->leaderboardNotification(tr("Leaderboard Attempt Started"),
+					QString::fromUtf8(event->leaderboard->title), self->leaderboardNotificationGeneration);
+			}
 			emit self->leaderboardStateChanged();
 		break;
 		case RC_CLIENT_EVENT_LEADERBOARD_FAILED:
 			FCEU_printf("RetroAchievements: leaderboard attempt failed: %s\n", event->leaderboard->title);
 
-			emit self->notification(tr("Leaderboard Attempt Failed"), QString::fromUtf8(event->leaderboard->title), QString());
+			if (self->showLeaderboardNotifications)
+			{
+				emit self->leaderboardNotification(tr("Leaderboard Attempt Failed"),
+					QString::fromUtf8(event->leaderboard->title), self->leaderboardNotificationGeneration);
+			}
 			emit self->leaderboardStateChanged();
 		break;
 		case RC_CLIENT_EVENT_LEADERBOARD_SUBMITTED:
@@ -1243,13 +1345,17 @@ void RC_CCONV RetroAchievements::eventHandler(const rc_client_event_t *event, rc
 		case RC_CLIENT_EVENT_LEADERBOARD_SCOREBOARD:
 		{
 			const rc_client_leaderboard_scoreboard_t *board = event->leaderboard_scoreboard;
-			const rc_client_leaderboard_t *info = rc_client_get_leaderboard_info(client, board->leaderboard_id);
 
-			emit self->notification(tr("Leaderboard Score Submitted"),
-				tr("%1\nScore: %2, rank %3 of %4")
-					.arg(info ? QString::fromUtf8(info->title) : QString())
-					.arg(QString::fromUtf8(board->submitted_score)).arg(board->new_rank).arg(board->num_entries),
-				QString());
+			if (self->showLeaderboardNotifications)
+			{
+				const rc_client_leaderboard_t *info = rc_client_get_leaderboard_info(client, board->leaderboard_id);
+
+				emit self->leaderboardNotification(tr("Leaderboard Score Submitted"),
+					tr("%1\nScore: %2, rank %3 of %4")
+						.arg(info ? QString::fromUtf8(info->title) : QString())
+						.arg(QString::fromUtf8(board->submitted_score)).arg(board->new_rank).arg(board->num_entries),
+					self->leaderboardNotificationGeneration);
+			}
 
 			emit self->leaderboardSubmitted(board->leaderboard_id);
 		}
