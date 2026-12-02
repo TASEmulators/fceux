@@ -118,8 +118,18 @@ static int s_sponge = 0;
 
 void FCEUD_VideoChanged(void)
 {
-	int buf;
-	g_config->getOption("SDL.PAL", &buf);
+	if (FCEU_HardcoreActive())
+	{
+		// SDL.PAL is the saved preference, not the region enforced by hardcore.
+		return;
+	}
+
+	int buf = 0;
+	if (g_config->getOption("SDL.PAL", &buf) != 0)
+	{
+		FCEU_PrintError("Could not read the configured video region.\n");
+		return;
+	}
 	if(buf == 1)
 		PAL = 1;
 	else

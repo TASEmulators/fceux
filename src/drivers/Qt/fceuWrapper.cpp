@@ -137,6 +137,8 @@ static bool scopedPauseOwned = false;
 unsigned int emulatorCycleCount = 0;
 double emulatorMeasuredFps = 0.0;
 static int archiveFileLoadIndex = -1;
+// Region the loaded game was detected as (0 = NTSC, 1 = PAL), before any user selection is applied.
+static int gameDetectedRegion = 0;
 
 FCEU::mutex consoleWin_t::emulatorMutex;
 FCEU::mutex consoleWin_t::videoBufferMutex;
@@ -347,6 +349,36 @@ static void acquireScopedPause(void)
 	}
 }
 
+int fceuWrapperRegionForGame(void)
+{
+	// Hardcore mode always runs the game in its own region, so the timing cannot be changed.
+	if ( FCEU_HardcoreActive() )
+	{
+		return gameDetectedRegion;
+	}
+	int region = 0, autoDetectPAL = 1;
+	if ( g_config->getOption("SDL.PAL", &region) != 0 )
+	{
+		FCEU_PrintError("Could not read the configured video region.\n");
+	}
+	if ( g_config->getOption("SDL.AutoDetectPAL", &autoDetectPAL) != 0 )
+	{
+		FCEU_PrintError("Could not read the automatic video region setting.\n");
+	}
+
+	if ( !autoDetectPAL )
+	{
+		// Without auto detection the region selection is used for every game.
+		return region;
+	}
+	if ( (region == 2) && (gameDetectedRegion == 0) )
+	{
+		// With Dendy selected, NTSC games run as Dendy and PAL games as PAL.
+		return 2;
+	}
+	return gameDetectedRegion;
+}
+
 /**
  * Loads a game, given a full path/filename.  The driver code must be
  * initialized after the game is loaded, because the emulator code
@@ -356,7 +388,7 @@ static void acquireScopedPause(void)
 int LoadGame(const char *path, bool silent, bool netPlayRequested)
 {
 	std::string fullpath;
-	int gg_enabled, autoLoadDebug, autoOpenDebugger, autoInputPreset;
+	int gg_enabled = 0, autoLoadDebug = 1, autoOpenDebugger = 0, autoInputPreset = 0;
 
 	// Check if this application instance has joined a net play session, 
 	// NetPlay clients can only load ROMs retrieved from the host server.
@@ -403,6 +435,7 @@ int LoadGame(const char *path, bool silent, bool netPlayRequested)
 	if(!FCEUI_LoadGame(fullpath.c_str(), 1, silent)) {
 		return 0;
 	}
+	gameDetectedRegion = FCEUI_GetCurrentVidSystem(nullptr, nullptr);
 
 	if ( consoleWindow )
 	{
@@ -431,7 +464,7 @@ int LoadGame(const char *path, bool silent, bool netPlayRequested)
 
 	CDLoggerROMChanged();
 
-	int state_to_load;
+	int state_to_load = INVALID_STATE;
 	g_config->getOption("SDL.AutoLoadState", &state_to_load);
 	if (state_to_load >= 0 && state_to_load < 10){
 	    FCEUI_SelectState(state_to_load, 0);
@@ -454,42 +487,21 @@ int LoadGame(const char *path, bool silent, bool netPlayRequested)
 	}
 	
 	// set pal/ntsc
-	int id, region, autoDetectPAL;
-	g_config->getOption("SDL.PAL", &region);
-	g_config->getOption("SDL.AutoDetectPAL", &autoDetectPAL);
-
-	if ( autoDetectPAL )
+	int region = 0, autoDetectPAL = 1;
+	if ( g_config->getOption("SDL.AutoDetectPAL", &autoDetectPAL) != 0 )
 	{
-		id = FCEUI_GetCurrentVidSystem(NULL, NULL);
+		FCEU_PrintError("Could not read the automatic video region setting.\n");
+	}
 
-		if ( region == 2 )
-		{	// Dendy mode:
-			//   Run PAL Games as PAL
-			//   Run NTSC Games as Dendy
-			if ( id == 1 )
-			{
-				g_config->setOption("SDL.PAL", id);
-				FCEUI_SetRegion(id);
-			}
-			else
-			{
-				FCEUI_SetRegion(region);
-			}
-		}
-		else
-		{	// Run NTSC games as NTSC and PAL games as PAL
-			g_config->setOption("SDL.PAL", id);
-			FCEUI_SetRegion(id);
-		}
-	}
-	else
+	region = fceuWrapperRegionForGame();
+
+	// Auto detection makes the detected region the new selection, except for Dendy which is kept.
+	// The region forced by hardcore mode does not replace the user's selection.
+	if ( autoDetectPAL && (region != 2) && !FCEU_HardcoreActive() )
 	{
-		// If not Auto-detection of region,
-		// Strictly enforce region GUI selection
-		// Does not matter what type of game is 
-		// loaded, the current region selection is used 
-		FCEUI_SetRegion(region);
+		g_config->setOption("SDL.PAL", region);
 	}
+	FCEUI_SetRegion(region);
 
 	// Always re-calculate video dimensions after setting region.
 	CalcVideoDimensions();
@@ -500,6 +512,7 @@ int LoadGame(const char *path, bool silent, bool netPlayRequested)
 		consoleWindow->videoReset();
 	}
 
+	int id = 0;
 	g_config->getOption("SDL.SwapDuty", &id);
 	swapDuty = id;
 	

@@ -35,8 +35,9 @@
 #include "Qt/main.h"
 #include "Qt/throttle.h"
 #include "Qt/config.h"
-
+#include "Qt/fceuWrapper.h"
 #include "fceu.h"
+#include "driver.h"
 #include "ppu.h"
 #include "video.h"
 #include "../common/cheat.h"
@@ -1299,8 +1300,8 @@ InitConfig()
 void
 UpdateEMUCore(Config *config)
 {
-	int ntsccol, ntsctint, ntschue, flag, region;
-	int startNTSC, endNTSC, startPAL, endPAL;
+	int ntsccol = 0, ntsctint = 56, ntschue = 72, flag = 0, region = 0;
+	int startNTSC = 8, endNTSC = 231, startPAL = 0, endPAL = 239;
 	std::string cpalette;
 
 	config->getOption("SDL.NTSCpalette", &ntsccol);
@@ -1331,7 +1332,14 @@ UpdateEMUCore(Config *config)
 	config->getOption("SDL.ShowGuiMessages"     , &vidGuiMsgEna           );
 	config->getOption("SDL.FrameAdvanceDelay"   , &frameAdvance_Delay     );
 
-	config->getOption("SDL.PAL", &region);
+	if ( config->getOption("SDL.PAL", &region) != 0 )
+	{
+		FCEU_PrintError("Could not read the configured video region.\n");
+	}
+	if ( (GameInfo != nullptr) && FCEU_HardcoreActive() )
+	{
+		region = fceuWrapperRegionForGame();
+	}
 	FCEUI_SetRegion(region);
 
 	config->getOption("SDL.GameGenie", &flag);

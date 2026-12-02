@@ -75,6 +75,9 @@ class ConsoleVideoConfDialog_t : public QDialog
 		QLineEdit      *vpSizeReadout;
 		QLineEdit      *scrRateReadout;
 
+		QString        regionToolTip;
+		QString        autoRegionToolTip;
+
 		void  setCheckBoxFromProperty( QCheckBox *cbx, const char *property );
 		void  setComboBoxFromProperty( QComboBox *cbx, const char *property );
 		void  setComboBoxFromValue( QComboBox *cbx, int pval );
@@ -90,6 +93,7 @@ class ConsoleVideoConfDialog_t : public QDialog
 
 	private slots:
 		void  periodicUpdate(void);
+		void  updateHardcoreControls(void);
 		void  autoRegionChanged( bool value );
 		void  openGL_linearFilterChanged( bool value );
 		void  autoScaleChanged( bool value );

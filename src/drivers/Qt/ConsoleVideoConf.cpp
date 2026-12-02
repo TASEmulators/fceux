@@ -27,6 +27,7 @@
 #include "../../fceu.h"
 #include "../../input.h"
 #include "../../video.h"
+#include "../../driver.h"
 #include "Qt/main.h"
 #include "Qt/dface.h"
 #include "Qt/config.h"
@@ -37,6 +38,9 @@
 #include "Qt/ConsoleVideoConf.h"
 #include "Qt/ConsoleViewerInterface.h"
 #include "Qt/nes_shm.h"
+#ifdef FCEUX_HAS_RETRO_ACHIEVEMENTS
+#include "Qt/RetroAchievements/RetroAchievements.h"
+#endif
 
 #if defined(WIN32) && (QT_VERSION_MAJOR < 6)
 #include <QtPlatformHeaders/QWindowsWindowFunctions>
@@ -631,6 +635,15 @@ ConsoleVideoConfDialog_t::ConsoleVideoConfDialog_t(QWidget *parent)
 
 	setupToolTips();
 
+#ifdef FCEUX_HAS_RETRO_ACHIEVEMENTS
+	if ( RetroAchievements::instance() != nullptr )
+	{
+		connect( RetroAchievements::instance(), &RetroAchievements::hardcoreChanged,
+			this, &ConsoleVideoConfDialog_t::updateHardcoreControls );
+	}
+#endif
+	updateHardcoreControls();
+
 	updateReadouts();
 
 	updateTimer  = new QTimer( this );
@@ -667,6 +680,9 @@ void ConsoleVideoConfDialog_t::setupToolTips(void)
 
 	autoRegion->setToolTip( tr("Choose NTSC or PAL from the game when it is loaded, instead of always using the selected Region.\n"
 		"With Dendy selected, PAL games still run as PAL and NTSC games run as Dendy.") );
+
+	regionToolTip     = regionSelect->toolTip();
+	autoRegionToolTip = autoRegion->toolTip();
 
 	new_PPU_ena->setToolTip( tr("Use the newer and more accurate PPU emulation. It is slower and is needed by a few games.\n"
 		"The new PPU does not support overclocking, so overclocking is turned off when this is enabled.") );
@@ -974,6 +990,19 @@ void ConsoleVideoConfDialog_t::autoScaleChanged( bool value )
 }
 
 //----------------------------------------------------
+void ConsoleVideoConfDialog_t::updateHardcoreControls(void)
+{
+	const bool hardcore = FCEU_HardcoreActive();
+	const QString hardcoreTip = tr("The region cannot be changed in RetroAchievements hardcore mode. "
+		"The game runs in its own region, NTSC or PAL.");
+
+	regionSelect->setEnabled( !hardcore );
+	autoRegion->setEnabled( !hardcore );
+
+	regionSelect->setToolTip( hardcore ? hardcoreTip : regionToolTip );
+	autoRegion->setToolTip( hardcore ? hardcoreTip : autoRegionToolTip );
+}
+//----------------------------------------------------
 void ConsoleVideoConfDialog_t::autoRegionChanged( bool value )
 {
 	//printf("Value:%i \n", value );
@@ -1195,6 +1224,12 @@ void ConsoleVideoConfDialog_t::regionChanged(int index)
 	int actRegion = FCEUI_GetRegion();
 	//printf("Region: %i : %i \n", index, regionSelect->itemData(index).toInt() );
 
+	// Only the periodic update can change the selection in hardcore mode, to show the region of the game.
+	// That region must not replace the user's selection.
+	if ( FCEU_HardcoreActive() )
+	{
+		return;
+	}
 	region = regionSelect->itemData(index).toInt();
 
 	g_config->setOption ("SDL.PAL", region);

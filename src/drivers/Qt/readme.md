@@ -149,13 +149,17 @@ ctest --test-dir build-gui-tests --output-on-failure
 
 `FCEUX_TEST_ROM_DIR` may instead be set in the environment when running CTest.
 ROM files are read in place and must not be copied into this repository. If the
-directory is unset, the CTest scenarios are skipped. The manifest checks each
-ROM's SHA-256 so a different external ROM revision is not tested accidentally.
+directory is unset, the ROM-dependent CTest scenarios are skipped. The manifest
+checks each ROM's SHA-256 so a different external ROM revision is not tested
+accidentally.
 `gui_blargg_rom_suite` runs 27 deterministic CPU, PPU, APU, and mapper tests
 that report through Blargg's `$DE $B0 $61` memory protocol. Interactive,
 audible-only, visual-only, and documented timing-sensitive tests are excluded
 rather than given guessed pass criteria. A missing ROM or checksum mismatch
 fails the suite with the affected path.
+
+With RetroAchievements enabled, `gui_hardcore_region` tests region enforcement
+using generated ROMs and does not require `FCEUX_TEST_ROM_DIR`.
 
 Run just the ROM suite with:
 
@@ -233,6 +237,10 @@ boundaries while test mode is active. `frame.screenshot` returns a base64 PNG
 at 256x240, colorized with the active FCEUX palette.
 `emu.reset` performs a soft reset of the loaded ROM; the suite uses it for test
 ROMs that request a delayed reset between subtests.
+`emu.setRegion` requests a region (0 NTSC, 1 PAL, or 2 Dendy); `emu.getRegion`
+reports the active timing and saved settings. `emu.updateConfig` reapplies the
+core configuration. In RetroAchievements builds, `ra.setHardcore` toggles
+Hardcore mode when the service is enabled.
 `app.quit` replies `{"quitting": true}` and then shuts FCEUX down through the
 same path as File > Quit. The runners use it at the end of every run and only
 fall back to SIGTERM/SIGKILL if FCEUX has not exited within 10 seconds.

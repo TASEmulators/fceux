@@ -49,6 +49,9 @@ int  fceuWrapperSoftReset(void);
 int  fceuWrapperHardReset(void);
 int  fceuWrapperTogglePause(void);
 bool fceuWrapperGameLoaded(void);
+// Region the loaded game must run in (0 = NTSC, 1 = PAL, 2 = Dendy), from the region
+// settings, or the game's own region when hardcore mode is active.
+int  fceuWrapperRegionForGame(void);
 void fceuWrapperRequestAppExit(void);
 void fceuWrapperClearArchiveFileLoadIndex(void);
 void fceuWrapperSetArchiveFileLoadIndex(int idx);

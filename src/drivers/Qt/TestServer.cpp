@@ -17,6 +17,9 @@
 #include "Qt/ConsoleWindow.h"
 #include "Qt/fceuWrapper.h"
 #include "Qt/input.h"
+#ifdef FCEUX_HAS_RETRO_ACHIEVEMENTS
+#include "Qt/RetroAchievements/RetroAchievements.h"
+#endif
 #include "../../debug.h"
 #include "../../driver.h"
 #include "../../git.h"
@@ -345,6 +348,96 @@ void TestServer::handleRequest(QTcpSocket *socket, const QByteArray &line)
 			result = reset;
 		}
 	}
+	else if (method == QStringLiteral("emu.setRegion"))
+	{
+		int region = 0;
+		if (!getInteger(params, QStringLiteral("region"), 0, 2, region))
+		{
+			errorMessage = QStringLiteral("region must be 0 (NTSC), 1 (PAL), or 2 (Dendy)");
+		}
+		else if (consoleWindow == nullptr)
+		{
+			errorCode = -32016;
+			errorMessage = QStringLiteral("Main window is not available");
+		}
+		else
+		{
+			const char *regionSlots[] = {"setRegionNTSC", "setRegionPAL", "setRegionDendy"};
+			if (!QMetaObject::invokeMethod(consoleWindow, regionSlots[region], Qt::DirectConnection))
+			{
+				errorCode = -32016;
+				errorMessage = QStringLiteral("Region action is not available");
+			}
+			else
+			{
+				QJsonObject selected;
+				selected.insert(QStringLiteral("requested"), region);
+				result = selected;
+			}
+		}
+	}
+	else if (method == QStringLiteral("emu.getRegion"))
+	{
+		if (!fceuWrapperGameLoaded())
+		{
+			errorCode = -32011;
+			errorMessage = QStringLiteral("No ROM is loaded");
+		}
+		else
+		{
+			int configuredRegion = 0;
+			int autoDetect = 1;
+			FCEU_WRAPPER_SCOPED_LOCK();
+			if (g_config->getOption("SDL.PAL", &configuredRegion) != 0 ||
+				g_config->getOption("SDL.AutoDetectPAL", &autoDetect) != 0)
+			{
+				errorCode = -32016;
+				errorMessage = QStringLiteral("Could not read region settings");
+			}
+			else
+			{
+				QJsonObject region;
+				region.insert(QStringLiteral("selected"), FCEUI_GetRegion());
+				region.insert(QStringLiteral("pal"), FCEUI_GetCurrentVidSystem(nullptr, nullptr) != 0);
+				region.insert(QStringLiteral("fps"), FCEUI_GetDesiredFPS() / 16777216.0);
+				region.insert(QStringLiteral("configured"), configuredRegion);
+				region.insert(QStringLiteral("autoDetect"), autoDetect != 0);
+				region.insert(QStringLiteral("hardcore"), FCEU_HardcoreActive());
+				result = region;
+			}
+		}
+	}
+	else if (method == QStringLiteral("emu.updateConfig"))
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+		UpdateEMUCore(g_config);
+		QJsonObject updated;
+		updated.insert(QStringLiteral("updated"), true);
+		result = updated;
+	}
+#ifdef FCEUX_HAS_RETRO_ACHIEVEMENTS
+	else if (method == QStringLiteral("ra.setHardcore"))
+	{
+		const QJsonValue enabled = params.value(QStringLiteral("enabled"));
+		RetroAchievements *ra = RetroAchievements::instance();
+		if (!enabled.isBool())
+		{
+			errorMessage = QStringLiteral("enabled must be a boolean");
+		}
+		else if (ra == nullptr || !ra->isEnabled())
+		{
+			errorCode = -32016;
+			errorMessage = QStringLiteral("RetroAchievements is not enabled");
+		}
+		else
+		{
+			ra->setHardcore(enabled.toBool());
+			QJsonObject hardcore;
+			hardcore.insert(QStringLiteral("enabled"), FCEU_HardcoreActive());
+			result = hardcore;
+		}
+	}
+#endif
 	else if (method == QStringLiteral("mem.read"))
 	{
 		int address = 0;

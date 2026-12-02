@@ -2688,6 +2688,34 @@ void consoleWin_t::onHardcoreChanged(bool active)
 	{
 		act->setEnabled( !active );
 	}
+	// Hardcore mode runs the game in its own region, the selection only applies again outside of it.
+	for ( QAction *act : region )
+	{
+		act->setEnabled( !active );
+	}
+	if ( GameInfo != nullptr )
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+		int gameRegion = FCEUI_GetRegion();
+		bool haveRegion = true;
+
+		if ( active )
+		{
+			gameRegion = fceuWrapperRegionForGame();
+		}
+		else if ( g_config->getOption("SDL.PAL", &gameRegion) != 0 )
+		{
+			FCEU_PrintError("Could not restore the configured video region.\n");
+			haveRegion = false;
+		}
+
+		const bool changed = FCEUI_GetRegion() != gameRegion;
+		// The displayed region can match even when the core timing does not.
+		if ( haveRegion && (active || changed) )
+		{
+			FCEUI_SetRegion( gameRegion, changed );
+		}
+	}
 
 	netPlayMenu->setEnabled( !active );
 	onNetPlayChange();
@@ -4561,6 +4589,10 @@ void consoleWin_t::setRegion(int region)
 {
 	int currentRegion;
 
+	if ( hardcoreBlocked() )
+	{
+		return;
+	}
 	g_config->setOption ("SDL.PAL", region);
 	g_config->save ();
 
