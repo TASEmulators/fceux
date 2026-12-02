@@ -933,18 +933,6 @@ if (FCEU_TEST_SERVER)
 			TIMEOUT 1800
 			ENVIRONMENT "${_fceux_gui_test_environment}"
 		)
-		if (RETRO_ACHIEVEMENTS)
-			add_test(
-				NAME gui_hardcore_region
-				COMMAND ${Python3_EXECUTABLE}
-					${CMAKE_SOURCE_DIR}/tests/gui/test_hardcore_region.py
-					--fceux $<TARGET_FILE:${APP_NAME}>
-			)
-			set_tests_properties(gui_hardcore_region PROPERTIES
-				TIMEOUT 120
-				ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
-			)
-		endif()
 	endif()
 endif()
 

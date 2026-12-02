@@ -168,9 +168,6 @@ audible-only, visual-only, and documented timing-sensitive tests are excluded
 rather than given guessed pass criteria. A missing ROM or checksum mismatch
 fails the suite with the affected path.
 
-With RetroAchievements enabled, `gui_hardcore_region` tests region enforcement
-using generated ROMs and does not require `FCEUX_TEST_ROM_DIR`.
-
 Run just the ROM suite with:
 
 ```sh
