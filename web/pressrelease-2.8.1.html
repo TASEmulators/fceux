@@ -1,0 +1,84 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml">
+
+<head>
+<meta content="text/html; charset=utf-8" http-equiv="Content-Type" />
+<link href="fceux.css" rel="stylesheet" type="text/css" />
+<title>Press Release 2.8.1</title>
+</head>
+
+<body>
+<div id="masthead">
+	<span class="largerfont">FCEUX<br/></span>The all in one NES/Famicom/Dendy Emulator
+</div>
+<div id="top_nav">
+  <a href="home.html">Home</a>
+  <a href="download.html">Download</a>
+  <a href="documentation.html">Documentation</a>
+  <a href="version.html">Versions</a>
+  <a href="contact.html">Contact</a>
+  <a href="links.html">Links</a>
+</div>
+<div id="container">
+	<div id="left_col">
+		<script async="async" src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"></script>
+		<ins class="adsbygoogle"
+			style="display:inline-block;width:180px;height:150px"
+			data-ad-client="ca-pub-0764229755985190"
+			data-ad-slot="7648866201"></ins>
+		<script type="text/javascript">
+			(adsbygoogle = window.adsbygoogle || []).push({});
+		</script>
+		<script async="async" src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"></script>
+		<ins class="adsbygoogle"
+			style="display:inline-block;width:180px;height:150px"
+			data-ad-client="ca-pub-0764229755985190"
+			data-ad-slot="7648866201"></ins>
+		<script type="text/javascript">
+			(adsbygoogle = window.adsbygoogle || []).push({});
+		</script>
+	</div>
+	<div id="page_content">
+		<h1>FCEUX 2.8.1 Maintenance Release</h1>
+		<p>
+			FCEUX 2.8.1 is a maintenance update to <a href="pressrelease-2.8.0.html">2.8.0</a>.
+			It fixes ROM loading and IPS patch handling and refines RetroAchievements and the Qt interface.
+		</p>
+
+		<h2>Common</h2>
+		<ul>
+			<li>Fixed ROMs containing embedded archive data being mistaken for archives.</li>
+			<li>Fixed a security issue: a buffer overflow when applying malformed IPS patches (#863).</li>
+		</ul>
+
+		<h2>Qt/SDL</h2>
+		<h3>RetroAchievements</h3>
+		<ul>
+			<li>Added separate visibility controls for challenge indicators, progress indicators, leaderboard trackers, leaderboard notifications, and achievement notifications. The achievement setting covers both unlock and game-completion popups.</li>
+			<li>Hardcore mode now applies the ROM's detected NTSC or PAL timing and disables manual region controls while active.</li>
+		</ul>
+
+		<h3>User Interface</h3>
+		<ul>
+			<li>With <strong>Pause On Menu Access</strong> enabled, opening a menu or ROM browser pauses emulation without overriding an existing pause or a manual pause or resume. The option is enabled by default for new configurations.</li>
+			<li>Qt now defaults to Fusion when no style is configured, fixing unreadable menus in Windows dark mode. Style changes take effect immediately (#864).</li>
+			<li>Fixed a memory leak when handling SDL controller mappings.</li>
+			<li>The About window now reports the build type, build date, compiler, C++ standard, and any enabled sanitizers.</li>
+		</ul>
+
+		<h3>Developer Testing</h3>
+		<p>Added an opt-in Qt test server for developer builds and automated GUI and NES test ROM coverage in Linux CI.</p>
+	</div>
+</div>
+
+<hr/>
+
+<div id="footer">
+	<a href="home.html">Home</a> | <a href="download.html">Download</a> |
+	<a href="documentation.html">Documentation</a> | <a href="version.html">
+	Version History</a> | <a href="contact.html">Contact</a> | <a href="links.html">Links</a>
+</div>
+
+</body>
+
+</html>
