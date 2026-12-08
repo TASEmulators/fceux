@@ -1,0 +1,94 @@
+<p>The State Recorder takes save state snapshots automatically while a game runs and keeps them in memory for
+a configurable time. You can then step back to an earlier point, similar to a rewind function. The State Recorder
+Config dialog sets how often snapshots are taken, how long they are kept, how they are compressed and what
+happens when one is loaded. It also starts and stops the recorder. Open it with
+<strong>Options &gt; State Recorder Config</strong>.</p>
+
+<h2 id="using-snapshots">Using recorded snapshots</h2>
+<p>Recorded snapshots are not written to disk and are not the numbered save state slots described in
+<a href="save-states.html">Save States</a>. To go back to a snapshot:</p>
+<ul>
+	<li>Use the hotkeys <strong>Load Previous Recorded State</strong> and <strong>Load Next Recorded State</strong>.
+	They have no default key; assign one in <a href="hotkey-config.html">Hotkey Config</a>. Pressing <strong>Load
+	Previous Recorded State</strong> repeatedly within 30 frames of the last load steps further back; pressing it later
+	first reloads the most recently loaded snapshot.</li>
+	<li>Use the <strong>State Recorder Timeline</strong> widget under <strong>Tools &gt; Dockable Widgets</strong>; see
+	<a href="dockable-widgets.html">Dockable Widgets</a>. Loading a snapshot from the timeline does not apply the
+	<a href="#pause-on-load">Pause on State Load</a> setting.</li>
+</ul>
+<p>When emulation continues after a snapshot was loaded, all snapshots newer than the loaded one are discarded and
+recording continues from that point.</p>
+
+<h2 id="settings">Settings</h2>
+<table>
+	<thead>
+		<tr><th>Control</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Auto Start Recorder at ROM Load</strong></td><td>Starts recording automatically when a ROM is
+		loaded (<code>SDL.StateRecorderEnable</code>, default off). This option is saved as soon as you change it.</td></tr>
+		<tr><td><strong>Retain History For</strong></td><td>How many minutes of history to keep, 1 to 180 (default 15).
+		Older snapshots are overwritten. A longer history uses more memory.</td></tr>
+		<tr><td><strong>Compression Level</strong></td><td><strong>0 - None</strong> to <strong>9 - Max</strong>
+		(default 0). Higher levels reduce memory use but take more CPU time per snapshot.</td></tr>
+		<tr><td><strong>Snapshot Timing Setting</strong></td><td><strong>By Frames</strong> takes a snapshot every given
+		number of emulated frames. <strong>By Time</strong> takes a snapshot at a given time interval. Only the group for
+		the selected mode is enabled.</td></tr>
+		<tr><td><strong>Frames Between Snapshots</strong></td><td>Interval for <strong>By Frames</strong>, 1 to 10000
+		(default 60).</td></tr>
+		<tr><td><strong>Time Between Snapshots</strong></td><td>Interval for <strong>By Time</strong>:
+		<strong>Minutes</strong> 0 to 60 and <strong>Seconds</strong> 0 to 59 (default 3 seconds). The total interval
+		must be greater than zero.</td></tr>
+		<tr><td id="pause-on-load"><strong>Pause on State Load</strong></td><td>What happens after a recorded snapshot is
+		loaded with a hotkey: <strong>No</strong> continues emulation, <strong>Temporary</strong> pauses for the time set
+		in <strong>Duration</strong> (0 to 60 seconds, default 3), <strong>Full</strong> pauses until you resume emulation.
+		The default is <strong>Temporary</strong>.</td></tr>
+	</tbody>
+</table>
+<p>The time-based interval is converted to a number of frames using the frame rate of the current region.</p>
+
+<h2 id="estimates">Memory Usage and CPU Usage</h2>
+<p>These read-only fields estimate the cost of the selected settings and are updated whenever you change them:</p>
+<table>
+	<thead>
+		<tr><th>Field</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Number of Snapshots</strong></td><td>Number of snapshots kept for the history duration and
+		interval.</td></tr>
+		<tr><td><strong>Snapshot Size</strong></td><td>Size of one snapshot. With a game loaded, FCEUX measures it by saving
+		the current state at the selected compression level; otherwise 10 kB is assumed.</td></tr>
+		<tr><td><strong>Total Size</strong></td><td>Snapshot size multiplied by the number of snapshots.</td></tr>
+		<tr><td><strong>Snapshot Save Time</strong></td><td>Average time to save one snapshot, measured over ten saves of
+		the current game state. The actual time depends on the system and the game.</td></tr>
+	</tbody>
+</table>
+
+<h2 id="recorder-status">Recorder Status</h2>
+<table>
+	<thead>
+		<tr><th>Control</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>State</strong></td><td><code>Recording</code>, <code>Off</code> or <code>Off (hardcore
+		mode)</code>.</td></tr>
+		<tr><td><strong>Start</strong> / <strong>Stop</strong></td><td>Starts or stops the recorder. Stopping discards all
+		recorded snapshots.</td></tr>
+		<tr><td><strong>Buffer Size</strong></td><td>Maximum number of snapshots the running recorder keeps.</td></tr>
+		<tr><td><strong>Buffer Use</strong></td><td>How much of the snapshot buffer is filled.</td></tr>
+	</tbody>
+</table>
+<p>The status is refreshed once per second.</p>
+<p>The State Recorder is not available in RetroAchievements hardcore mode: the recorder does not start,
+<strong>Start</strong> is disabled and loading a recorded snapshot shows the message
+<code>Rewind is disabled in Hardcore mode.</code> See <a href="retroachievements.html">RetroAchievements</a>.</p>
+
+<h2 id="apply-close">Applying changes</h2>
+<ul>
+	<li><strong>Apply</strong> saves all settings to <code>fceux.cfg</code> (<code>SDL.StateRecorder*</code> keys) and
+	passes them to the recorder. If the recorder is running, FCEUX asks whether to restart it, because new settings take
+	effect only after a restart. Restarting discards the recorded snapshots.</li>
+	<li><strong>Close</strong> closes the dialog. If there are unapplied changes, FCEUX asks whether to save and apply
+	them.</li>
+</ul>
+<p>The window position and size are remembered.</p>

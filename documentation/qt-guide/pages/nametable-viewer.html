@@ -1,0 +1,96 @@
+<p>The Name Table Viewer shows the four name tables of the PPU as they would be drawn on screen, together with the current
+scroll position and information about a selected tile. Open it with <strong>Debug &gt; Name Table Viewer</strong>. Only one
+Name Table Viewer window can be open; choosing the menu item again brings the existing window to the front.</p>
+
+<div class="note">The Name Table Viewer is not available while RetroAchievements hardcore mode is active. See
+<a href="retroachievements.html">RetroAchievements</a>.</div>
+
+<h2 id="name-tables">Name table display</h2>
+<p>The main area shows the four logical name tables (<code>$2000</code>, <code>$2400</code>, <code>$2800</code> and <code>$2C00</code>)
+in a 2 by 2 arrangement, each 256x240 pixels. The tiles are drawn from the background pattern table selected by bit 4 of
+PPUCTRL (<code>$2000</code>), using the palettes from the attribute tables. With some mirroring types two or all four
+name tables show the same data.</p>
+<ul>
+	<li>Click a tile to select it. With the <strong>Hover</strong> focus policy the tile under the mouse is selected.</li>
+	<li>Arrow keys move the selection. At the edge of a name table the selection continues in the neighboring table.</li>
+	<li>The display is scrollable when it is larger than the window; the selected tile is kept visible.</li>
+</ul>
+
+<h2 id="overlays">Overlays</h2>
+<p>These options are available in the <strong>View</strong> menu and as check boxes in the window:</p>
+<table>
+	<thead><tr><th>Control</th><th>Description</th></tr></thead>
+	<tbody>
+		<tr><td><strong>Show Scroll Lines</strong></td><td>Draws a white horizontal and vertical line at the current scroll position. On by
+		default. Stored in <code>SDL.NT_DrawScrollLines</code>.</td></tr>
+		<tr><td><strong>Show Tile Grid</strong></td><td>Draws a grid around each 8x8 tile. On by default. Stored in <code>SDL.NT_DrawTileGridLines</code>.</td></tr>
+		<tr><td><strong>Show Attr Grid</strong></td><td>Draws a grid around each 16x16 area that shares one palette. Stored in <code>SDL.NT_DrawAttrGridLines</code>.</td></tr>
+		<tr><td><strong>Show Attributes</strong></td><td>Replaces each tile by a pattern that shows the four colors of its palette in its four quarters.
+		This makes the attribute layout visible. Stored in <code>SDL.NT_DrawAttrbView</code>.</td></tr>
+		<tr><td><strong>Ignore Palette</strong></td><td>Draws all tiles with a fixed grayscale palette. Stored in <code>SDL.NT_IgnoreHidePal</code>.</td></tr>
+	</tbody>
+</table>
+
+<h2 id="tile-info">Tile Info</h2>
+<p>The <strong>Tile Info</strong> group shows the selected tile:</p>
+<table>
+	<thead><tr><th>Field</th><th>Description</th></tr></thead>
+	<tbody>
+		<tr><td><strong>PPU Addr</strong></td><td>PPU address of the tile's name table entry.</td></tr>
+		<tr><td><strong>Name Table</strong></td><td>Name table number (0-3).</td></tr>
+		<tr><td><strong>Location</strong></td><td>Column and row of the tile in the name table.</td></tr>
+		<tr><td><strong>Tile Index</strong></td><td>Tile number stored in the name table.</td></tr>
+		<tr><td><strong>Tile Addr</strong></td><td>Offset of the tile data in the pattern table (tile number &times; 16).</td></tr>
+		<tr><td><strong>Attribute Data</strong></td><td>Attribute byte that covers the tile.</td></tr>
+		<tr><td><strong>Attribute Addr</strong></td><td>PPU address of that attribute byte.</td></tr>
+		<tr><td><strong>Palette Addr</strong></td><td>PPU address of the palette used by the tile.</td></tr>
+	</tbody>
+</table>
+<p>Below the fields are an enlarged view of the tile and the four colors of its palette with their NES color numbers.</p>
+
+<h2 id="bottom-bar">Mirroring and scanline</h2>
+<table>
+	<thead><tr><th>Control</th><th>Description</th></tr></thead>
+	<tbody>
+		<tr><td><strong>Mirroring Type</strong></td><td>Name table mirroring detected from the current mapping: <strong>None</strong>, <strong>Horizontal</strong>,
+		<strong>Vertical</strong>, <strong>Four Screen</strong> or <strong>Single Screen</strong> 0-3.</td></tr>
+		<tr><td><strong>Display on Scanline</strong></td><td>Scanline (0-255) at which the name tables and scroll position are captured. Games that
+		change scrolling or banks during the frame look different depending on this value. Stored in <code>SDL.NT_ViewScanLine</code>.
+		This setting is separate from the one in the <a href="ppu-viewer.html">PPU Viewer</a>.</td></tr>
+	</tbody>
+</table>
+
+<h2 id="context-menu">Context menu</h2>
+<p>Right-click a tile for these items:</p>
+<table>
+	<thead><tr><th>Item</th><th>Description</th></tr></thead>
+	<tbody>
+		<tr><td><strong>Open Tile $XXXX in PPU Viewer</strong></td><td>Opens the <a href="ppu-viewer.html">PPU Viewer</a> with the tile selected.</td></tr>
+		<tr><td><strong>Open Tile Addr $XXXX in Hex Editor</strong></td><td>Opens the <a href="hex-editor.html">Hex Editor</a> in PPU view at the tile data.</td></tr>
+		<tr><td><strong>Open Attr Addr $XXXX in Hex Editor</strong></td><td>Opens the Hex Editor at the attribute byte.</td></tr>
+		<tr><td><strong>Open PPU Addr $XXXX in Hex Editor</strong></td><td>Opens the Hex Editor at the name table entry.</td></tr>
+	</tbody>
+</table>
+
+<h2 id="menus">Menus</h2>
+<table>
+	<thead><tr><th>Item</th><th>Description</th></tr></thead>
+	<tbody>
+		<tr><td><strong>File &gt; Close</strong></td><td>Closes the window.</td></tr>
+		<tr><td><strong>View &gt; Show Scroll Lines</strong> &hellip; <strong>Ignore Palette</strong></td><td>See <a href="#overlays">Overlays</a>.</td></tr>
+		<tr><td><strong>View &gt; Zoom In</strong> / <strong>Zoom Out</strong></td><td>Increases or decreases the scale by one step (<kbd>=</kbd> / <kbd>-</kbd>).</td></tr>
+		<tr><td><strong>View &gt; Image Zoom</strong></td><td>Sets the scale to 1x, 2x, 3x or 4x.</td></tr>
+		<tr><td><strong>View &gt; Tile Focus</strong></td><td><strong>Click</strong> or <strong>Hover</strong> selection. Stored in <code>SDL.NT_TileFocusPolicy</code>.</td></tr>
+		<tr><td><strong>View &gt; Refresh</strong></td><td>Redraws all name tables (<kbd>F5</kbd>).</td></tr>
+		<tr><td><strong>View &gt; Auto Refresh Rate</strong></td><td>How often the display is updated: <strong>Full</strong> (every frame), <strong>1/2</strong>,
+		<strong>1/4</strong>, <strong>1/8</strong> or <strong>1/16</strong>. Stored in <code>SDL.NT_RefreshFrames</code>.</td></tr>
+		<tr><td><strong>Colors &gt; Tile Selector</strong></td><td>Color of the selection box (default white, <code>SDL.NT_TileSelColor</code>).</td></tr>
+		<tr><td><strong>Colors &gt; Tile Grid</strong></td><td>Color of the tile grid (default red, <code>SDL.NT_TileGridColor</code>).</td></tr>
+		<tr><td><strong>Colors &gt; Attr Grid</strong></td><td>Color of the attribute grid (default blue, <code>SDL.NT_AttrGridColor</code>).</td></tr>
+	</tbody>
+</table>
+
+<h2 id="usage">Usage</h2>
+<p>To see how a game scrolls, enable <strong>Show Scroll Lines</strong> and watch the lines move across the name tables while
+the game runs. The visible screen starts at the crossing point of the lines. For games with a status bar, set
+<strong>Display on Scanline</strong> to a line below the status bar to see the scroll position of the playfield.</p>

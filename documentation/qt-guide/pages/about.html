@@ -1,0 +1,23 @@
+<p>This manual describes the Qt GUI of FCEUX. It is plain HTML with a shared stylesheet and no scripts,
+so it works offline in any browser and is published on the project website.</p>
+
+<h2 id="source">Source</h2>
+<p>The pages are written as HTML fragments in <code>documentation/qt-guide/pages</code>. The build script
+<code>scripts/build_qt_guide.py</code> wraps them in the page template, builds the navigation from
+<code>documentation/qt-guide/toc.json</code>, checks that internal links resolve and writes the result to
+<code>web/qt-guide</code>. It needs only Python 3.</p>
+
+<h2 id="contributing">Contributing</h2>
+<ul>
+	<li>To change a page, edit its fragment and run <code>python3 scripts/build_qt_guide.py</code>.</li>
+	<li>To add a page, create <code>documentation/qt-guide/pages/&lt;id&gt;.html</code> and list it in <code>toc.json</code>.</li>
+	<li>The hotkey tables are generated from the defaults in the source code. They never need manual editing.</li>
+	<li>Version numbers are not written into the pages. The packaged copy of the manual is stamped with the
+	version in <code>src/version.h</code> by <code>scripts/build_qt_guide.py --stamp-version</code>.</li>
+	<li><code>python3 scripts/build_qt_guide.py --check</code> fails when the generated pages are out of date. CI runs it.</li>
+</ul>
+
+<h2 id="legacy">Older documentation</h2>
+<p>Documentation for the Win32 interface and for older releases remains available at
+<a href="https://fceux.com/web/help/fceux.html">fceux.com/web/help/fceux.html</a>. Release announcements are
+on the <a href="https://fceux.com/web/version.html">versions page</a>.</p>

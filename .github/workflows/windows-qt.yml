@@ -206,8 +206,7 @@ jobs:
           cd %PROJECT_ROOT%\output
           %PROJECT_ROOT%\vc\zip -X -9 -u -r %PROJECT_ROOT%\%ZIP_FILENAME% palettes luaScripts tools || exit /b 1
 
-          mkdir doc
-          copy *.chm doc\. || exit /b 1
+          xcopy /E /I /Y /Q %PROJECT_ROOT%\build\qt-guide doc\qt-guide || exit /b 1
           %PROJECT_ROOT%\vc\zip -X -9 -u -r %PROJECT_ROOT%\%ZIP_FILENAME% doc || exit /b 1
 
       - uses: actions/upload-artifact@v4

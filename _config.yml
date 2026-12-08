@@ -12,6 +12,7 @@ exclude:
   - pipelines
   - src
   - vc
+  - documentation/qt-guide
   - .gitignore
   - COPYING
   - ChangeLog

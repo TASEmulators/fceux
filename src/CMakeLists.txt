@@ -75,20 +75,10 @@ if ( ${QT} EQUAL 6 )
 	set( Qt Qt6 )
 	find_package( Qt6 REQUIRED COMPONENTS Widgets OpenGL OpenGLWidgets)
 	find_package( Qt6 REQUIRED COMPONENTS Network)
-	find_package( Qt6 COMPONENTS Help QUIET)
 	find_package( Qt6 COMPONENTS Qml)
 	find_package( Qt6 COMPONENTS UiTools)
 	find_package( Qt6 COMPONENTS Multimedia QUIET)
-	include_directories( ${Qt6Widgets_INCLUDE_DIRS} ${Qt6Qml_INCLUDE_DIRS} ${Qt6UiTools_INCLUDE_DIRS} ${Qt6Network_INCLUDE_DIRS} ${Qt6Help_INCLUDE_DIRS} ${Qt6OpenGLWidgets_INCLUDE_DIRS} )
-
-	if (${Qt6Help_FOUND})
-		message( STATUS "Qt6 Help Module Found")
-		if (${QHELP})
-			add_definitions( -D_USE_QHELP )
-		endif()
-	else()
-		message( STATUS "Qt6 Help Module Not Found")
-	endif()
+	include_directories( ${Qt6Widgets_INCLUDE_DIRS} ${Qt6Qml_INCLUDE_DIRS} ${Qt6UiTools_INCLUDE_DIRS} ${Qt6Network_INCLUDE_DIRS} ${Qt6OpenGLWidgets_INCLUDE_DIRS} )
 
 	if (${Qt6Network_FOUND})
 		message( STATUS "Qt6 Network Module Found")
@@ -114,22 +104,12 @@ else()
 	message( STATUS "GUI Frontend: Qt5")
 	set( Qt Qt5 )
 	find_package( Qt5 REQUIRED COMPONENTS Widgets OpenGL)
-	find_package( Qt5 COMPONENTS Help QUIET)
 	find_package( Qt5 COMPONENTS Network)
 	find_package( Qt5 COMPONENTS Qml)
 	find_package( Qt5 COMPONENTS UiTools)
 	find_package( Qt5 COMPONENTS Multimedia QUIET)
-	add_definitions( ${Qt5Widgets_DEFINITIONS} ${Qt5Qml_DEFINITIONS} ${Qt5UiTools_DEFINITIONS} ${Qt5Network_DEFINITIONS} ${Qt5Help_DEFINITIONS} )
-	include_directories( ${Qt5Widgets_INCLUDE_DIRS} ${Qt5Qml_INCLUDE_DIRS} ${Qt5UiTools_INCLUDE_DIRS} ${Qt5Network_INCLUDE_DIRS} ${Qt5Help_INCLUDE_DIRS} )
-
-	if (${Qt5Help_FOUND})
-		message( STATUS "Qt5 Help Module Found")
-		if (${QHELP})
-			add_definitions( -D_USE_QHELP )
-		endif()
-	else()
-		message( STATUS "Qt5 Help Module Not Found")
-	endif()
+	add_definitions( ${Qt5Widgets_DEFINITIONS} ${Qt5Qml_DEFINITIONS} ${Qt5UiTools_DEFINITIONS} ${Qt5Network_DEFINITIONS} )
+	include_directories( ${Qt5Widgets_INCLUDE_DIRS} ${Qt5Qml_INCLUDE_DIRS} ${Qt5UiTools_INCLUDE_DIRS} ${Qt5Network_INCLUDE_DIRS} )
 
 	if (${Qt5Network_FOUND})
 		message( STATUS "Qt5 Network Module Found")
@@ -696,7 +676,6 @@ set(SRC_DRIVERS_SDL
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/PaletteEditor.cpp  
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/ColorMenu.cpp  
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/GuiConf.cpp  
-  ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/HelpPages.cpp  
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/MoviePlay.cpp  
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/MovieRecord.cpp  
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/MovieOptions.cpp  
@@ -889,7 +868,6 @@ endif()
 target_link_libraries( ${APP_NAME}
    ${ASAN_LDFLAGS} ${TSAN_LDFLAGS} ${GPROF_LDFLAGS}
    ${${Qt}Widgets_LIBRARIES}
-   ${${Qt}Help_LIBRARIES}
    ${${Qt}Qml_LIBRARIES}
    ${${Qt}UiTools_LIBRARIES}
    ${${Qt}Network_LIBRARIES}
@@ -956,6 +934,28 @@ if(NOT MSVC)
 	target_include_directories(${APP_NAME} PRIVATE ${MINIZIP_INCLUDE_DIRS}/minizip)
 endif()
 
+# Qt GUI guide (HTML): build a version-stamped copy when Python 3 is available, otherwise
+# use the pages committed in web/qt-guide.
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if (Python3_Interpreter_FOUND)
+	set(FCEUX_QT_GUIDE_DIR ${CMAKE_BINARY_DIR}/qt-guide)
+	add_custom_target(qt_guide ALL
+		COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/build_qt_guide.py
+			--out ${FCEUX_QT_GUIDE_DIR} --stamp-version
+		COMMENT "Building Qt GUI guide"
+		VERBATIM)
+else()
+	message(STATUS "Python 3 not found, installing the pre-built Qt GUI guide from web/qt-guide")
+	set(FCEUX_QT_GUIDE_DIR ${CMAKE_SOURCE_DIR}/web/qt-guide)
+endif()
+
+# Lets Help > Documentation > Local find the guide installed by the Unix install rule below.
+if (UNIX AND NOT APPLE)
+	target_compile_definitions( ${APP_NAME} PRIVATE
+		FCEUX_QT_GUIDE_REL_DIR="${CMAKE_INSTALL_DOCDIR}/qt-guide"
+		FCEUX_QT_GUIDE_FULL_DIR="${CMAKE_INSTALL_FULL_DOCDIR}/qt-guide" )
+endif()
+
 if (WIN32)
 	#   target_link_libraries( ${APP_NAME} wsock32 ws2_32 )
 
@@ -977,6 +977,8 @@ set(APP \${CMAKE_INSTALL_PREFIX}/${APP_NAME}.app)
 
 install( DIRECTORY ${CMAKE_SOURCE_DIR}/output/.
 	DESTINATION ${APP_NAME}.app/Contents/Resources COMPONENT Extra )
+install( DIRECTORY ${FCEUX_QT_GUIDE_DIR}/
+	DESTINATION ${APP_NAME}.app/Contents/Resources/qt-guide COMPONENT Extra )
 
 if (RETRO_ACHIEVEMENTS)
 	install( FILES ${RCHEEVOS_DIR}/LICENSE
@@ -1022,6 +1024,7 @@ install( TARGETS  ${APP_NAME}
 
 install( FILES     ${CMAKE_CURRENT_SOURCE_DIR}/auxlib.lua                DESTINATION share/fceux/luaScripts  )
 install( DIRECTORY ${CMAKE_SOURCE_DIR}/output/.                          DESTINATION share/fceux  )
+install( DIRECTORY ${FCEUX_QT_GUIDE_DIR}/                                DESTINATION ${CMAKE_INSTALL_DOCDIR}/qt-guide  )
 install( FILES     ${CMAKE_SOURCE_DIR}/fceux1.png                        DESTINATION share/pixmaps  )
 install( FILES     ${CMAKE_SOURCE_DIR}/fceux.desktop                     DESTINATION share/applications  )
 install( FILES     ${CMAKE_SOURCE_DIR}/documentation/fceux.6             DESTINATION ${CMAKE_INSTALL_MANDIR}/man6  )

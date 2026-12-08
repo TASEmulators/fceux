@@ -1,0 +1,525 @@
+<p>The 6502 Debugger shows a disassembly of the code around the program counter, the CPU registers and stack,
+and the PPU state. You can use it to set breakpoints, step through code one instruction at a time, and mark
+places in the code with bookmarks and symbolic names. It works together with the
+<a href="trace-logger.html">Trace Logger</a>, the <a href="code-data-logger.html">Code/Data Logger</a>,
+<a href="debug-symbols.html">debug symbols</a> and the <a href="hex-editor.html">Hex Editor</a>.</p>
+
+<h2 id="opening">Opening the debugger</h2>
+<p>Choose <strong>Debug &gt; Debugger...</strong> in the main window. The window title is
+<strong>6502 Debugger</strong>. Only one debugger window is open at a time; choosing the menu item again brings
+the open window to the front. The debugger is not available while RetroAchievements hardcore mode is active.</p>
+<p>With <strong>Options &gt; Open Debugger on ROM Load</strong> in the debugger window enabled, the debugger opens automatically each
+time a game is loaded. The window can be part of a <a href="window-layouts.html">window layout</a> under the name
+<strong>Debugger</strong>.</p>
+
+<h2 id="layout">Window layout</h2>
+<p>The disassembly view fills the left side of the window. Below it are two labels: the
+<strong>line select</strong> label, which describes the line under the mouse pointer, and the emulator status
+label. The right side has two columns of four tab areas each, separated by splitters. The four tabs are
+<strong>CPU</strong>, <strong>PPU</strong>, <strong>Breakpoints</strong> and <strong>Bookmarks</strong>.</p>
+<ul>
+	<li>Drag a tab to another tab area to move it.</li>
+	<li>Right-click a tab and choose <strong>Move Tab To...</strong> to move it to a specific area. The submenus
+	<strong>Upper</strong>, <strong>Mid-Upper</strong>, <strong>Mid-Lower</strong> and <strong>Lower</strong>
+	each contain <strong>Left</strong> and <strong>Right</strong>.</li>
+	<li><strong>View &gt; Layout Presets</strong> rearranges all tabs at once (see <a href="#view-menu">View menu</a>).</li>
+</ul>
+<p>Empty tab areas are hidden. Tab placement, splitter positions and the window geometry are stored in the Qt
+settings under the <code>debugger/</code> prefix and restored the next time the window opens. On first use the
+<strong>Compact Split</strong> preset is applied.</p>
+
+<h2 id="disassembly">Disassembly view</h2>
+<p>Each line of the disassembly has the following parts, from left to right:</p>
+<ol>
+	<li>A Code/Data Logger column, only when a Code/Data Log is active: <code>c</code> (logged as code),
+	<code>d</code> (logged as data), <code>cd</code> (both) or blank.</li>
+	<li>The program counter marker. The line at the current PC is drawn with a red arrow and a highlighted
+	background.</li>
+	<li>The address. For addresses at <code>$8000</code> and above it is shown as <code>BB:AAAA:</code>, where
+	<code>BB</code> is the ROM bank and <code>AAAA</code> the CPU address. Lower addresses are shown as
+	<code>&nbsp;&nbsp;:AAAA:</code>. With <strong>View &gt; Show ROM Offsets</strong> enabled, ROM lines show the
+	offset in the ROM file instead (6 hex digits).</li>
+	<li>The instruction bytes, when <strong>View &gt; Show Byte Codes</strong> is enabled.</li>
+	<li>The disassembled instruction. With <strong>View &gt; Show Trace Data</strong> enabled, memory operands also
+	show the effective address and the current value, for example <code>LDA ($10),Y @ $0300 = #$00</code>.</li>
+</ol>
+<p>Bytes that do not form a valid opcode are shown as <code>UNDEFINED</code>. A line of dashes follows each
+<code>RTS</code>. When symbolic debugging is enabled, a name defined for an address is shown on its own line,
+ending with a colon, above the instruction, and its comment is shown on lines starting with <code>;</code>.
+Operands that refer to named addresses show the name instead of the number. Execute breakpoints are marked
+with a red circle in the left margin.</p>
+
+<h3 id="disassembly-mouse">Mouse</h3>
+<ul>
+	<li>Click in the left margin of a line to toggle an execute breakpoint at that address.</li>
+	<li>Click a hex address or a symbol name in an operand to select it. The selection is highlighted, copied to
+	the clipboard and entered into the address field of the <strong>Bookmarks</strong> tab.</li>
+	<li>Click and drag to select text. The selected text is copied to the clipboard.</li>
+	<li>Double-click to go to the selected address.</li>
+	<li>The mouse wheel scrolls the view.</li>
+</ul>
+
+<h3 id="disassembly-keys">Keyboard</h3>
+<table>
+	<thead>
+		<tr><th>Key</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><kbd>Up</kbd> / <kbd>Down</kbd></td><td>Scroll one line.</td></tr>
+		<tr><td><kbd>Page Up</kbd> / <kbd>Page Down</kbd></td><td>Scroll by three quarters of the visible lines.</td></tr>
+		<tr><td><kbd>B</kbd></td><td>Add or edit a breakpoint at the selected address.</td></tr>
+		<tr><td><kbd>S</kbd></td><td>Add or edit a symbolic name at the selected address.</td></tr>
+		<tr><td><kbd>M</kbd></td><td>Add or edit a bookmark at the selected address.</td></tr>
+		<tr><td><kbd>H</kbd></td><td>Open the selected address in the Hex Editor.</td></tr>
+	</tbody>
+</table>
+
+<h3 id="disassembly-tooltips">Tooltips</h3>
+<p>When the mouse rests over the disassembly, a tooltip appears depending on its position:</p>
+<ul>
+	<li>Over an instruction mnemonic: a description of the opcode.</li>
+	<li>Over the address column: the CPU address, bank and ROM offset of the line.</li>
+	<li>Over a symbol name: the address the name stands for.</li>
+	<li>Over an operand address: a small disassembly of the code at that address, followed by the CPU address
+	with its current value and the ROM file address, if any.</li>
+</ul>
+<p>The line select label below the view shows the CPU address of the line under the mouse pointer as
+<code>CPU Address: BB:AAAA</code>, and for ROM addresses also the offset in the ROM file and the hex number of
+the <a href="debug-symbols.html">NL file</a> that holds names for that bank.</p>
+
+<h3 id="disassembly-context-menu">Context menu</h3>
+<table>
+	<thead>
+		<tr><th>Item</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Run To Cursor</strong></td><td>Resumes emulation and stops when execution reaches the
+		line under the mouse pointer.</td></tr>
+		<tr><td><strong>Go to $XXXX</strong></td><td>Scrolls to the selected operand address (same as a double-click).</td></tr>
+		<tr><td><strong>Add/Edit Breakpoint</strong> (<kbd>B</kbd>)</td><td>Opens the breakpoint dialog for the
+		address. If a breakpoint already exists there, it is edited.</td></tr>
+		<tr><td><strong>Add/Edit Symbolic Debug Marker</strong> (<kbd>S</kbd>)</td><td>Opens the
+		<a href="debug-symbols.html">Symbolic Debug Naming</a> dialog.</td></tr>
+		<tr><td><strong>Add/Edit Bookmark</strong> (<kbd>M</kbd>)</td><td>Adds a bookmark, or renames an existing one.</td></tr>
+		<tr><td><strong>Open Hex Editor</strong> (<kbd>H</kbd>)</td><td>Opens the <a href="hex-editor.html">Hex
+		Editor</a> at the address. ROM addresses open in ROM mode, all others in RAM mode.</td></tr>
+	</tbody>
+</table>
+
+<h3 id="status-label">Emulator status label</h3>
+<p>The label below the disassembly is green while the emulator runs and red while it is paused. It reports why
+emulation stopped: <strong>Emulator is Running</strong>, <strong>Emulator Paused on Step</strong>,
+<strong>... on Bad Opcode</strong>, <strong>... on Cycle Count Exceedance</strong>,
+<strong>... on Instruction Count Exceedance</strong>, <strong>... on Lua Breakpoint</strong>,
+<strong>... on Unlogged Code</strong>, <strong>... on Unlogged Data</strong>,
+<strong>Emulator Stopped / Paused at Breakpoint: N</strong> or <strong>Emulator Stopped / Paused</strong>.
+When a breakpoint stops emulation, its row is also selected in the <strong>Breakpoints</strong> tab.</p>
+
+<h2 id="cpu-tab">CPU tab</h2>
+<p>The CPU tab shows the 6502 registers, the status flags, the stack and the counters.</p>
+<table>
+	<thead>
+		<tr><th>Control</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>PC</strong></td><td>Program counter (4 hex digits).</td></tr>
+		<tr><td><strong>A</strong>, <strong>X</strong>, <strong>Y</strong></td><td>Accumulator and index registers
+		(2 hex digits each).</td></tr>
+		<tr><td><strong>Status Flags</strong></td><td>Shows <strong>P</strong>, the processor status byte, and a
+		check box for each flag: <strong>N</strong> (Negative), <strong>V</strong> (Overflow), <strong>U</strong>
+		(Unused), <strong>B</strong> (Break), <strong>D</strong> (Decimal), <strong>I</strong> (Interrupt),
+		<strong>Z</strong> (Zero) and <strong>C</strong> (Carry).</td></tr>
+		<tr><td><strong>CPU Cycles:</strong></td><td>Total CPU cycles, followed by the cycles since the last
+		break in parentheses, as <code>total (+delta)</code>. Read-only.</td></tr>
+		<tr><td><strong>Instructions:</strong></td><td>Total executed instructions and the delta since the last
+		break, in the same format. Read-only.</td></tr>
+	</tbody>
+</table>
+<p>While emulation is paused you can type new values into the register fields and change the flag check boxes.
+The changes are written to the CPU when you run, step or use <strong>Go to PC</strong>. The <strong>P</strong>
+field itself is not written back; use the flag check boxes to change the status register.</p>
+<p>The counter labels turn blue when the corresponding cycle or instruction limit stopped emulation (see
+<a href="#break-on-counts">Breaking on counts</a>). <strong>Debug &gt; Reset Counters</strong> sets both counters
+to zero.</p>
+
+<h3 id="stack">Stack</h3>
+<p>The <strong>Stack</strong> group box is titled with the current stack pointer, for example
+<strong>Stack: $01FD</strong>. It lists the bytes from the top of the stack (SP+1) up to <code>$01FF</code>.
+Right-click it for a context menu with <strong>Show Addresses</strong> and <strong>Display Bytes Per Line</strong>
+(1 to 4). With the stack view focused, the keys <kbd>1</kbd> to <kbd>8</kbd> set the number of bytes per line
+and <kbd>A</kbd> toggles the addresses.</p>
+
+<h2 id="ppu-tab">PPU tab</h2>
+<p>The PPU tab shows the PPU registers and the current rendering position. All fields are read-only.</p>
+<table>
+	<thead>
+		<tr><th>Field</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>PPUCTRL</strong></td><td>Last value written to <code>$2000</code>.</td></tr>
+		<tr><td><strong>PPUMASK</strong></td><td>Last value written to <code>$2001</code>.</td></tr>
+		<tr><td><strong>PPUSTAT</strong></td><td>PPU status, <code>$2002</code>.</td></tr>
+		<tr><td><strong>OAMADDR</strong></td><td>Sprite memory address, <code>$2003</code>.</td></tr>
+		<tr><td><strong>PPUADDR</strong></td><td>Current VRAM address used by <code>$2006</code>/<code>$2007</code>.</td></tr>
+		<tr><td><strong>Scanline</strong></td><td>Current scanline. <code>-1</code> is the pre-render line,
+		<code>240</code> the idle line after the visible picture, and 241 and up the vertical blanking lines.</td></tr>
+		<tr><td><strong>Pixel</strong></td><td>Current pixel (dot) within the scanline.</td></tr>
+		<tr><td><strong>X Scroll</strong>, <strong>Y Scroll</strong></td><td>Current scroll position.</td></tr>
+	</tbody>
+</table>
+<p>Hovering the mouse over the PPUCTRL, PPUMASK or PPUSTAT field opens a popup that decodes the registers:
+background and sprite pattern table addresses, and check boxes for <strong>BG Enabled</strong>,
+<strong>Sprites Enabled</strong>, <strong>Draw Left BG (8px)</strong>, <strong>Draw Left Sprites (8px)</strong>,
+<strong>Vertical Write</strong>, <strong>NMI on vBlank</strong>, <strong>8x16 Sprites</strong>,
+<strong>Grayscale</strong>, <strong>Intensify Red</strong>, <strong>Intensify Green</strong>,
+<strong>Intensify Blue</strong>, <strong>V-Blank</strong>, <strong>Sprite 0 Hit</strong> and
+<strong>Sprite Overflow</strong>.</p>
+
+<h2 id="breakpoints">Breakpoints</h2>
+<p>A breakpoint pauses emulation when the CPU or PPU accesses a given address or address range. Up to 64
+breakpoints can be defined.</p>
+
+<h3 id="breakpoint-list">Breakpoints tab</h3>
+<p>The list has four columns:</p>
+<table>
+	<thead>
+		<tr><th>Column</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Addr</strong></td><td>The address as <code>$XXXX:</code>, or the range as
+		<code>$XXXX-YYYY:</code>. The check box in this column enables or disables the breakpoint.</td></tr>
+		<tr><td><strong>Flags</strong></td><td>Six characters: <code>E</code> if enabled (otherwise
+		<code>-</code>); the memory type <code>C</code> (CPU), <code>P</code> (PPU), <code>S</code> (sprite/OAM) or
+		<code>R</code> (ROM); then <code>R</code>, <code>W</code>, <code>X</code> for read, write and execute; and
+		<code>F</code> for a forbid entry.</td></tr>
+		<tr><td><strong>Cond</strong></td><td>The condition, if any.</td></tr>
+		<tr><td><strong>Desc</strong></td><td>The name of the breakpoint.</td></tr>
+	</tbody>
+</table>
+<p>The buttons below the list are <strong>Add</strong>, <strong>Edit</strong> and <strong>Delete</strong>.
+<strong>Edit</strong> and <strong>Delete</strong> act on the selected row.</p>
+
+<h3 id="breakpoint-dialog">Breakpoint dialog</h3>
+<p>The dialog is titled <strong>Add Breakpoint</strong> or <strong>Edit Breakpoint</strong>.</p>
+<table>
+	<thead>
+		<tr><th>Control</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Address</strong> and the field after <strong>-</strong></td><td>Start address and optional
+		end address, in hex. With an end address the breakpoint covers the whole range; the end address must be
+		greater than the start address.</td></tr>
+		<tr><td><strong>Forbid</strong></td><td>Makes this entry a forbid entry (see below).</td></tr>
+		<tr><td><strong>Read</strong>, <strong>Write</strong>, <strong>Execute</strong></td><td>The access types
+		that trigger the breakpoint.</td></tr>
+		<tr><td><strong>Enable</strong></td><td>Whether the breakpoint is active.</td></tr>
+		<tr><td><strong>Memory</strong></td><td><strong>CPU</strong>, <strong>PPU</strong>, <strong>OAM</strong>
+		or <strong>ROM</strong>; the address space the address refers to.</td></tr>
+		<tr><td><strong>Condition</strong></td><td>An optional condition that must be true for the break to occur
+		(see <a href="#conditions">Conditions</a>).</td></tr>
+		<tr><td><strong>Name</strong></td><td>An optional description shown in the list.</td></tr>
+	</tbody>
+</table>
+<p>The dialog checks the input as you type and shows <strong>Start Address Invalid</strong>,
+<strong>End Address Invalid</strong> or <strong>Condition Invalid</strong>. <strong>OK</strong> is disabled
+while any field is invalid.</p>
+
+<h3 id="breakpoint-types">Memory types</h3>
+<table>
+	<thead>
+		<tr><th>Type</th><th>Address range</th><th>Triggers on</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>CPU</strong></td><td><code>0000</code>&ndash;<code>FFFF</code></td><td>CPU reads, writes or
+		instruction fetches at the address. Stack pushes and pulls (<code>PHA</code>, <code>PHP</code>,
+		<code>PLA</code>, <code>PLP</code>, <code>JSR</code>, <code>RTS</code>, <code>RTI</code>) count as writes
+		and reads of the stack page.</td></tr>
+		<tr><td><strong>PPU</strong></td><td><code>0000</code>&ndash;<code>3FFF</code></td><td>Reads or writes of PPU
+		memory through <code>$2007</code> at the address.</td></tr>
+		<tr><td><strong>OAM</strong></td><td><code>00</code>&ndash;<code>FF</code></td><td>Sprite memory accesses
+		through <code>$2004</code>, and sprite DMA started by writing <code>$4014</code>.</td></tr>
+		<tr><td><strong>ROM</strong></td><td>Offset within the ROM file, including the 16-byte header</td><td>Execution
+		of the byte at that file offset, regardless of which CPU address it is mapped to.</td></tr>
+	</tbody>
+</table>
+<p>PPU and OAM breakpoints cannot use <strong>Execute</strong>. For CPU breakpoints, the address field also accepts
+a symbol name from the <a href="debug-symbols.html">debug symbols</a> and the following keywords, which are
+resolved to the address stored in the corresponding vector:</p>
+<ul>
+	<li><code>NMI</code> or <code>VBL</code>, <code>RST</code>, <code>IRQ</code> or <code>BRK</code> (the CPU vectors at
+	<code>$FFFA</code>&ndash;<code>$FFFF</code>).</li>
+	<li>For NSF files: <code>LOAD</code>, <code>INIT</code>, <code>PLAY</code>.</li>
+	<li>For FDS games: <code>NMI1</code>, <code>NMI2</code>, <code>NMI3</code>, <code>RST</code>, <code>IRQ</code>,
+	<code>BRK</code>.</li>
+</ul>
+<p>When you add a breakpoint from the disassembly at an address of <code>$8000</code> or higher, the dialog proposes
+a <strong>ROM</strong> breakpoint at the corresponding file offset, so the break only happens in that bank. If the
+address has no file offset, it proposes a CPU breakpoint with the condition <code>K==#bank</code> instead.</p>
+
+<h3 id="forbid">Forbid entries</h3>
+<p>An entry with <strong>Forbid</strong> checked does not cause a break. Instead, while the program counter is
+inside its address range and its condition is true (or empty), no other breakpoint can trigger. Use forbid
+entries to ignore accesses made by a routine you are not interested in, such as an NMI handler.</p>
+
+<h3 id="conditions">Conditions</h3>
+<p>A condition is an expression that is evaluated each time the breakpoint address is accessed. The break only
+happens if the result is not zero. All numbers are hexadecimal.</p>
+<table>
+	<thead>
+		<tr><th>Element</th><th>Meaning</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><code>#nn</code></td><td>A constant, for example <code>#FF</code>. Values up to <code>FFFF</code>.</td></tr>
+		<tr><td><code>$nnnn</code></td><td>The value of the CPU memory byte at the address, for example <code>$0300</code>.</td></tr>
+		<tr><td><code>$[expr]</code></td><td>The memory byte at a computed address, for example <code>$[#300+X]</code>.</td></tr>
+		<tr><td><code>A</code>, <code>X</code>, <code>Y</code>, <code>S</code></td><td>Accumulator, index registers
+		and stack pointer.</td></tr>
+		<tr><td><code>P</code></td><td>The program counter.</td></tr>
+		<tr><td><code>N</code>, <code>V</code>, <code>U</code>, <code>B</code>, <code>D</code>, <code>I</code>,
+		<code>Z</code>, <code>C</code></td><td>A status flag, 1 if set and 0 if clear.</td></tr>
+		<tr><td><code>K</code></td><td>The ROM bank of the program counter.</td></tr>
+		<tr><td><code>T</code></td><td>The ROM bank of the address being accessed.</td></tr>
+		<tr><td><code>R</code></td><td>The value read from the accessed address.</td></tr>
+		<tr><td><code>W</code></td><td>The value being written.</td></tr>
+		<tr><td><code>+ - * /</code></td><td>Arithmetic.</td></tr>
+		<tr><td><code>== != &lt; &gt; &lt;= &gt;=</code></td><td>Comparisons, 1 if true and 0 if false.</td></tr>
+		<tr><td><code>&amp;&amp; ||</code></td><td>Logical and, or.</td></tr>
+		<tr><td><code>( )</code></td><td>Grouping.</td></tr>
+	</tbody>
+</table>
+<p>Banks are counted in 16&nbsp;KB units of PRG ROM (4&nbsp;KB for NSF files). Examples:</p>
+<ul>
+	<li><code>A==#05</code>: break only when the accumulator holds 5.</li>
+	<li><code>W&gt;=#80</code> on a write breakpoint: break when a value of <code>$80</code> or more is written.</li>
+	<li><code>K==#03 &amp;&amp; $0010!=#00</code>: break only while bank 3 is executing and <code>$0010</code> is not zero.</li>
+</ul>
+
+<h2 id="stepping">Running and stepping</h2>
+<p>These commands are in the <strong>Debug</strong> menu and most of them are also on the toolbar.</p>
+<table>
+	<thead>
+		<tr><th>Command</th><th>Key</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Run</strong></td><td><kbd>F5</kbd></td><td>Resumes emulation.</td></tr>
+		<tr><td><strong>Pause</strong></td><td><kbd>F6</kbd></td><td>Stops emulation.</td></tr>
+		<tr><td><strong>Step Into</strong></td><td><kbd>F11</kbd></td><td>Executes one instruction.</td></tr>
+		<tr><td><strong>Step Out</strong></td><td><kbd>Shift+F11</kbd></td><td>Runs until the current subroutine
+		returns. It counts nested <code>JSR</code> and <code>RTS</code> instructions and stops after the matching
+		<code>RTS</code>. Only available while paused. If a Step Out is already active, you are asked whether to
+		cancel it and start a new one.</td></tr>
+		<tr><td><strong>Step Over</strong></td><td><kbd>F10</kbd></td><td>Like Step Into, but a <code>JSR</code> is
+		executed completely: emulation runs until the instruction after the <code>JSR</code> is reached.</td></tr>
+		<tr><td><strong>Step Back</strong></td><td><kbd>F9</kbd></td><td>Undoes the last instruction using the
+		<a href="trace-logger.html">Trace Logger</a> history. Only enabled while the Trace Logger is logging and
+		emulation is paused.</td></tr>
+		<tr><td><strong>Run to Selected Line</strong></td><td><kbd>F1</kbd></td><td>Runs until execution reaches the
+		selected line.</td></tr>
+		<tr><td><strong>Run Line</strong></td><td><kbd>F7</kbd></td><td>Runs for one scanline (341 PPU dots, about
+		113.67 CPU cycles).</td></tr>
+		<tr><td><strong>Run 128 Lines</strong></td><td><kbd>F8</kbd></td><td>Runs for 128 scanlines.</td></tr>
+	</tbody>
+</table>
+<p>The toolbar contains, in order: <strong>Go to Address</strong>; <strong>Run</strong>, <strong>Pause</strong>,
+<strong>Step Back</strong>, <strong>Step Into</strong>, <strong>Step Out</strong>, <strong>Step Over</strong>;
+<strong>Run Line</strong>, <strong>Run 128 Lines</strong>; and <strong>Reset Counters</strong>.
+<strong>Run</strong> is enabled only while paused and <strong>Pause</strong> only while running.</p>
+<div class="note">Step Over and Run to Selected Line use a reserved internal breakpoint, so they work even when all
+64 user breakpoints are in use.</div>
+
+<h2 id="break-on">Break on events</h2>
+<p><strong>Debug &gt; Break On...</strong> pauses emulation on events other than memory accesses:</p>
+<table>
+	<thead>
+		<tr><th>Item</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Bad Opcodes</strong></td><td>Break when the CPU executes an undefined opcode.</td></tr>
+		<tr><td><strong>Unlogged Code</strong></td><td>Break when code is executed that the
+		<a href="code-data-logger.html">Code/Data Logger</a> has not logged before. Needs a running Code/Data Logger.</td></tr>
+		<tr><td><strong>Unlogged Data</strong></td><td>Break when ROM data is read that has not been logged before.</td></tr>
+		<tr><td><strong>Cycle Count Exceeded</strong></td><td>Opens the cycle limit dialog described below.</td></tr>
+		<tr><td><strong>Instruction Count Exceeded</strong></td><td>Opens the instruction limit dialog.</td></tr>
+	</tbody>
+</table>
+
+<h3 id="break-on-counts">Breaking on counts</h3>
+<p>The dialogs <strong>Break on CPU Cycle Exceedance</strong> and <strong>Break on CPU Instruction
+Exceedance</strong> set a limit for the counters shown on the CPU tab. Emulation is paused while the dialog is
+open.</p>
+<table>
+	<thead>
+		<tr><th>Control</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>One-Shot</strong> / <strong>Continuous</strong></td><td>One-Shot disables the limit after it
+		triggers once. Continuous keeps it active.</td></tr>
+		<tr><td><strong>Absolute</strong> / <strong>Relative</strong></td><td>Absolute compares the threshold with
+		the total count. Relative compares it with the delta, the count since emulation last resumed from a break.
+		In Continuous mode a relative limit triggers again after each further interval.</td></tr>
+		<tr><td>Current count</td><td>Shows the current total and delta.</td></tr>
+		<tr><td>Threshold</td><td>The limit, in decimal. The buttons next to it add or subtract 1, 10, 100, 1k, 10k,
+		100k, 1m, 10m, 100m or 1g. <strong>Sync to Current</strong> copies the current count.</td></tr>
+		<tr><td>Description</td><td>Shows how many cycles or instructions remain until the break, or that it will
+		break immediately.</td></tr>
+		<tr><td><strong>Reset All</strong>, <strong>Reset Deltas</strong></td><td>Reset the counters.</td></tr>
+		<tr><td><strong>Ok</strong> / <strong>Cancel</strong></td><td>Ok enables the limit. Cancel disables it.</td></tr>
+	</tbody>
+</table>
+
+<h2 id="bookmarks">Bookmarks</h2>
+<p>Bookmarks are named addresses for quick navigation. The <strong>Bookmarks</strong> tab lists them with the
+columns <strong>Addr</strong> and <strong>Name</strong>. Next to the list are an address field, which is filled in
+when you select an address in the disassembly, and the buttons <strong>Add</strong>, <strong>Delete</strong> and
+<strong>Name</strong>. <strong>Name</strong> opens the <strong>Edit Bookmark</strong> dialog. Double-click a
+bookmark to go to its address.</p>
+
+<h2 id="navigation">Navigation</h2>
+<ul>
+	<li><strong>Go to Address</strong> (<kbd>Ctrl+A</kbd>) opens the <strong>Goto Address</strong> dialog, where
+	you enter an address from <code>0000</code> to <code>FFFF</code>.</li>
+	<li><strong>Go to PC</strong> (<kbd>Ctrl+G</kbd>) scrolls the view to the program counter.</li>
+	<li><strong>Change PC</strong> (<kbd>Ctrl+Shift+G</kbd>) opens the <strong>Change Program Counter</strong>
+	dialog and sets the PC to the address entered.</li>
+	<li><strong>Navigate Back</strong> (<kbd>Ctrl+Left</kbd>) and <strong>Navigate Forward</strong>
+	(<kbd>Ctrl+Right</kbd>) move through the history of addresses you have jumped to.</li>
+</ul>
+<p>When emulation stops, the view scrolls to the PC and places it according to
+<strong>View &gt; PC Line Positioning</strong>.</p>
+
+<h2 id="menus">Menus</h2>
+
+<h3 id="file-menu">File menu</h3>
+<table>
+	<thead>
+		<tr><th>Item</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Import ld65 dbg file</strong></td><td>Loads labels from a debug file written by the cc65
+		linker (<code>*.dbg</code>); see <a href="debug-symbols.html">Debug Symbols</a>. If symbols are already
+		loaded, you are asked whether to clear them first.</td></tr>
+		<tr><td><strong>Close</strong></td><td>Closes the window. Uses the platform's standard close shortcut
+		(<kbd>Ctrl+W</kbd> on most systems).</td></tr>
+	</tbody>
+</table>
+
+<h3 id="view-menu">View menu</h3>
+<table>
+	<thead>
+		<tr><th>Item</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Go to Address</strong>, <strong>Go to PC</strong>, <strong>Change PC</strong>,
+		<strong>Navigate Back</strong>, <strong>Navigate Forward</strong></td><td>See <a href="#navigation">Navigation</a>.</td></tr>
+		<tr><td><strong>Layout Presets</strong></td><td><strong>Compact</strong> puts all tabs in one area.
+		<strong>Compact Split</strong> puts CPU and PPU above Breakpoints and Bookmarks. <strong>Wide</strong> and
+		<strong>Wide Quad</strong> spread the tabs over both columns.</td></tr>
+		<tr><td><strong>Font Selection</strong></td><td>Choose the font of the <strong>Assembly View</strong>, the
+		<strong>Stack View</strong> and the <strong>CPU Data View</strong>. The CPU font is also used by the PPU tab.</td></tr>
+		<tr><td><strong>Color Selection</strong></td><td>Choose the colors for <strong>Opcodes</strong>,
+		<strong>Address Values</strong>, <strong>Immediate Values</strong>, <strong>Labels</strong>,
+		<strong>Comments</strong> and the background of the <strong>(PC) Active Statement</strong>.</td></tr>
+		<tr><td><strong>PC Line Positioning</strong></td><td>Where the PC line is placed after a break:
+		<strong>Top Line</strong>, <strong>Upper Mid-Line</strong>, <strong>Center Line</strong>,
+		<strong>Lower Mid-Line</strong>, <strong>Bottom Line</strong>, or <strong>Custom Line Offset</strong>
+		(a line number from 0 to 100).</td></tr>
+		<tr><td><strong>Show Byte Codes</strong></td><td>Shows the instruction bytes.</td></tr>
+		<tr><td><strong>Show Trace Data</strong></td><td>Shows effective addresses and values of memory operands.</td></tr>
+		<tr><td><strong>Show ROM Offsets</strong></td><td>Shows ROM file offsets instead of bank:address.</td></tr>
+	</tbody>
+</table>
+
+<h3 id="debug-menu">Debug menu</h3>
+<p>Contains <strong>Run</strong>, <strong>Pause</strong>, the step commands, <strong>Run to Selected Line</strong>,
+<strong>Run Line</strong>, <strong>Run 128 Lines</strong> (see <a href="#stepping">Running and stepping</a>),
+<strong>Break On...</strong> (see <a href="#break-on">Break on events</a>) and <strong>Reset Counters</strong>.</p>
+
+<h3 id="options-menu">Options menu</h3>
+<table>
+	<thead>
+		<tr><th>Item</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Open Debugger on ROM Load</strong></td><td>Opens the debugger whenever a game is loaded.</td></tr>
+		<tr><td><strong>Load .FDB on ROM Load</strong></td><td>Loads breakpoints and bookmarks from the game's debug
+		file (see <a href="#debug-file">Debug file</a>). Enabled by default.</td></tr>
+		<tr><td><strong>Auto Start Trace Logger on Debugger Open</strong></td><td>Starts the
+		<a href="trace-logger.html">Trace Logger</a> when the debugger opens, so that <strong>Step Back</strong> is
+		available. If the debugger started it, it is stopped again when the debugger closes.</td></tr>
+	</tbody>
+</table>
+
+<h3 id="symbols-menu">Symbols menu</h3>
+<table>
+	<thead>
+		<tr><th>Item</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Reload</strong></td><td>Reloads the game's NL files from disk.</td></tr>
+		<tr><td><strong>Save</strong></td><td>Writes the current symbols to the NL files.</td></tr>
+		<tr><td><strong>Symbolic Debug</strong></td><td>Shows names and comments in the disassembly.</td></tr>
+		<tr><td><strong>Register Names</strong></td><td>Shows built-in names such as <code>PPU_CTRL</code> for
+		hardware registers. Only has an effect while <strong>Symbolic Debug</strong> is on.</td></tr>
+	</tbody>
+</table>
+
+<h2 id="debug-file">Debug file</h2>
+<p>Breakpoints and bookmarks are stored per game in a text file next to the ROM. Its name is the ROM file name
+with the extension replaced by <code>.fdb</code>, for example <code>mygame.fdb</code> for
+<code>mygame.nes</code>. Each line describes one entry:</p>
+<pre>BreakPoint: startAddr=00008000  endAddr=00000000  flags=EC--X-  condition="A==#05"  desc="Main loop"
+Bookmark: addr=C000  desc="Reset"</pre>
+<p>The <code>flags</code> field has the same six characters as the Flags column of the breakpoint list.</p>
+<ul>
+	<li>The file is written when the game is closed and when the last debugger window closes, if there are any
+	breakpoints or bookmarks. Deleting a breakpoint or a bookmark also rewrites the file.</li>
+	<li>With <strong>Load .FDB on ROM Load</strong> enabled, the file is read each time the debugger window
+	opens, and when a game is loaded while the debugger is open. Turning the option on also loads the file at
+	once if no breakpoints are defined.</li>
+</ul>
+<p>Closing the debugger removes all breakpoints and bookmarks from memory, turns off the
+<strong>Break On...</strong> options and resumes emulation if it was stopped at a breakpoint.</p>
+<p>Names and comments are not stored in the <code>.fdb</code> file but in NL files; see
+<a href="debug-symbols.html">Debug Symbols</a>.</p>
+
+<h2 id="configuration">Configuration keys</h2>
+<p>The debugger options are stored in the <a href="configuration.html">configuration file</a>:</p>
+<table>
+	<thead>
+		<tr><th>Key</th><th>Setting</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><code>SDL.AutoOpenDebugger</code></td><td>Open Debugger on ROM Load</td></tr>
+		<tr><td><code>SDL.AutoLoadDebugFiles</code></td><td>Load .FDB on ROM Load</td></tr>
+		<tr><td><code>SDL.DebugAutoStartTraceLogger</code></td><td>Auto Start Trace Logger on Debugger Open</td></tr>
+		<tr><td><code>SDL.DebuggerPCPlacement</code>, <code>SDL.DebuggerPCLineOffset</code></td><td>PC Line Positioning</td></tr>
+		<tr><td><code>SDL.DebuggerAsmFont</code>, <code>SDL.DebuggerStackFont</code>, <code>SDL.DebuggerCpuStatusFont</code></td><td>Fonts</td></tr>
+		<tr><td><code>SDL.AsmSyntaxColorOpcode</code>, <code>SDL.AsmSyntaxColorAddress</code>,
+		<code>SDL.AsmSyntaxColorImmediate</code>, <code>SDL.AsmSyntaxColorLabel</code>,
+		<code>SDL.AsmSyntaxColorComment</code>, <code>SDL.AsmSyntaxColorPC</code></td><td>Colors</td></tr>
+		<tr><td><code>SDL.AsmShowByteCodes</code>, <code>SDL.AsmShowTraceData</code>, <code>SDL.AsmShowRomOffsets</code></td><td>View options</td></tr>
+		<tr><td><code>SDL.DebuggerShowSymNames</code>, <code>SDL.DebuggerShowRegNames</code></td><td>Symbolic Debug, Register Names</td></tr>
+		<tr><td><code>SDL.DebuggerBreakOnBadOpcodes</code>, <code>SDL.DebuggerBreakOnUnloggedCode</code>,
+		<code>SDL.DebuggerBreakOnUnloggedData</code></td><td>Break On options</td></tr>
+	</tbody>
+</table>
+
+<h2 id="workflows">Workflows</h2>
+<h3 id="find-writer">Finding the code that writes a value</h3>
+<ol>
+	<li>Find the RAM address of the value, for example with <a href="ram-search.html">RAM Search</a>.</li>
+	<li>In the <strong>Breakpoints</strong> tab, click <strong>Add</strong>, enter the address, select
+	<strong>CPU</strong> and check <strong>Write</strong>.</li>
+	<li>Play until emulation stops. The disassembly shows the instruction that wrote the value; the status label
+	shows the breakpoint number.</li>
+	<li>Use <strong>Step Out</strong> to see which routine called it, or <strong>Run</strong> to wait for the next
+	write.</li>
+</ol>
+<h3 id="step-subroutine">Examining a subroutine</h3>
+<ol>
+	<li>Set an execute breakpoint by clicking the left margin of the first line of the subroutine.</li>
+	<li>When it triggers, use <strong>Step Into</strong> and <strong>Step Over</strong> to follow the code and
+	watch the registers on the CPU tab.</li>
+	<li>Press <kbd>S</kbd> on a selected address to give it a name. Names are saved to the game's NL file and
+	appear in the disassembly from then on.</li>
+</ol>

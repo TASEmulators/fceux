@@ -1,0 +1,45 @@
+<p>The <strong>Hotkey Configuration</strong> window assigns keyboard shortcuts to emulator commands. Open it with
+<strong>Options &gt; HotKey Config</strong>. The default assignments are listed in
+<a href="hotkeys.html">Hotkeys</a>.</p>
+
+<h2 id="command-list">Command list</h2>
+<p>The list has two columns, <strong>Command</strong> and <strong>Key</strong>. Commands are grouped into
+<strong>AVI</strong>, <strong>Emulation</strong>, <strong>FDS</strong>, <strong>Misc</strong>,
+<strong>Movie</strong>, <strong>Sound</strong>, <strong>Speed</strong>, <strong>State</strong>,
+<strong>Tools</strong>, <strong>VS</strong> and <strong>WAV</strong>. All groups are expanded when the window
+opens.</p>
+
+<h2 id="assigning">Assigning a key</h2>
+<ol>
+	<li>Select a command and press <kbd>Enter</kbd>, or double-click it. The <strong>Set Hot Key</strong> dialog
+	opens with the field <strong>Press a Key</strong>.</li>
+	<li>Press the key, optionally together with <kbd>Ctrl</kbd>, <kbd>Alt</kbd> or <kbd>Shift</kbd>. The key is
+	assigned as soon as it is pressed and the dialog closes.</li>
+</ol>
+<p>Modifier keys alone and <kbd>Caps Lock</kbd> are not accepted. <kbd>Esc</kbd> can be assigned like any other
+key, so use the <strong>Close</strong> button to leave the dialog without changes.</p>
+<p>If the key is already used by another command, a <strong>Hotkey Conflict Warning</strong> names both
+commands in the form <em>Group :: Command</em>. The new assignment is kept; change one of the two commands to
+resolve the conflict.</p>
+
+<h2 id="clearing">Clearing a key</h2>
+<p>Open the <strong>Set Hot Key</strong> dialog for the command and click <strong>Clear</strong>. The command then
+has no key.</p>
+
+<h2 id="buttons">Buttons</h2>
+<table>
+	<thead>
+		<tr><th>Control</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Restore Defaults</strong></td><td>Resets every command to its default key.</td></tr>
+		<tr><td><strong>Close</strong></td><td>Closes the window.</td></tr>
+	</tbody>
+</table>
+
+<h2 id="storage">Storage</h2>
+<p>Hotkeys are saved in <code>fceux.cfg</code> as <code>SDL.Hotkeys.&lt;name&gt;</code>; see
+<a href="configuration.html">Configuration</a>. Commands can also be bound to gamepad buttons on the
+Hotkey Bindings tab of <a href="gamepad-config.html">GamePad Config</a>.</p>
+<div class="note">While the <a href="family-keyboard.html">Family Keyboard</a> is enabled, all hotkeys except
+<em>Toggle Family Keyboard Enable</em> are disabled so that the keyboard can be used for typing.</div>

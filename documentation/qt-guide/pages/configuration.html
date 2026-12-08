@@ -1,0 +1,42 @@
+<p>FCEUX stores its settings in <code>fceux.cfg</code>. The same folder holds the default data folders:
+<code>fcs</code> (save states), <code>snaps</code> (screenshots), <code>gameinfo</code>, <code>sav</code> (game saves),
+<code>cheats</code>, <code>avi</code>, <code>wav</code>, <code>movies</code> and <code>input</code>.
+Explicitly configured data paths are not changed.</p>
+
+<h2 id="location">How the storage directory is chosen</h2>
+<ol>
+	<li>The <code>--config-dir folder</code> option, for that launch only.</li>
+	<li>The <code>FCEUX_CONFIG_DIR</code> environment variable, which names the directory directly.</li>
+	<li>The <code>FCEUX_HOME</code> environment variable, which selects its <code>.fceux</code> subdirectory.</li>
+	<li>An existing configuration: the previously selected directory, then the portable folder and
+	<code>~/.fceux</code>, then the Qt per-user application configuration locations. Windows prefers the
+	portable folder over <code>~/.fceux</code>; other platforms prefer <code>~/.fceux</code>.</li>
+	<li>If none exists, a startup dialog offers a per-user folder (recommended), portable storage or a custom folder.
+	The choice is remembered.</li>
+</ol>
+<p>Existing files are used in place and are never migrated. Use <code>fceux --choose-config-location</code> to open the
+selector again.</p>
+
+<h2 id="portable">Portable storage</h2>
+<ul>
+	<li>Windows, Linux and unbundled macOS executables: a <code>config</code> folder one level above the executable
+	directory (<code>../config</code>). For example, <code>FCEUX/bin/fceux.exe</code> uses
+	<code>FCEUX/config/fceux.cfg</code>.</li>
+	<li>macOS application bundles: a <code>config</code> folder beside the <code>.app</code>, outside the bundle.</li>
+</ul>
+
+<h2 id="ui-settings">Interface settings</h2>
+<p>The Qt interface settings, such as window geometry and the language, are stored in a human-readable
+<code>fceux.ini</code>. Edit it only while FCEUX is closed.</p>
+<ul>
+	<li>Windows: <code>%APPDATA%\TasEmulators\fceux.ini</code></li>
+	<li>Linux and macOS: <code>~/.config/TasEmulators/fceux.ini</code> (Linux honors <code>XDG_CONFIG_HOME</code>)</li>
+</ul>
+
+<h2 id="language">Language</h2>
+<p>English is built in. When translations are available and no language has been chosen, a language selector is
+shown at startup. Use <code>fceux --choose-language</code> to open it again.</p>
+
+<h2 id="bios">BIOS files</h2>
+<p><strong>Emulation &gt; FDS &gt; Load BIOS</strong> and <strong>Emulation &gt; Load Game Genie ROM</strong> copy the selected
+files to the configuration location as <code>disksys.rom</code> and <code>gg.rom</code>.</p>

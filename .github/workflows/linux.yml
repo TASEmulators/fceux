@@ -40,8 +40,8 @@ jobs:
           key: ccache-linux-${{ github.sha }}
           restore-keys: ccache-linux-
 
-      - name: Build help files
-        run: ./scripts/unix_make_docs.sh
+      - name: Check Qt guide is up to date
+        run: python3 scripts/build_qt_guide.py --check
 
       - name: Configure and build
         run: |

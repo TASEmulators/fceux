@@ -67,7 +67,7 @@ echo 'Install Dependency Qt5'
 echo '****************************************'
 sudo apt-get --assume-yes  install qtbase5-dev
 sudo apt-get --assume-yes  install qt5-qmake
-sudo apt-get --assume-yes  install qttools5-dev  # For Qt Help
+sudo apt-get --assume-yes  install qttools5-dev  # For Qt UiTools
 
 # Install x264 
 echo '****************************************'
@@ -103,7 +103,6 @@ echo '**************************'
 mkdir -p $INSTALL_PREFIX/usr;
 
 echo "Num CPU: `nproc`";
-./scripts/unix_make_docs.sh;
 
 mkdir buildQT; cd buildQT;
 cmake  \

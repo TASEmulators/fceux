@@ -1,0 +1,137 @@
+<p>The Profiler records timing markers that FCEUX places in its own code and shows them on a timeline. It shows
+where the emulator, the GUI and other threads spend their time, frame by frame. It is a tool for analyzing the
+performance of FCEUX itself, for example to find the cause of slow frames; it does not profile the emulated game.</p>
+
+<h2 id="opening">Opening the window</h2>
+<p>Choose <strong>Tools &gt; Profiler ...</strong>. Each use of the command opens a new Profiler window. The window
+position and size are saved, and the window can be part of a <a href="window-layouts.html">window layout</a>.
+<kbd>Esc</kbd> does not close the window; it is used to clear the time measurement.</p>
+<div class="note">Recording captures requires a build with the CMake option <code>FCEU_PROFILER_ENABLE</code>, which
+is on by default. In builds without it, <strong>Start Capture</strong> shows an explanation, but existing capture
+files can still be opened.</div>
+
+<h2 id="capture">Capture</h2>
+<table>
+	<thead>
+		<tr><th>Control</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Capture File:</strong></td><td>File that receives the capture. Defaults to
+		<code>profile.fcprof</code> in the base directory. The last used path is remembered.</td></tr>
+		<tr><td><strong>Browse...</strong></td><td>Selects the capture file with a file dialog.</td></tr>
+		<tr><td><strong>Start Capture</strong> / <strong>Stop Capture</strong></td><td>Starts recording markers from all
+		threads to the file, or stops and finalizes the file. An existing file is overwritten.</td></tr>
+		<tr><td>Status line</td><td>Shows <code>Idle</code>, the number of markers and bytes written while capturing,
+		<code>Finalizing capture...</code>, and finally <code>Capture saved: ...</code>.</td></tr>
+	</tbody>
+</table>
+<p>The path field and <strong>Browse...</strong> are disabled while a capture is running. Closing the window stops a
+running capture.</p>
+
+<h2 id="viewer">Viewer</h2>
+<p><strong>Open Capture...</strong> loads a <code>.fcprof</code> file; loading runs in the background and shows a
+progress percentage. Afterwards the label next to the button shows the file name, the number of markers and
+threads and the capture duration. It also notes <code>[file is truncated]</code>,
+<code>[capture was not finalized]</code> or the number of unclosed and stray end markers when the capture is
+incomplete.</p>
+
+<h3 id="timeline">Timeline</h3>
+<p>Each thread has a horizontal lane, labeled on the left with the thread name. Each marker pair is drawn as a
+colored block from its start to its end time; nested markers are drawn in rows below their parent. A time ruler is
+shown at the top. Block labels appear when a block is wide enough.</p>
+<table>
+	<thead>
+		<tr><th>Action</th><th>Effect</th></tr>
+	</thead>
+	<tbody>
+		<tr><td>Hover over a block</td><td>Tooltip with the marker name, function, source file and line, duration and
+		start time.</td></tr>
+		<tr><td>Mouse wheel</td><td>Zooms in or out around the mouse position.</td></tr>
+		<tr><td><kbd>Shift</kbd> + mouse wheel</td><td>Scrolls the lanes vertically.</td></tr>
+		<tr><td>Drag with the left button</td><td>Pans the view horizontally and vertically.</td></tr>
+		<tr><td>Click a thread label</td><td>Collapses the lane to its top row or expands it again.</td></tr>
+		<tr><td>Click in the timeline</td><td>Sets a reference line, snapped to a nearby block edge. While it is set,
+		a second line follows the mouse and a box shows the time difference (&Delta;) between them. Click again,
+		right-click or press <kbd>Esc</kbd> to clear it.</td></tr>
+	</tbody>
+</table>
+
+<h3 id="zoom-and-frames">Zoom and frames</h3>
+<table>
+	<thead>
+		<tr><th>Control</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Zoom In</strong> / <strong>Zoom Out</strong></td><td>Change the zoom level.</td></tr>
+		<tr><td><strong>Fit</strong></td><td>Shows the whole capture.</td></tr>
+		<tr><td><strong>Frame Marker:</strong></td><td>Selects the marker that defines a frame. The list contains every
+		marker that occurs in the capture, shown as name, file and line. The emulator's
+		<code>Emulate Single Frame</code> marker is selected by default.</td></tr>
+		<tr><td><strong>Frame:</strong></td><td>Number of the frame to show. Changing it zooms to that frame with a
+		small margin.</td></tr>
+		<tr><td><strong>Prev</strong> / <strong>Next</strong></td><td>Go to the previous or next frame.</td></tr>
+		<tr><td>Frame line</td><td>Shows the number of frames found, or the selected frame's duration and start
+		time. The selected frame is marked with red lines in the timeline.</td></tr>
+	</tbody>
+</table>
+
+<h3 id="find">Find Marker</h3>
+<p>Type part of a marker name or function name in the <strong>Find Marker:</strong> field; the search is not case
+sensitive and an empty field matches all markers. <kbd>Enter</kbd> finds the next match.</p>
+<table>
+	<thead>
+		<tr><th>Control</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>First</strong> / <strong>Last</strong></td><td>Go to the earliest or latest matching block.</td></tr>
+		<tr><td><strong>Prev</strong> / <strong>Next</strong></td><td>Go to the previous or next matching block in time
+		order, wrapping around at the ends.</td></tr>
+		<tr><td><strong>Longest</strong></td><td>Go to the matching block with the longest duration.</td></tr>
+		<tr><td><strong>Next Longest</strong></td><td>Go to the next shorter matching block.</td></tr>
+	</tbody>
+</table>
+<p>The found block is centered, highlighted with a yellow frame and used as the measurement reference. The line
+below the find field describes it.</p>
+
+<h2 id="menus">Menus and shortcuts</h2>
+<table>
+	<thead>
+		<tr><th>Command</th><th>Shortcut</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>File &gt; Open Capture...</strong></td><td><kbd>Ctrl+O</kbd></td></tr>
+		<tr><td><strong>File &gt; Close</strong></td><td><kbd>Ctrl+W</kbd></td></tr>
+		<tr><td><strong>View &gt; Zoom In</strong></td><td><kbd>Ctrl++</kbd>, <kbd>Ctrl+=</kbd>, <kbd>+</kbd>,
+		<kbd>=</kbd></td></tr>
+		<tr><td><strong>View &gt; Zoom Out</strong></td><td><kbd>Ctrl+-</kbd>, <kbd>-</kbd></td></tr>
+		<tr><td><strong>View &gt; Fit All</strong></td><td><kbd>Ctrl+0</kbd>, <kbd>0</kbd></td></tr>
+		<tr><td><strong>View &gt; Previous Frame</strong></td><td><kbd>[</kbd>, <kbd>,</kbd></td></tr>
+		<tr><td><strong>View &gt; Next Frame</strong></td><td><kbd>]</kbd>, <kbd>.</kbd></td></tr>
+		<tr><td><strong>Find &gt; Find Marker...</strong> (focus the find field)</td><td><kbd>Ctrl+F</kbd></td></tr>
+		<tr><td><strong>Find &gt; First Marker</strong></td><td><kbd>Ctrl+Home</kbd></td></tr>
+		<tr><td><strong>Find &gt; Next Marker</strong></td><td><kbd>F3</kbd>, <kbd>Ctrl+G</kbd></td></tr>
+		<tr><td><strong>Find &gt; Previous Marker</strong></td><td><kbd>Shift+F3</kbd>, <kbd>Ctrl+Shift+G</kbd></td></tr>
+		<tr><td><strong>Find &gt; Last Marker</strong></td><td><kbd>Ctrl+End</kbd></td></tr>
+		<tr><td><strong>Find &gt; Longest Marker</strong></td><td><kbd>Ctrl+L</kbd></td></tr>
+		<tr><td><strong>Find &gt; Next Longest Marker</strong></td><td><kbd>Ctrl+Shift+L</kbd></td></tr>
+	</tbody>
+</table>
+
+<h2 id="workflow">Finding a slow frame</h2>
+<ol>
+	<li>Press <strong>Start Capture</strong>, reproduce the slowdown in the game, then press
+	<strong>Stop Capture</strong>.</li>
+	<li>Press <strong>Open Capture...</strong> and open the file just written.</li>
+	<li>With <code>Emulate Single Frame</code> as frame marker, type <code>Emulate Single Frame</code> in the find
+	field and press <strong>Longest</strong> to jump to the slowest frame.</li>
+	<li>Hover over the nested blocks to see which parts took the most time. Click at the start of a block and move
+	the mouse to its end to measure intervals.</li>
+	<li>Press <strong>Next Longest</strong> to inspect further slow frames.</li>
+</ol>
+
+<h2 id="file-format">Capture file format (.fcprof)</h2>
+<p>A capture is a binary file with little-endian integers. It starts with a 28-byte header: the magic text
+<code>FCEUPROF</code>, a format version (currently 1), the timestamp frequency in counts per second and the start
+timestamp. Chunks follow, each with a type byte and a payload size: strings, marker sites (source file, line,
+function and comment), thread names, blocks of start and end markers, and a footer with the total marker count.
+A capture that was interrupted, for example by a crash, remains readable up to its last complete chunk.</p>

@@ -209,8 +209,6 @@ class  consoleWin_t : public QMainWindow
 		void postStatusMessage( const char *msg );
 		void setSoundUseGlobalFocus(bool enable);
 
-		void OpenHelpWindow(QString subpage = QString());
-
 		int  getPeriodicInterval(void);
 
 		QColor *getVideoBgColorPtr(void){ return &videoBgColor; }
@@ -337,11 +335,6 @@ class  consoleWin_t : public QMainWindow
 
 		double       refreshRate;
 		unsigned int updateCounter;
-#ifdef WIN32
-		HWND   helpWin;
-#else
-		int    helpWin;
-#endif
 	protected:
 		void resizeEvent(QResizeEvent *event) override;
 		void closeEvent(QCloseEvent *event) override;
@@ -370,7 +363,7 @@ class  consoleWin_t : public QMainWindow
 		void transferVideoBuffer(bool allowRedraw);
 		void syncAutoFirePatternMenu(void);
 
-		QString findHelpFile(void);
+		QString findLocalQtGuide(void);
 
 	public:
 	signals:

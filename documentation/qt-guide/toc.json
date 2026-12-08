@@ -1,0 +1,66 @@
+[
+	{"id": "index", "title": "Overview"},
+	{"id": "getting-started", "title": "Getting Started"},
+	{"id": "main-window", "title": "Main Window and Menus", "children": [
+		{"id": "menu-file", "title": "File Menu", "children": [
+			{"id": "lua-scripting", "title": "Lua Scripting"},
+			{"id": "javascript", "title": "JavaScript"}
+		]},
+		{"id": "menu-movie", "title": "Movie Menu"},
+		{"id": "menu-options", "title": "Options Menu", "children": [
+			{"id": "input-config", "title": "Input Config"},
+			{"id": "gamepad-config", "title": "GamePad Config"},
+			{"id": "sound-config", "title": "Sound Config"},
+			{"id": "video-config", "title": "Video Config"},
+			{"id": "hotkey-config", "title": "HotKey Config"},
+			{"id": "palette-config", "title": "Palette Config"},
+			{"id": "gui-config", "title": "GUI Config"},
+			{"id": "timing-config", "title": "Timing Config"},
+			{"id": "state-recorder-config", "title": "State Recorder Config"},
+			{"id": "retroachievements", "title": "RetroAchievements"},
+			{"id": "movie-options", "title": "Movie Options"}
+		]},
+		{"id": "menu-emulation", "title": "Emulation Menu", "children": [
+			{"id": "family-keyboard", "title": "Virtual Family Keyboard"}
+		]},
+		{"id": "menu-tools", "title": "Tools Menu", "children": [
+			{"id": "cheats", "title": "Cheats"},
+			{"id": "ram-search", "title": "RAM Search"},
+			{"id": "ram-watch", "title": "RAM Watch"},
+			{"id": "frame-timing", "title": "Frame Timing"},
+			{"id": "profiler", "title": "Profiler"},
+			{"id": "palette-editor", "title": "Palette Editor"},
+			{"id": "avi-riff-viewer", "title": "AVI RIFF Viewer"},
+			{"id": "tas-editor", "title": "TAS Editor"},
+			{"id": "board-control", "title": "Board Control"},
+			{"id": "dockable-widgets", "title": "Dockable Widgets"},
+			{"id": "window-layouts", "title": "Window Layouts"}
+		]},
+		{"id": "menu-debug", "title": "Debug Menu", "children": [
+			{"id": "debugger", "title": "Debugger"},
+			{"id": "debug-symbols", "title": "Debug Symbols"},
+			{"id": "hex-editor", "title": "Hex Editor"},
+			{"id": "ppu-viewer", "title": "PPU Viewer"},
+			{"id": "sprite-viewer", "title": "Sprite Viewer"},
+			{"id": "nametable-viewer", "title": "Name Table Viewer"},
+			{"id": "trace-logger", "title": "Trace Logger"},
+			{"id": "code-data-logger", "title": "Code/Data Logger"},
+			{"id": "lua-debugger", "title": "Lua Debugger"},
+			{"id": "game-genie", "title": "Game Genie Encode/Decode"},
+			{"id": "ines-header-editor", "title": "NES Header Editor"}
+		]},
+		{"id": "menu-netplay", "title": "NetPlay Menu", "children": [
+			{"id": "netplay", "title": "NetPlay Dialogs"}
+		]},
+		{"id": "menu-help", "title": "Help Menu", "children": [
+			{"id": "message-log", "title": "Message Log"}
+		]}
+	]},
+	{"id": "hotkeys", "title": "Hotkeys"},
+	{"id": "save-states", "title": "Save States"},
+	{"id": "movies", "title": "Movies and Recording"},
+	{"id": "command-line", "title": "Command Line Options"},
+	{"id": "configuration", "title": "Configuration and Storage"},
+	{"id": "troubleshooting", "title": "Troubleshooting"},
+	{"id": "about", "title": "About This Manual"}
+]

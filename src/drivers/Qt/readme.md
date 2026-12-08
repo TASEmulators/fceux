@@ -4,6 +4,23 @@ This README is the home for Qt-specific documentation for Windows, macOS,
 and Linux. Workspace setup information remains in the
 [main README](../../../readme.md#windows-qt-development-visual-studio-2022).
 
+## Documentation
+
+The Qt GUI guide is HTML documentation for the Qt/SDL interface. Its sources
+are in `documentation/qt-guide`: page fragments in `pages/`, the navigation tree
+in `toc.json`, the page template and the stylesheet. After editing them, run
+`python3 scripts/build_qt_guide.py` to regenerate the complete pages in
+`web/qt-guide`, which are committed because fceux.com is served from this
+repository. `--check` verifies they are current. The guide is published at
+<https://fceux.com/web/qt-guide/index.html> and available offline from
+**Help > Documentation > Local**. The hotkey reference is generated from the
+defaults in `src/drivers/Qt/config.cpp`. Builds with Python 3 write a
+version-stamped copy to `qt-guide` in the build directory and install that copy;
+other builds install the committed pages. Neither needs a manual edit at release
+time. Install locations are `share/doc/fceux/qt-guide` (`CMAKE_INSTALL_DOCDIR`)
+on Unix, `Contents/Resources/qt-guide` in the macOS bundle and `doc/qt-guide`
+in the Windows package. The man pages in `documentation/` are separate.
+
 ## Pause on menu access
 
 **Options > GUI Config > Pause On Menu Access** pauses a running game while a

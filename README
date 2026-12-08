@@ -68,8 +68,6 @@ every feature.
    Qml           optional  JavaScript scripting                           qtdeclarative5-dev    qt6-declarative-dev
    UiTools       optional  Lets JavaScript scripts load user interface    qttools5-dev          qt6-tools-dev
                            (.ui) files at run time
-   Help          optional  Offline help pages. Also needs -DQHELP=1,      qttools5-dev          qt6-tools-dev
-                           see section 4.
 
 Network is checked as optional for Qt5 by cmake, but NetPlay cannot be compiled without it, so
 treat it as required for both. The package names above were checked on a current Ubuntu. Other
@@ -200,13 +198,11 @@ OpenGL options:
 For Linux builds, the OpenGL library preference can be either GLVND or LEGACY (default). 
 To use GLVND OpenGL, add a -DGLVND=1 on the cmake command line.
 
-Qt Help Engine options:
-The GUI supports both online and offline documentation options.
-Online documentation requires an internet connection and a browser.
-Qt supports an help engine that can read compiled html files (made via the Qt qhelpgenerator tool),
-these files can reside locally on ones computer and be accessed by the GUI using the Qt help engine module.
-The Qt help engine is an optional dependency and can be enabled in the build by
-adding a -DQHELP=1 on the cmake command line.
+Documentation options:
+The GUI opens the Qt/SDL Guide from Help -> Documentation, either online or from the local copy
+installed with the application. The guide is plain HTML and needs no Qt module. When Python 3 is
+found, cmake builds a version-stamped copy of the guide; otherwise it installs the pre-built pages
+from web/qt-guide. On Unix the guide is installed to share/doc/fceux/qt-guide.
 
 Qt Styling Options:
 The Qt GUI can use custom Qt widget styling by providing it a Qt stylesheet file.

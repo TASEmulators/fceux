@@ -1,0 +1,42 @@
+<p>The Board Control window shows the controls of the loaded cartridge board and lets you change them. At present
+these are DIP switches: small switches on the circuit board of VS. System arcade games and of some multicarts that
+select game settings or the menu shown at power-on.</p>
+
+<h2 id="opening">Opening the window</h2>
+<p>Choose <strong>Tools &gt; Board Control ...</strong>. Only one Board Control window can be open; choosing the
+command again brings it to the front. The window follows the loaded game: when a game is loaded or closed, its
+contents are rebuilt. If the board has no controls, the window shows <code>The loaded board has no controls
+available.</code></p>
+<div class="note">Board Control is not available while <a href="retroachievements.html">RetroAchievements</a>
+hardcore mode is active. An open Board Control window is closed when hardcore mode is turned on.</div>
+
+<h2 id="dip-switches">DIP Switches</h2>
+<p>The <strong>DIP Switches</strong> group shows each bank of switches as a picture of a physical DIP switch
+package. The <code>ON</code> position is at the top, and each switch is numbered below, with switch 1 on the
+left. Hover over a switch to see its name. Click a switch to flip it.</p>
+<p>The display is refreshed four times per second, so switches changed by the game or by other means, such as a
+reset, are shown with their current position.</p>
+
+<h3 id="supported-boards">Boards with DIP switches</h3>
+<table>
+	<thead>
+		<tr><th>Board</th><th>Switches</th><th>Notes</th></tr>
+	</thead>
+	<tbody>
+		<tr><td>VS. System games</td><td>8</td><td>The switches set game options such as difficulty, number of lives
+		or coins per credit; their meaning depends on the game. Changes are queued as emulator commands, so they are
+		recorded in movies and sent over netplay.</td></tr>
+		<tr><td>FK23C and FK23CA multicarts (mapper 176)</td><td>3</td><td rowspan="4">On these multicarts the
+		switches select which set of games the menu offers. Power-on sets all switches to off, and each reset advances
+		the switch value by one, as on the real cartridge.</td></tr>
+		<tr><td>D1038 multicarts (mapper 60 variant)</td><td>2</td></tr>
+		<tr><td>BS-5 multicarts</td><td>2</td></tr>
+		<tr><td>HP10xx/HP20xx multicarts (mapper 260)</td><td>4</td></tr>
+	</tbody>
+</table>
+<p>Many games only read their switches at power-on or reset. VS. System games usually read them when the game
+starts, so use <strong>Emulation &gt; Power</strong> after changing a switch. On the multicarts, change the switches
+while the menu is shown, or after a reset, because the reset itself changes them.</p>
+<div class="note">On the multicarts, a switch change is applied directly and is not recorded in movies. The switch
+positions of the FK23C, D1038 and HP10xx/HP20xx boards are stored in save states; those of the BS-5 board are
+not.</div>

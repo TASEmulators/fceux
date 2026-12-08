@@ -1,0 +1,157 @@
+<p>The GUI Config dialog controls the appearance and general behavior of the FCEUX user interface: the
+interface theme, native file dialogs and menu bar, pausing on menu access, tool window taskbar entries and the
+right-click context menu. These settings affect only the application interface; the colors of the emulated game
+are set in <a href="palette-config.html">Palette Config</a>. Open the dialog with
+<strong>Options &gt; GUI Config</strong>. Changes are applied immediately.</p>
+
+<h2 id="menus">Menus</h2>
+<table>
+	<thead>
+		<tr><th>Menu item</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>File &gt; Style Preview...</strong></td><td>Opens the <a href="#style-preview">GUI Style Test
+		Window</a>, which shows common widgets in the current style.</td></tr>
+		<tr><td><strong>File &gt; Close</strong></td><td>Closes the dialog. Uses the platform's standard close shortcut
+		(usually <kbd>Ctrl+W</kbd>).</td></tr>
+		<tr><td><strong>Color &gt; Edit Interface Colors...</strong></td><td>Opens the
+		<a href="#interface-colors">GUI Color Palette Edit</a> window. Only one such window can be open.</td></tr>
+	</tbody>
+</table>
+
+<h2 id="general-options">General options</h2>
+<table>
+	<thead>
+		<tr><th>Control</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Use Native OS File Dialog</strong></td><td>Uses the operating system's file picker instead of
+		the Qt file dialog in all FCEUX file dialogs (<code>SDL.UseNativeFileDialog</code>, default off).</td></tr>
+		<tr><td><strong>Use Native OS Menu Bar</strong></td><td>Uses the desktop's native menu bar where the platform
+		supports one, for example the global menu bar on macOS. Applied to the main window immediately
+		(<code>SDL.UseNativeMenuBar</code>, default off).</td></tr>
+		<tr><td><strong>Pause On Menu Access</strong></td><td>Pauses emulation while a main window menu, the gamepad menu,
+		a state slot context menu or the ROM file browser is open (<code>SDL.PauseOnMainMenuAccess</code>, default
+		on).</td></tr>
+		<tr><td><strong>Separate Taskbar Entry for Tool Windows</strong></td><td>Opens tool windows as independent top
+		level windows, each with its own taskbar entry. Applies to tool windows opened after the change
+		(<code>SDL.ToolWindowTaskbarEntry</code>, default off).</td></tr>
+		<tr><td><strong>Enable Right-Click Context Menu</strong></td><td>Shows a context menu when you right-click the
+		game view (<code>SDL.ContextMenuEnable</code>, default on). When enabled, the context menu itself contains an
+		entry that points back to this option.</td></tr>
+		<tr><td><strong>Show Splash Screen at Startup</strong></td><td>Shows the splash screen the next time FCEUX
+		starts.</td></tr>
+		<tr><td><strong>Use X11 (xcb) on Wayland (restart required)</strong></td><td>Linux only. On a Wayland session,
+		runs FCEUX through the X11 compatibility layer (XWayland) by setting <code>QT_QPA_PLATFORM=xcb</code> at startup.
+		A <code>QT_QPA_PLATFORM</code> environment variable set outside FCEUX takes precedence. Takes effect after a
+		restart.</td></tr>
+	</tbody>
+</table>
+<p>The splash screen, Wayland and preset settings are stored in the Qt settings file of FCEUX (organization
+<code>TasEmulators</code>, application <code>fceux</code>), not in <code>fceux.cfg</code>. The other options are
+stored in <code>fceux.cfg</code>; see <a href="configuration.html">Configuration</a>.</p>
+
+<h2 id="style">Style</h2>
+<h3 id="presets">Preset</h3>
+<p>The <strong>Preset</strong> list selects the interface theme:</p>
+<table>
+	<thead>
+		<tr><th>Preset</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Default</strong></td><td>The standard colors of the selected base style, without a stylesheet.
+		Custom palette and stylesheet settings are ignored.</td></tr>
+		<tr><td><strong>Dark 2026</strong>, <strong>Darkeum</strong>, <strong>Integrid</strong>,
+		<strong>Combinear</strong>, <strong>Adaptic</strong></td><td>Built-in themes. Each consists of a Qt palette and a
+		Qt stylesheet compiled into FCEUX. They always use the Fusion base style, so the <strong>Base</strong> list is
+		disabled.</td></tr>
+		<tr><td><strong>Custom</strong></td><td>Uses the selected base style plus the optional custom interface colors
+		and stylesheet below. This is the preset used when none has been chosen yet.</td></tr>
+	</tbody>
+</table>
+<p>Changing the preset closes an open <strong>GUI Color Palette Edit</strong> window and applies the new theme
+immediately.</p>
+
+<h3 id="base-style">Base</h3>
+<p>The <strong>Base</strong> list contains the Qt widget styles available on your system, for example
+<code>Fusion</code> or <code>Windows</code>. The selection is stored in <code>SDL.GuiStyle</code>; if it is empty,
+Fusion is used. The list is available for the <strong>Default</strong> and <strong>Custom</strong> presets.</p>
+
+<h3 id="custom-palette-stylesheet">Custom Palette and Stylesheet</h3>
+<p>This group is enabled only for the <strong>Custom</strong> preset.</p>
+<table>
+	<thead>
+		<tr><th>Control</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Use Custom Interface Colors (QPalette)</strong></td><td>Applies the colors from the selected
+		<code>.qpal</code> file to the interface (<code>SDL.UseCustomQPal</code>).</td></tr>
+		<tr><td><strong>Open</strong> (palette)</td><td>Selects a <code>.qpal</code> file (<code>SDL.QPaletteFile</code>)
+		and applies it.</td></tr>
+		<tr><td><strong>Clear</strong> (palette)</td><td>Clears the selected palette file.</td></tr>
+		<tr><td><strong>Use Custom Stylesheet</strong></td><td>Applies the selected Qt stylesheet to the interface
+		(<code>SDL.UseCustomQss</code>).</td></tr>
+		<tr><td><strong>Open</strong> (stylesheet)</td><td>Selects a <code>.qss</code> file
+		(<code>SDL.QtStyleSheet</code>) and applies it.</td></tr>
+		<tr><td><strong>Clear</strong> (stylesheet)</td><td>Clears the selected stylesheet.</td></tr>
+	</tbody>
+</table>
+<p>The read-only fields below the buttons show the selected files. A file is used only when the matching check box
+is enabled.</p>
+<p>Qt stylesheets use a CSS-like syntax to change the look of widgets. An invalid or incomplete stylesheet can make
+controls hard to read; use <strong>Clear</strong> or select the <strong>Default</strong> preset to recover. When a
+custom stylesheet is loaded, FCEUX also registers a Qt resource file with the same base name and the extension
+<code>.rcc</code> from the same folder, if it exists. Stylesheets can use it for images.</p>
+<p>The file dialogs add sidebar shortcuts for the file system root, your home directory, the FCEUX base directory
+and, if they exist, the <code>qss</code> folder next to the executable's folder
+(<code>&lt;executable dir&gt;/../qss</code>) and, on Linux and macOS, <code>/usr/share/fceux/qss</code>. The
+FCEUX source distribution contains the built-in themes as <code>.qss</code> and <code>.qpal</code> files in its
+<code>qss</code> folder, which can serve as a starting point for your own theme.</p>
+
+<h2 id="interface-colors">GUI Color Palette Edit</h2>
+<p><strong>Color &gt; Edit Interface Colors...</strong> opens a window that lists every Qt palette color role
+(Window, WindowText, Base, AlternateBase, ToolTipBase, ToolTipText, PlaceholderText, Text, Button, ButtonText,
+BrightText, Light, Midlight, Mid, Dark, Shadow, Highlight, HighlightedText, Link, LinkVisited, NoRole) in three
+columns for the <strong>Active</strong>, <strong>Disabled</strong> and <strong>Inactive</strong> color groups. Each
+entry shows the current color and an <strong>Edit</strong> button.</p>
+<ul>
+	<li><strong>Edit</strong> opens a color picker. Color changes are previewed live on the whole interface.
+	<strong>OK</strong> keeps the color, <strong>Cancel</strong> restores the original color and
+	<strong>Reset</strong> returns to the original color without closing the picker.</li>
+	<li><strong>File &gt; Save As</strong> (<kbd>Ctrl+Shift+S</kbd> on most platforms) saves the palette to a
+	<code>.qpal</code> file.</li>
+	<li><strong>File &gt; Close</strong> closes the window.</li>
+</ul>
+<p>Edited colors are not stored in the configuration. To keep them, save them to a file and select that file with
+<strong>Open</strong> in the <a href="#custom-palette-stylesheet">Custom Palette and Stylesheet</a> group.</p>
+
+<h3 id="qpal-format">QPalette file format</h3>
+<p>A <code>.qpal</code> file is a text file with one color per line in the form
+<code>Group::Role = #rrggbb</code>, where the group is <code>Active</code>, <code>Inactive</code> or
+<code>Disabled</code> and the role is one of the names listed above:</p>
+<pre>Active::Window = #353535
+Active::WindowText = #ffffff
+Disabled::WindowText = #7f7f7f</pre>
+<p>Roles missing from the file keep the default color of the style.</p>
+
+<h2 id="style-preview">Style preview</h2>
+<p><strong>File &gt; Style Preview...</strong> opens the <strong>GUI Style Test Window</strong>. It shows labels,
+line edits, links, push buttons, radio buttons, check boxes, a text edit and selection widgets in enabled and
+disabled states, so you can check a theme before using the emulator's tool windows. Close it with
+<strong>File &gt; Close</strong>.</p>
+
+<h2 id="workflows">Common tasks</h2>
+<h3 id="apply-theme">Using a built-in dark theme</h3>
+<ol>
+	<li>Open <strong>Options &gt; GUI Config</strong>.</li>
+	<li>Select <strong>Dark 2026</strong> or another theme in <strong>Preset</strong>.</li>
+</ol>
+<h3 id="own-theme">Creating your own theme</h3>
+<ol>
+	<li>Select the <strong>Custom</strong> preset and a <strong>Base</strong> style.</li>
+	<li>Use <strong>Color &gt; Edit Interface Colors...</strong> to adjust colors, then <strong>File &gt; Save
+	As</strong> to save a <code>.qpal</code> file.</li>
+	<li>Click <strong>Open</strong> in the palette row, select the saved file and check <strong>Use Custom Interface
+	Colors (QPalette)</strong>.</li>
+	<li>Optionally load a <code>.qss</code> stylesheet and check <strong>Use Custom Stylesheet</strong>.</li>
+</ol>

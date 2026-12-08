@@ -1,0 +1,142 @@
+<p>The Code/Data Logger marks every byte of the ROM that the game uses, recording whether it was executed as code
+or read as data. The result shows which parts of a ROM are used, helps separate code from data when
+disassembling, and can be saved as a <code>.cdl</code> file or used to build a ROM that only contains the used
+bytes.</p>
+
+<h2 id="opening">Opening the window</h2>
+<p>Choose <strong>Debug &gt; Code/Data Logger...</strong>. Only one Code/Data Logger window can be open; choosing the
+menu item again brings it to the front. It is not available while RetroAchievements hardcore mode is active. The
+window can be part of a <a href="window-layouts.html">window layout</a>, and its position and size are saved
+between sessions.</p>
+
+<h2 id="concept">How logging works</h2>
+<p>While logging runs, each PRG ROM byte the CPU reads is marked:</p>
+<ul>
+	<li><strong>Code</strong>: the byte was fetched as part of an instruction (opcode or operand).</li>
+	<li><strong>Data</strong>: the byte was read by an instruction, for example by <code>LDA</code>, or is an
+	interrupt vector used by the CPU.</li>
+</ul>
+<p>For CHR ROM, a byte is marked when the PPU uses it to draw the picture, or when the game reads it through
+<code>$2007</code>. Marks are only ever added; a byte that was used once stays marked until the log is reset.
+Bytes never used remain unlogged, which usually means the game did not reach the code or data during logging.</p>
+
+<h2 id="status">Status and controls</h2>
+<p>The <strong>Code/Data Log Status</strong> group shows six counters, each as a number of bytes in hex and as a
+percentage of the ROM. Without a loaded game they show <code>------</code>.</p>
+<table>
+	<thead>
+		<tr><th>Counter</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>PRG Logged as Code</strong></td><td>PRG ROM bytes executed.</td></tr>
+		<tr><td><strong>PRG Logged as Data</strong></td><td>PRG ROM bytes read as data.</td></tr>
+		<tr><td><strong>PRG not Logged</strong></td><td>PRG ROM bytes not used yet.</td></tr>
+		<tr><td><strong>CHR Logged as Code</strong></td><td>CHR ROM bytes drawn by the PPU.</td></tr>
+		<tr><td><strong>CHR Logged as Data</strong></td><td>CHR ROM bytes read through <code>$2007</code>.</td></tr>
+		<tr><td><strong>CHR not Logged</strong></td><td>CHR ROM bytes not used yet.</td></tr>
+	</tbody>
+</table>
+<p>A byte used both ways counts as code and as data. Below the counters, a label shows whether the logger is running
+(green) or paused (red). The window refreshes five times per second.</p>
+<table>
+	<thead>
+		<tr><th>Control</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Reset Log</strong></td><td>Clears all marks.</td></tr>
+		<tr><td><strong>Start</strong> / <strong>Pause</strong></td><td>Starts or pauses logging.</td></tr>
+		<tr><td><strong>Save</strong></td><td>Saves the log to the current <code>.cdl</code> file, or to the default
+		file if none has been chosen.</td></tr>
+		<tr><td><strong>Load</strong></td><td>Loads a <code>.cdl</code> file (<strong>Load CDL File</strong>
+		dialog).</td></tr>
+		<tr><td><strong>Save As</strong></td><td>Saves the log under a new name (<strong>Save CDL File As</strong>
+		dialog).</td></tr>
+	</tbody>
+</table>
+<p>The <strong>CDL File</strong> label shows the current file. The <strong>File</strong> menu has the same
+<strong>Load</strong>, <strong>Save</strong> and <strong>Save As</strong> commands, with the standard Open, Save
+and Save As shortcuts, and <strong>Close</strong>.</p>
+<p>Loading a file merges it into the current log: bytes marked in either the file or the current log are marked
+afterwards. Click <strong>Reset Log</strong> first to replace the log instead.</p>
+
+<h2 id="workflow-options">Logging workflow options</h2>
+<table>
+	<thead>
+		<tr><th>Option</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Auto-save .CDL when closing ROMs</strong></td><td>Saves the log when the game is closed, if
+		logging was started for that game. On by default.</td></tr>
+		<tr><td><strong>Auto-load .CDL when opening this window</strong></td><td>Loads the game's default
+		<code>.cdl</code> file, if it exists, when the window opens. On by default.</td></tr>
+		<tr><td><strong>Auto-resume logging when loading ROMs</strong></td><td>When a game is loaded and its default
+		<code>.cdl</code> file exists, loads it and starts logging, even if the window is not open. Off by
+		default.</td></tr>
+	</tbody>
+</table>
+<p>Loading a game always resets the log and forgets the current file name. Closing a game pauses logging.</p>
+
+<h2 id="generate-rom">Generating ROMs</h2>
+<p>The <strong>Generate ROM</strong> group writes a copy of the ROM in iNES format, using the <strong>Save Stripped
+File As...</strong> dialog:</p>
+<ul>
+	<li><strong>Save Stripped Data</strong> keeps the PRG and CHR ROM bytes logged as code or data and sets all
+	other bytes to zero. If the game still runs the same way with this ROM, the log covers everything that was
+	played.</li>
+	<li><strong>Save Unused Data</strong> does the opposite: it sets all logged bytes to zero and keeps the rest,
+	which makes it easier to look at the parts of the ROM that were never used.</li>
+</ul>
+<p>Both commands need a non-empty log and do not work with NSF files.</p>
+
+<h2 id="cdl-file">The .cdl file</h2>
+<p>By default the log file is in the folder of the ROM and has the name of the ROM with the extension
+<code>.cdl</code>, for example <code>mygame.cdl</code> for <code>mygame.nes</code>. For a ROM in an archive, the
+folder of the archive is used.</p>
+<p>The file contains one byte for each PRG ROM byte, followed by one byte for each CHR ROM byte. Games with CHR RAM
+have no CHR part. The file can be read by other tools, such as disassemblers, to separate code from data.</p>
+<h3 id="prg-bits">PRG bytes</h3>
+<table>
+	<thead>
+		<tr><th>Bits</th><th>Meaning</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><code>0x01</code></td><td>Executed as code.</td></tr>
+		<tr><td><code>0x02</code></td><td>Read as data.</td></tr>
+		<tr><td><code>0x0C</code></td><td>The 8 KB CPU area the byte was last mapped to when logged: 0 =
+		<code>$8000</code>, <code>0x04</code> = <code>$A000</code>, <code>0x08</code> = <code>$C000</code>,
+		<code>0x0C</code> = <code>$E000</code>.</td></tr>
+		<tr><td><code>0x10</code></td><td>Code reached through an indirect jump, <code>JMP ($nnnn)</code>.</td></tr>
+		<tr><td><code>0x20</code></td><td>Data read through an indirect pointer, <code>($nn,X)</code> or
+		<code>($nn),Y</code>.</td></tr>
+		<tr><td><code>0x40</code></td><td>Not used by FCEUX.</td></tr>
+		<tr><td><code>0x80</code></td><td>Accessed while mapped below <code>$8000</code>, for example in the
+		<code>$6000</code>&ndash;<code>$7FFF</code> area.</td></tr>
+	</tbody>
+</table>
+<h3 id="chr-bits">CHR bytes</h3>
+<table>
+	<thead>
+		<tr><th>Bits</th><th>Meaning</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><code>0x01</code></td><td>Drawn by the PPU.</td></tr>
+		<tr><td><code>0x02</code></td><td>Read through <code>$2007</code>.</td></tr>
+	</tbody>
+</table>
+
+<h2 id="other-tools">Use with other tools</h2>
+<ul>
+	<li>The <a href="debugger.html">Debugger</a> shows the code/data marks of each line in the disassembly while a log
+	is active, and <strong>Debug &gt; Break On... &gt; Unlogged Code</strong> and <strong>Unlogged Data</strong> stop
+	emulation the first time the game executes or reads a byte not logged before.</li>
+	<li>The <a href="trace-logger.html">Trace Logger</a> can restrict its log to instructions that touch newly
+	logged code or data.</li>
+</ul>
+
+<h2 id="workflow">Workflow: finding the code for a new event</h2>
+<ol>
+	<li>Start logging and play through the parts of the game that do not involve the event.</li>
+	<li>In the <a href="trace-logger.html">Trace Logger</a>, check <strong>Only Log Newly Mapped Code</strong> and
+	start logging.</li>
+	<li>Trigger the event. The trace log now contains mainly the code that runs only for that event.</li>
+</ol>

@@ -1,0 +1,219 @@
+<p>FCEUX can connect to <a href="https://retroachievements.org/">RetroAchievements</a>, a free online service that
+adds achievements and leaderboards to classic games. Once you are logged in, FCEUX identifies the loaded game,
+unlocks its achievements while you play and submits leaderboard scores to your account. The service is set up in
+the RetroAchievements dialog, opened with <strong>Options &gt; RetroAchievements...</strong>. The achievements and
+leaderboards of the loaded game are listed in a separate window, opened with <strong>Tools &gt; Achievements
+...</strong>.</p>
+
+<div class="note">RetroAchievements support is optional at build time. If your build of FCEUX was made without
+it, the <strong>Options &gt; RetroAchievements...</strong> and <strong>Tools &gt; Achievements ...</strong> menu
+items are not present.</div>
+
+<h2 id="getting-started">Getting started</h2>
+<ol>
+	<li>Create an account on the RetroAchievements web site if you do not have one yet.</li>
+	<li>Open <strong>Options &gt; RetroAchievements...</strong> and check <strong>Enable RetroAchievements</strong>.</li>
+	<li>Enter your <strong>Username</strong> and <strong>Password</strong> and click <strong>Log In</strong> (or
+	press <kbd>Enter</kbd> in the password field). The status line shows <code>Logging in...</code> and then
+	<code>Logged in as</code> your name, with your avatar next to it.</li>
+	<li>Decide whether to keep <a href="#hardcore-mode">Hardcore mode</a> on (it is on by default) and click
+	<strong>Close</strong>.</li>
+	<li>Load a game. FCEUX identifies it on the server and shows a popup that says whether hardcore mode is on.
+	The console window (and <a href="message-log.html">Message Log</a>) prints how many achievements and points of
+	the game you have already unlocked.</li>
+</ol>
+<p>Your password is never saved. After a successful login, FCEUX stores your user name and a login token from the
+server and uses them to log in automatically the next time FCEUX starts with RetroAchievements enabled. If the
+server rejects the stored token, it is deleted and you have to log in again.</p>
+
+<h2 id="settings-dialog">The RetroAchievements dialog</h2>
+<p>All changes in this dialog take effect immediately and are saved to the configuration file; there is no Apply
+button. Only one copy of the dialog can be open at a time.</p>
+
+<h3 id="mode-options">Mode options</h3>
+<table>
+	<thead>
+		<tr><th>Control</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Enable RetroAchievements</strong></td><td>Connects to RetroAchievements and tracks achievements
+		for the loaded game. Unchecking it disconnects and stops all tracking. The other controls of the dialog are
+		disabled while this is unchecked.</td></tr>
+		<tr><td><strong>Hardcore mode</strong></td><td>Turns on the restrictions described in
+		<a href="#hardcore-mode">Hardcore mode</a>. On by default.</td></tr>
+		<tr><td><strong>Encore mode</strong></td><td>Lets you earn achievements you have already unlocked again.
+		Changing it while a game is loaded reloads the game's achievements from the server.</td></tr>
+	</tbody>
+</table>
+
+<h3 id="account">Account</h3>
+<table>
+	<thead>
+		<tr><th>Control</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Username</strong></td><td>Your RetroAchievements account name.</td></tr>
+		<tr><td><strong>Password</strong></td><td>Your account password. The eye icon at the right end of the field
+		shows or hides the typed password. The password is only sent to the server to log in and is not
+		saved.</td></tr>
+		<tr><td><strong>Log In</strong></td><td>Logs in with the user name and password above. If the login fails, the
+		status line shows <code>Login failed:</code> followed by the reason from the server.</td></tr>
+		<tr><td><strong>Log Out</strong></td><td>Logs out, deletes the stored login token and stops tracking the
+		loaded game.</td></tr>
+	</tbody>
+</table>
+<p>The user name and password fields and the <strong>Log In</strong> button are only enabled while you are logged
+out; <strong>Log Out</strong> is only enabled while you are logged in.</p>
+
+<h3 id="display-options">Display options</h3>
+<table>
+	<thead>
+		<tr><th>Control</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Play a sound when an achievement is unlocked</strong></td><td>Plays a short chime for each
+		unlocked achievement. A chime is also played when you check this box, so you can hear it. The sound plays
+		even when achievement notifications are turned off.</td></tr>
+		<tr><td><strong>Show achievement challenge indicators</strong></td><td>Shows the titles of achievements with an
+		active challenge on the game screen.</td></tr>
+		<tr><td><strong>Show achievement progress indicators</strong></td><td>Shows temporary progress text on the
+		game screen, such as how many of the required items you have collected.</td></tr>
+		<tr><td><strong>Show leaderboard trackers</strong></td><td>Shows the current score or time of active
+		leaderboard attempts on the game screen.</td></tr>
+		<tr><td><strong>Show leaderboard notifications</strong></td><td>Shows popups when a leaderboard attempt
+		starts, fails or is submitted.</td></tr>
+		<tr><td><strong>Show achievement notifications</strong></td><td>Shows popups when an achievement is unlocked
+		or the game is completed.</td></tr>
+	</tbody>
+</table>
+
+<h2 id="hardcore-mode">Hardcore mode</h2>
+<p>Hardcore mode is the RetroAchievements mode in which achievements are earned without any help from the
+emulator. Unlocks earned in hardcore mode count separately from those earned with hardcore mode off (casual
+mode). Hardcore mode only has an effect while RetroAchievements is enabled. It stays in force even for a game that
+is not found on RetroAchievements.</p>
+<p>When you turn hardcore mode on while a game is loaded, FCEUX asks for confirmation, because it closes the
+debugging tools and scripts and resets the game. While hardcore mode is active:</p>
+<ul>
+	<li><a href="cheats.html">Cheats</a> and the <a href="game-genie.html">Game Genie</a> are disabled. Cheats you
+	have set up are kept but not applied.</li>
+	<li>Loading save states is not possible (<strong>File &gt; Load State From</strong>, the load state hotkeys and loading
+	from the state slot viewer). Saving states still works. The automatic resume state is not loaded at game
+	start.</li>
+	<li>The <a href="state-recorder-config.html">State Recorder</a> is stopped, so there is no rewind. Trying to load
+	a recorded state shows <code>Rewind is disabled in Hardcore mode.</code></li>
+	<li>Frame advance does nothing, and only normal speed is allowed: the items of the
+	<strong>Emulation &gt; Speed</strong> menu are disabled and the speed is set back to normal.</li>
+	<li>Movie playback and the <a href="tas-editor.html">TAS Editor</a> are disabled. A running or recording movie
+	is stopped when hardcore mode is turned on.</li>
+	<li><a href="lua-scripting.html">Lua</a> and <a href="javascript.html">JavaScript</a> scripts are stopped and
+	cannot be loaded.</li>
+	<li>The debugging and memory tools are closed and their menu items disabled: <a href="debugger.html">Debugger</a>,
+	<a href="hex-editor.html">Hex Editor</a>, <a href="trace-logger.html">Trace Logger</a>,
+	<a href="code-data-logger.html">Code/Data Logger</a>, <a href="ram-search.html">RAM Search</a>,
+	<a href="ram-watch.html">RAM Watch</a>, <a href="ppu-viewer.html">PPU Viewer</a>,
+	<a href="sprite-viewer.html">Sprite Viewer</a>, <a href="nametable-viewer.html">Name Table Viewer</a>,
+	<a href="lua-debugger.html">Lua Debugger</a>, <strong>Game Genie Encode/Decode</strong>, <strong>Load Game Genie ROM</strong> and <a href="board-control.html">Board
+	Control</a>. Menu items that are still reachable show <code>Not available in Hardcore mode.</code></li>
+	<li><a href="netplay.html">NetPlay</a> is disabled and a running session is closed.</li>
+	<li>The game always runs in its own region (NTSC or PAL). The region selection in the menu and in
+	<a href="video-config.html">Video Config</a> is disabled; your chosen region is restored when hardcore mode is
+	turned off.</li>
+</ul>
+<p>When hardcore mode is turned off again, cheats are applied again and the State Recorder restarts if it is set
+to start automatically. A popup titled <strong>Hardcore Mode</strong> or <strong>Casual Mode</strong> shows which
+mode is in use each time a game is identified or the mode changes.</p>
+
+<h2 id="notifications">Notifications and on-screen indicators</h2>
+<p>Popup notifications appear near the top right corner of the main window, one at a time, each for about five
+seconds. They do not take keyboard focus and cannot be clicked. Achievement popups show the achievement badge and
+have a gold border. Popups are shown for:</p>
+<ul>
+	<li><strong>Achievement Unlocked</strong>, with the description and points, and <strong>Game
+	Completed</strong> when all achievements of the game have been earned (controlled by <strong>Show achievement
+	notifications</strong>).</li>
+	<li><strong>Leaderboard Attempt Started</strong>, <strong>Leaderboard Attempt Failed</strong> and
+	<strong>Leaderboard Score Submitted</strong>, which shows your score and rank (controlled by <strong>Show
+	leaderboard notifications</strong>).</li>
+	<li><strong>Hardcore Mode</strong> / <strong>Casual Mode</strong>, and whether encore mode is on.</li>
+	<li>Connection problems: <strong>RetroAchievements Server Error</strong>, <strong>RetroAchievements
+	Disconnected</strong> and <strong>RetroAchievements Reconnected</strong>. Unlocks earned while the server cannot
+	be reached are kept and sent when the connection is back.</li>
+</ul>
+<p>Indicators are drawn as text on the game screen:</p>
+<ul>
+	<li>Challenge indicators (<code>Challenge:</code> and the achievement title) in yellow at the bottom right.</li>
+	<li>Progress indicators in light blue at the bottom center.</li>
+	<li>Leaderboard trackers in white at the top center.</li>
+</ul>
+
+<h2 id="achievements-window">Achievements window</h2>
+<p><strong>Tools &gt; Achievements ...</strong> opens a window with the achievements and leaderboards of the loaded
+game. The header shows the game badge, the title, how many achievements and points you have unlocked and the
+game's current rich presence text (a short description of what you are doing in the game, updated every five
+seconds). Without a game the title reads <code>No game loaded</code>, <code>Unrecognized game (not found on
+RetroAchievements)</code> or <code>RetroAchievements is disabled</code>. The window updates itself as you
+play.</p>
+
+<h3 id="achievements-tab">Achievements tab</h3>
+<p>Lists the achievements in groups supplied by the RetroAchievements service, for example locked and unlocked
+achievements. Each row shows the badge, title and description, the <strong>Points</strong> and a
+<strong>Status</strong>: <code>Unlocked</code>, or the current progress for achievements that measure progress.
+Because hardcore and casual unlocks are counted separately, the list changes when you switch modes.</p>
+
+<h3 id="leaderboards-tab">Leaderboards tab</h3>
+<p>The left side lists the game's leaderboards with their <strong>Description</strong> and <strong>State</strong>:
+<code>Tracking</code> while an attempt is running, <code>Ready</code> when an attempt can start, or
+<code>Inactive</code>. If you have submitted a score in FCEUX, the state also shows your last and best
+result.</p>
+<p>Select a leaderboard to load its entries on the right side, with the columns <strong>Rank</strong>,
+<strong>Score</strong>, <strong>User</strong> and <strong>Submitted</strong>. Above the list you can choose:</p>
+<ul>
+	<li><strong>Top scores</strong> or <strong>Around my score</strong>.</li>
+	<li>How many entries to load: 20, 50 (default), 100, 200 or 500.</li>
+</ul>
+<p>Your own entry is shown in bold. If the server has no ranked score for you, the window shows the results saved
+locally by FCEUX and, if possible, the rank your best saved score would have, marked <code>(local best)</code>.
+FCEUX saves your last and best submitted result for each leaderboard in the file
+<code>retroachievements_leaderboards.ini</code>, in the same folder as the other FCEUX application settings.</p>
+<p>The window size, splitter position and number of entries are remembered.</p>
+
+<h2 id="save-states">Save states and achievements</h2>
+<p>Save states made while a game is tracked also contain the achievement progress, such as counters of
+achievements in progress. Loading such a state (in casual mode) restores that progress. Loading a state that has
+no achievement progress data starts tracking over.</p>
+
+<h2 id="config-keys">Configuration keys</h2>
+<table>
+	<thead>
+		<tr><th>Key</th><th>Default</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><code>SDL.RetroAchEnable</code></td><td>0</td><td>Enable RetroAchievements.</td></tr>
+		<tr><td><code>SDL.RetroAchUser</code></td><td>empty</td><td>Account user name.</td></tr>
+		<tr><td><code>SDL.RetroAchToken</code></td><td>empty</td><td>Login token from the server.</td></tr>
+		<tr><td><code>SDL.RetroAchHardcore</code></td><td>1</td><td>Hardcore mode.</td></tr>
+		<tr><td><code>SDL.RetroAchEncore</code></td><td>0</td><td>Encore mode.</td></tr>
+		<tr><td><code>SDL.RetroAchSound</code></td><td>1</td><td>Play a sound on unlock.</td></tr>
+		<tr><td><code>SDL.RetroAchShowChallengeIndicators</code></td><td>1</td><td>Show challenge indicators.</td></tr>
+		<tr><td><code>SDL.RetroAchShowProgressIndicators</code></td><td>1</td><td>Show progress indicators.</td></tr>
+		<tr><td><code>SDL.RetroAchShowLeaderboardTrackers</code></td><td>1</td><td>Show leaderboard trackers.</td></tr>
+		<tr><td><code>SDL.RetroAchShowLeaderboardNotifications</code></td><td>1</td><td>Show leaderboard
+		popups.</td></tr>
+		<tr><td><code>SDL.RetroAchShowAchievementNotifications</code></td><td>1</td><td>Show achievement
+		popups.</td></tr>
+		<tr><td><code>SDL.RetroAchDebug</code></td><td>0</td><td>Prints extra diagnostic messages. Not shown in the
+		dialog; edit the configuration file to change it.</td></tr>
+	</tbody>
+</table>
+<p>See <a href="configuration.html">Configuration</a> for where the configuration file is stored.</p>
+
+<h2 id="tips">Tips</h2>
+<ul>
+	<li>To practice a difficult part with save states or rewind, turn hardcore mode off. Achievements you unlock
+	then count as casual unlocks.</li>
+	<li>Images such as badges and avatars are downloaded once and kept in a <code>retroachievements</code> folder in
+	the user cache directory.</li>
+	<li>If a game is reported as unrecognized, your ROM dump probably differs from the one supported by
+	RetroAchievements.</li>
+</ul>

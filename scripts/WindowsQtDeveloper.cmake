@@ -58,8 +58,10 @@ foreach(_data_dir palettes luaScripts tools)
 endforeach()
 add_custom_command(TARGET ${APP_NAME} POST_BUILD
 	COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:${APP_NAME}>/../doc"
-	COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-		"${CMAKE_SOURCE_DIR}/output/fceux.chm"
-		"${CMAKE_SOURCE_DIR}/output/taseditor.chm"
-		"$<TARGET_FILE_DIR:${APP_NAME}>/../doc"
+	COMMAND "${CMAKE_COMMAND}" -E copy_directory
+		"${FCEUX_QT_GUIDE_DIR}"
+		"$<TARGET_FILE_DIR:${APP_NAME}>/../doc/qt-guide"
 	VERBATIM)
+if(TARGET qt_guide)
+	add_dependencies(${APP_NAME} qt_guide)
+endif()

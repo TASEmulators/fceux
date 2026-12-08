@@ -1,0 +1,67 @@
+<p>The AVI RIFF Viewer shows the internal structure of an AVI file as a tree. It is mainly useful for checking AVI
+files recorded with FCEUX, for example to confirm the frame rate, the
+resolution, the video codec or the audio format, or to find out why another program refuses to play a file.</p>
+
+<h2 id="opening">Opening the window</h2>
+<p>Choose <strong>Tools &gt; AVI RIFF Viewer ...</strong>. Each use of the command opens a new viewer window, so
+several files can be compared side by side. The window position and size are saved, and the window can be part of
+a <a href="window-layouts.html">window layout</a>.</p>
+
+<h2 id="loading">Loading a file</h2>
+<p>Choose <strong>File &gt; Open AVI File</strong> and select an <code>.avi</code> file. The file dialog starts in the
+folder of the last opened AVI file, or in the <code>avi</code> folder of the base directory. A progress dialog is shown
+while the file is read; <strong>Cancel</strong> stops loading. If the file structure is damaged, the message
+<code>AVI format errors detected. Unable to load file.</code> appears and nothing is shown. Opening a new file
+replaces the current one.</p>
+
+<h2 id="tree">The RIFF tree</h2>
+<p>An AVI file is a RIFF file: a tree of lists that contain further lists and chunks of data. The
+<strong>RIFF TREE</strong> tab shows one row for each element:</p>
+<table>
+	<thead>
+		<tr><th>Column</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Block</strong></td><td><code>&lt;RIFF&gt;</code>, <code>&lt;LIST&gt;</code> or
+		<code>&lt;CHUNK&gt;</code>.</td></tr>
+		<tr><td><strong>FCC</strong></td><td>The four-character code of the element, such as <code>hdrl</code>,
+		<code>movi</code>, <code>idx1</code>, <code>00dc</code> or <code>01wb</code>.</td></tr>
+		<tr><td><strong>Size</strong></td><td>Size of the element in bytes, in hexadecimal.</td></tr>
+		<tr><td><strong>FilePos</strong></td><td>Offset of the element in the file, in hexadecimal.</td></tr>
+	</tbody>
+</table>
+<p>The top-level RIFF element is expanded after loading. Click the arrows to expand lists. Large recordings contain
+one chunk per video frame and audio block, so the <code>movi</code> list can be very long.</p>
+
+<h2 id="decoded">Decoded header fields</h2>
+<p>Some chunks have child rows that show their decoded fields, with the field name in the first column and the
+value in the <strong>Size</strong> column:</p>
+<ul>
+	<li><code>avih</code> (main AVI header): frame duration in microseconds, maximum data rate, flags, total number of
+	frames, number of streams, suggested buffer size, width and height.</li>
+	<li><code>strh</code> (stream header): stream type (<code>vids</code> for video, <code>auds</code> for audio),
+	codec handler, flags, scale, rate, start, length, buffer size, quality and sample size. For video streams the
+	frame rate (rate divided by scale) is shown in Hz in the last column.</li>
+	<li><code>strf</code> (stream format): for video, the bitmap header fields such as <code>biWidth</code>,
+	<code>biHeight</code>, <code>biBitCount</code> and <code>biCompression</code> (the codec); for audio, the
+	wave format fields such as <code>wFormatTag</code>, <code>nChannels</code>, <code>nSamplesPerSec</code> and
+	<code>nBitsPerSample</code>.</li>
+	<li>Text metadata chunks in the <code>INFO</code> list, such as <code>ISFT</code> (Software),
+	<code>INAM</code> (Title) or <code>ICMT</code> (Comments), with their text.</li>
+</ul>
+
+<h2 id="menu">Menu</h2>
+<table>
+	<thead>
+		<tr><th>Command</th><th>Shortcut</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>File &gt; Open AVI File</strong></td><td><kbd>Ctrl+O</kbd></td><td>Opens a file.</td></tr>
+		<tr><td><strong>File &gt; Close AVI File</strong></td><td><kbd>Ctrl+C</kbd></td><td>Closes the file and clears
+		the tree.</td></tr>
+		<tr><td><strong>File &gt; Quit Window</strong></td><td><kbd>Ctrl+W</kbd></td><td>Closes the viewer window,
+		like the <strong>Close</strong> button.</td></tr>
+	</tbody>
+</table>
+<div class="note">The shortcuts shown are the usual ones on Linux and Windows; <strong>Open</strong> and
+<strong>Quit Window</strong> use the standard shortcuts of the platform.</div>

@@ -84,7 +84,6 @@
 #include "Qt/HotKeyConf.h"
 #include "Qt/PaletteConf.h"
 #include "Qt/PaletteEditor.h"
-#include "Qt/HelpPages.h"
 #include "Qt/GuiConf.h"
 #include "Qt/AviRecord.h"
 #include "Qt/AviRiffViewer.h"
@@ -383,7 +382,6 @@ consoleWin_t::consoleWin_t(QWidget *parent)
 	refreshRate = 0.0;
 	updateCounter = 0;
 	recentRomMenuReset = false;
-	helpWin = 0;
 
 	// Viewport Cursor Type and Visibility
 	loadCursor();
@@ -2583,7 +2581,6 @@ void consoleWin_t::createMainMenu(void)
 	
 	subMenu->addAction(act);
 
-#if  defined(WIN32) || defined(_USE_QHELP)
 	// Help -> Documentation Offline
 	act = new QAction(tr("&Local"), this);
 	act->setStatusTip(tr("Opens local documentation. Not internet required."));
@@ -2592,7 +2589,6 @@ void consoleWin_t::createMainMenu(void)
 	connect(act, SIGNAL(triggered()), this, SLOT(openOfflineDocs(void)) );
 
 	subMenu->addAction(act);
-#endif
 
 	// Help -> Show Main Menu Tool Tips
 	bool showToolTips = false;
@@ -5494,16 +5490,63 @@ void consoleWin_t::openMsgLogWin(void)
 
 void consoleWin_t::openOnlineDocs(void)
 {
-	if ( QDesktopServices::openUrl( QUrl("https://fceux.com/web/help/fceux.html") ) == false )
+	const char *url = "https://fceux.com/web/qt-guide/index.html";
+
+	if ( QDesktopServices::openUrl( QUrl(url) ) == false )
 	{
-		QueueErrorMsgWindow("Error: Failed to open link to: https://fceux.com/web/help/fceux.html");
+		QueueErrorMsgWindow( (std::string("Error: Failed to open link to: ") + url).c_str() );
 	}
 	return;
 }
 
+QString consoleWin_t::findLocalQtGuide(void)
+{
+	QStringList candidates;
+	const char *exePath = fceuExecutablePath();
+
+	if ( exePath[0] != 0 )
+	{
+		const QString exeDir(exePath);
+
+		candidates << exeDir + "/../doc/qt-guide/index.html";       // Windows package
+		candidates << exeDir + "/../Resources/qt-guide/index.html"; // macOS bundle
+#ifdef FCEUX_QT_GUIDE_REL_DIR
+		candidates << exeDir + "/../" FCEUX_QT_GUIDE_REL_DIR "/index.html";   // Relocated Unix install prefix
+#endif
+		candidates << exeDir + "/../qt-guide/index.html";           // CMake build tree
+	}
+#ifdef FCEUX_QT_GUIDE_FULL_DIR
+	candidates << FCEUX_QT_GUIDE_FULL_DIR "/index.html";              // Unix install prefix
+#endif
+	candidates << "/usr/local/share/doc/fceux/qt-guide/index.html";
+	candidates << "/usr/share/doc/fceux/qt-guide/index.html";
+
+	for ( const QString &path : candidates )
+	{
+		QFileInfo info(path);
+
+		if ( info.isFile() )
+		{
+			return info.canonicalFilePath();
+		}
+	}
+	return QString();
+}
+
 void consoleWin_t::openOfflineDocs(void)
 {
-	OpenHelpWindow();
+	QString docs = findLocalQtGuide();
+
+	if ( docs.isEmpty() )
+	{
+		QueueErrorMsgWindow("Error: Could not find the local documentation (qt-guide/index.html). Use Help -> Documentation -> Online instead.");
+		return;
+	}
+
+	if ( QDesktopServices::openUrl( QUrl::fromLocalFile(docs) ) == false )
+	{
+		QueueErrorMsgWindow( (std::string("Error: Failed to open local documentation: ") + docs.toStdString()).c_str() );
+	}
 	return;
 }
 

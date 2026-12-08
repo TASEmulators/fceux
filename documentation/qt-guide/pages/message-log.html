@@ -1,0 +1,41 @@
+<p>The Message Log shows the text messages that FCEUX prints while it runs: information about the loaded game,
+warnings, and error messages. It is the first place to look when a game does not load or something does not work as
+expected.</p>
+
+<h2 id="opening">Opening the window</h2>
+<p>Choose <strong>Help &gt; Message Log</strong>. The window is titled <strong>Message Log Viewer</strong>. Each use of
+the command opens another window; all of them show the same log. The window position and size are saved when it
+is closed. The Message Log is not part of <a href="window-layouts.html">window layouts</a>.</p>
+
+<h2 id="contents">What the log shows</h2>
+<p>The log collects all messages that FCEUX writes to its console output, for example:</p>
+<ul>
+	<li>Details of a loaded game, such as the file name, the mapper, the PRG ROM and CHR ROM sizes and the CRC32 and
+	MD5 checksums of the ROM. These are useful for checking a ROM dump or reporting a problem.</li>
+	<li>Status messages from the emulator core and the tools.</li>
+	<li>Error messages. Errors are also shown in a message box, but the log keeps them after the box is
+	closed.</li>
+</ul>
+<p>The log keeps the last 256 messages. Messages written before the window was opened are shown too, so you can open
+the log after a problem has occurred.</p>
+
+<h2 id="using">Using the window</h2>
+<p>The text area is read-only, but text can be selected and copied with <kbd>Ctrl+C</kbd> or the context menu, for
+example to paste it into a bug report. The window checks for new messages twice per second and then scrolls to the
+end.</p>
+<table>
+	<thead>
+		<tr><th>Button</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Clear</strong></td><td>Empties the log. The messages also disappear from other open Message Log
+		windows when they next receive a new message.</td></tr>
+		<tr><td><strong>Close</strong></td><td>Closes the window. The log itself continues to be recorded.</td></tr>
+	</tbody>
+</table>
+
+<h2 id="log-file">Log file</h2>
+<p>The messages are also written to a file named <code>fceux.log</code> in the temporary folder: usually
+<code>/tmp/fceux.log</code> on Linux and macOS, and <code>%TEMP%\fceux.log</code> on Windows. The file is
+overwritten each time FCEUX starts, and <strong>Clear</strong> does not empty it. To keep a log, copy the file before
+starting FCEUX again. When FCEUX is started from a terminal, the same messages also appear there.</p>

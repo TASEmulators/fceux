@@ -1,0 +1,89 @@
+<p>Dockable widgets are panels that attach to the edges of the main window, next to the game screen. FCEUX has two:
+the <strong>State Slot Viewer</strong>, which shows the save state slots with a picture of each saved state, and the
+<strong>State Recorder Timeline</strong>, which shows the history of the State Recorder and lets you rewind
+through it.</p>
+
+<h2 id="showing">Showing and arranging the widgets</h2>
+<p>Turn the widgets on and off with <strong>Tools &gt; Dockable Widgets &gt; State Slot Viewer</strong> and
+<strong>Tools &gt; Dockable Widgets &gt; State Recorder Timeline</strong>. Both are hidden by default and appear
+below the game screen. A widget can also be closed with the close button in its title bar.</p>
+<ul>
+	<li>Drag a widget by its title bar to move it to another edge of the main window.</li>
+	<li>The State Slot Viewer can dock at any edge, and it can also be detached as a separate floating window by
+	dragging it away from the main window or using the float button in its title bar. At the left or right edge,
+	the slots are arranged vertically.</li>
+	<li>The State Recorder Timeline can only dock at the top or bottom edge and cannot float.</li>
+	<li>Drag the border between a widget and the game screen to change the widget's size.</li>
+</ul>
+<p>Which widgets are visible, and where they are docked, is saved when FCEUX exits and restored on the next start.
+The arrangement is not part of a <a href="window-layouts.html">window layout</a>.</p>
+<p>Both widgets use the background color of the video area, so they blend in with the game screen.</p>
+
+<h2 id="state-slot-viewer">State Slot Viewer</h2>
+<p>The State Slot Viewer (title <strong>State Slots</strong>) shows the selected save state slot in the middle,
+with its neighbors on both sides. Each cell shows the screenshot stored in the state, scaled to fit, and the slot
+number below it. The selected slot has a highlighted frame and a bold number. A cell shows <code>Empty</code> when the
+slot has no state, and <code>No Preview</code> when the state has no screenshot.</p>
+<p>The number of cells depends on the size of the widget: always an odd number between 3 and 25, so that the
+selected slot stays in the center. Make the widget wider (or taller, at a side edge) to see more slots.</p>
+<p>The cells follow the order used by <strong>Select Next State Slot</strong> and <strong>Select Previous State
+Slot</strong>: normally 1 to 9 and then 0, or 0 to 9 when <strong>File &gt; Change State Slot &gt; Zero Based Slot
+Order</strong> is checked. Slots of the neighboring state bank are shown at the ends of the range. Slot numbers above 9
+include the bank: slot 23 is slot 3 of bank 2. See <a href="save-states.html">Save States</a>.</p>
+<p>The widget checks the state files ten times per second, so new or overwritten states appear without further
+action.</p>
+<table>
+	<thead>
+		<tr><th>Action</th><th>Effect</th></tr>
+	</thead>
+	<tbody>
+		<tr><td>Click a cell</td><td>Selects that slot, switching the state bank if needed.</td></tr>
+		<tr><td>Double-click a cell</td><td>Loads the state in that slot. The selected slot and bank do not
+		change.</td></tr>
+		<tr><td>Right-click a cell</td><td>Opens a menu with <strong>Select Slot</strong>, <strong>Load State</strong>
+		and <strong>Save State</strong>. <strong>Save State</strong> saves the current game into that slot without
+		changing the selected slot.</td></tr>
+	</tbody>
+</table>
+<div class="note">While <a href="retroachievements.html">RetroAchievements</a> hardcore mode is active, states
+cannot be loaded from the State Slot Viewer.</div>
+
+<h2 id="state-recorder-timeline">State Recorder Timeline</h2>
+<p>The State Recorder Timeline shows the snapshots that the State Recorder has taken in memory. The recorder is set
+up in <a href="state-recorder-config.html">State Recorder Config</a>. The widget contains, from left to right, the
+rewind, play/pause and fast forward buttons, the timeline bar and an information area.</p>
+
+<h3 id="timeline-bar">Timeline bar</h3>
+<p>Each snapshot is shown as a tick on the bar, and the playhead shows the current position. The frame numbers at
+the start and the end of the recorded range are shown below the bar. Hover over the bar to see a tooltip with the
+snapshot number and its frame. When nothing has been recorded yet, the bar shows
+<code>No history recorded</code>.</p>
+<p>Click or drag on the bar to jump to a snapshot. Emulation is paused at the loaded snapshot.</p>
+
+<h3 id="timeline-buttons">Buttons</h3>
+<table>
+	<thead>
+		<tr><th>Button</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td>Rewind</td><td>Pauses emulation and loads the previous snapshot. Hold the button to keep stepping
+		back.</td></tr>
+		<tr><td>Play / Pause</td><td>Resumes or pauses emulation. The icon shows the action the button will
+		perform.</td></tr>
+		<tr><td>Fast forward</td><td>Loads the next snapshot after a rewind. Hold the button to keep stepping
+		forward.</td></tr>
+	</tbody>
+</table>
+<p>The buttons are disabled while the State Recorder is not running.</p>
+
+<h3 id="future-snapshots">Snapshots ahead of the current position</h3>
+<p>After a rewind, the snapshots to the right of the playhead are drawn faded. They are kept while emulation stays
+paused, so you can still move forward to them. As soon as emulation resumes, they are discarded and recording
+continues from the current position. The tooltips of these snapshots and of the play button warn about this, and
+after resuming the information area briefly shows how many snapshots were discarded.</p>
+
+<h3 id="timeline-info">Information area</h3>
+<p>While the game runs, the information area shows <code>Running</code> with the elapsed time and the snapshot
+count. When paused or rewound, it shows the current frame, the time and the current snapshot number. It shows
+<code>State recorder is not running</code> when the recorder is off, and <code>State recorder is off
+(hardcore)</code> while hardcore mode is active.</p>
