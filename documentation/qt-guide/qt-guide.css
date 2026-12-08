@@ -77,6 +77,16 @@ main h1 { margin-top: 0.5rem; }
 main h2 { margin-top: 2rem; padding-bottom: 0.2rem; border-bottom: 1px solid var(--border); }
 main img { max-width: 100%; height: auto; }
 
+.overview-title {
+	display: flex;
+	align-items: center;
+	gap: 1rem;
+}
+
+.overview-icon {
+	margin-inline-start: auto;
+}
+
 code, kbd, pre {
 	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 	font-size: 0.9em;

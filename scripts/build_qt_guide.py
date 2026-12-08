@@ -7,6 +7,8 @@ Sources live in documentation/qt-guide:
   pages/<id>.html body fragment for each page in the tree
   qt-guide.css    stylesheet, copied as is
 
+The application icon (fceux1.png) is copied from the repository root.
+
 Fragments may use these placeholders:
   {{version}}       the version from src/version.h, only when --stamp-version is given
   {{hotkey-table}}  default hotkey table generated from src/drivers/Qt/config.cpp
@@ -171,9 +173,16 @@ def build(version):
             pager.append('<a rel="prev" href="%s.html">&larr; %s</a>' % (prev["id"], html.escape(prev["title"])))
         if nxt:
             pager.append('<a rel="next" href="%s.html">%s &rarr;</a>' % (nxt["id"], html.escape(nxt["title"])))
+        title_icon = ""
+        title_class = ""
+        if e["id"] == "index":
+            title_class = ' class="overview-title"'
+            title_icon = '<img class="overview-icon" src="fceux1.png" width="64" height="64" alt="">'
         page = template
         for key, value in (
             ("{{title}}", html.escape(e["title"])),
+            ("{{title-class}}", title_class),
+            ("{{title-icon}}", title_icon),
             ("{{nav}}", render_nav(toc, e["id"])),
             ("{{pager}}", "\n".join(pager)),
             ("{{footer-version}}", html.escape(footer_version)),
@@ -194,6 +203,8 @@ def main():
     version = read_version() if args.stamp_version else ""
     pages = build(version)
     pages["qt-guide.css"] = (SRC / "qt-guide.css").read_text(encoding="utf-8")
+    icon_source = ROOT / "fceux1.png"
+    icon = args.out / icon_source.name
 
     if args.check:
         stale = []
@@ -201,6 +212,8 @@ def main():
             path = args.out / name
             if not path.is_file() or path.read_text(encoding="utf-8") != content:
                 stale.append(name)
+        if not icon.is_file() or icon.read_bytes() != icon_source.read_bytes():
+            stale.append(icon.name)
         extra = [p.name for p in args.out.glob("*.html")
                  if p.name not in pages and p.read_text(encoding="utf-8").startswith(GENERATED_HEADER)]
         if stale or extra:
@@ -215,7 +228,8 @@ def main():
             old.unlink()
     for name, content in pages.items():
         (args.out / name).write_text(content, encoding="utf-8", newline="\n")
-    print("wrote %d files to %s" % (len(pages), args.out))
+    shutil.copyfile(icon_source, icon)
+    print("wrote %d files to %s" % (len(pages) + 1, args.out))
 
 
 if __name__ == "__main__":

@@ -25,7 +25,11 @@
 <ul>
 <li><a class="current" href="lua-scripting.html">Lua Scripting</a>
 </li>
+<li><a href="lua-api.html">Lua API Reference</a>
+</li>
 <li><a href="javascript.html">JavaScript</a>
+</li>
+<li><a href="javascript-api.html">JavaScript API Reference</a>
 </li>
 </ul>
 </li>
@@ -65,8 +69,9 @@
 		<h1>Lua Scripting</h1>
 <p>FCEUX can run Lua scripts that read and change memory, control input, draw on the screen and react to
 emulator events. Scripts are started from the Lua Script Control window. Only one Lua script runs at a
-time. Lua scripts can be debugged with the <a href="lua-debugger.html">Lua Debugger</a>; for JavaScript
-see <a href="javascript.html">JavaScript</a>.</p>
+time. Look up functions in the <a href="lua-api.html">Lua API Reference</a> or step through scripts
+with the <a href="lua-debugger.html">Lua Debugger</a>. For JavaScript, see
+<a href="javascript.html">JavaScript</a>.</p>
 
 <h2 id="opening">Opening the Lua Script Control window</h2>
 <ul>
@@ -136,38 +141,32 @@ is used when enabled in the <a href="gui-config.html">GUI configuration</a>.</p>
 when it is already at the bottom, so you can scroll back to read older output while a script prints.</p>
 
 <h2 id="api">Lua API overview</h2>
-<p>The scripting API is organised in global tables. The tables are listed here; the full function
-reference is in <code>UsingLuaScripting-ListofFunctions.txt</code> in the bundled
-<code>luaScripts</code> folder.</p>
+<p>The scripting API is organized in global tables. Select a namespace to see its functions,
+arguments, return values and Qt/SDL compatibility notes.</p>
 <table>
 	<thead>
 		<tr><th>Namespace</th><th>Description</th></tr>
 	</thead>
 	<tbody>
-		<tr><td><code>emu</code> (also <code>FCEU</code>)</td><td>Emulator control: power on, reset, pause, frame advance, speed mode, frame and lag counters, loading a ROM, Game Genie codes, screen pixels, on-screen messages, and callbacks before and after each frame and on exit.</td></tr>
-		<tr><td><code>memory</code></td><td>Reading and writing CPU memory (bytes, words, ranges), reading and setting CPU registers, and callbacks on memory reads, writes and execution.</td></tr>
-		<tr><td><code>ppu</code></td><td>Reading PPU memory.</td></tr>
-		<tr><td><code>rom</code></td><td>The ROM file name and hash, and reading and writing ROM bytes.</td></tr>
-		<tr><td><code>joypad</code></td><td>Reading the current joypad state and setting input for the next frame.</td></tr>
-		<tr><td><code>zapper</code></td><td>Reading and setting the Zapper position and trigger.</td></tr>
-		<tr><td><code>input</code></td><td>Keyboard and mouse state, message boxes and file open/save dialogs.</td></tr>
-		<tr><td><code>savestate</code></td><td>Creating, saving and loading savestate objects, and callbacks when states are saved or loaded.</td></tr>
-		<tr><td><code>movie</code></td><td>Movie status, playback and recording, frame counts, rerecord count and read-only mode; see <a href="movies.html">Movies</a>.</td></tr>
-		<tr><td><code>gui</code></td><td>Drawing on the game screen (pixels, lines, boxes, text, images), opacity, screenshots and popups.</td></tr>
-		<tr><td><code>sound</code></td><td>The current state of the sound channels.</td></tr>
-		<tr><td><code>debugger</code></td><td>Triggering a breakpoint, cycle and instruction counters, and symbol lookups; see <a href="debugger.html">Debugger</a>.</td></tr>
-		<tr><td><code>cdlog</code></td><td>Controlling the <a href="code-data-logger.html">Code/Data Logger</a>: start, pause, reset, load and save logs.</td></tr>
-		<tr><td><code>taseditor</code></td><td>Access to the <a href="tas-editor.html">TAS Editor</a>: markers and notes, selection, playback, recorder mode, branches, reading input and submitting input changes, and the auto and manual functions.</td></tr>
-		<tr><td><code>bit</code></td><td>The LuaBitOp bitwise operations library.</td></tr>
+		<tr><td><a href="lua-api.html#emu"><code>emu</code></a> (also <code>FCEU</code>)</td><td>Emulator control: reset, pause, frame advance, speed, counters, game loading and frame callbacks.</td></tr>
+		<tr><td><a href="lua-api.html#memory"><code>memory</code></a></td><td>CPU memory, registers, and read, write and execution callbacks.</td></tr>
+		<tr><td><a href="lua-api.html#ppu"><code>ppu</code></a></td><td>Reading PPU memory.</td></tr>
+		<tr><td><a href="lua-api.html#rom"><code>rom</code></a></td><td>The ROM name and hash, and reading and writing ROM bytes.</td></tr>
+		<tr><td><a href="lua-api.html#joypad"><code>joypad</code></a></td><td>Reading and overriding NES controller input.</td></tr>
+		<tr><td><a href="lua-api.html#zapper"><code>zapper</code></a></td><td>Reading the Zapper position and trigger. The override binding is not hooked up in Qt/SDL.</td></tr>
+		<tr><td><a href="lua-api.html#input"><code>input</code></a></td><td>Host keyboard and mouse state, and legacy prompts.</td></tr>
+		<tr><td><a href="lua-api.html#savestate"><code>savestate</code></a></td><td>Save-state objects and callbacks.</td></tr>
+		<tr><td><a href="lua-api.html#movie"><code>movie</code></a></td><td>Movie status, playback, recording and read-only mode.</td></tr>
+		<tr><td><a href="lua-api.html#gui"><code>gui</code></a></td><td>Drawing and capturing the game screen.</td></tr>
+		<tr><td><a href="lua-api.html#sound"><code>sound</code></a></td><td>Emulated sound channel state.</td></tr>
+		<tr><td><a href="lua-api.html#debugger"><code>debugger</code></a></td><td>Break into the 6502 Debugger, read or reset counters, or look up symbols.</td></tr>
+		<tr><td><a href="lua-api.html#cdlog"><code>cdlog</code></a></td><td>Legacy Code/Data Logger bindings. Registered but not implemented in Qt/SDL.</td></tr>
+		<tr><td><a href="lua-api.html#taseditor"><code>taseditor</code></a></td><td>TAS Editor project input, markers, playback, selection and callbacks.</td></tr>
+		<tr><td><a href="lua-api.html#bit"><code>bit</code></a></td><td>32-bit bitwise operations from LuaBitOp.</td></tr>
 	</tbody>
 </table>
-<p>The following global functions are also available:</p>
-<ul>
-	<li><code>print</code>, <code>tostring</code>, <code>tobitstring</code>, <code>gethash</code>,
-	<code>addressof</code> and <code>copytable</code>.</li>
-	<li>The legacy bit helpers <code>AND</code>, <code>OR</code>, <code>XOR</code>, <code>SHIFT</code> and
-	<code>BIT</code>.</li>
-</ul>
+<p>See <a href="lua-api.html#globals">global helpers</a> for console output, table copying, checksums
+and legacy bit operations.</p>
 
 <h2 id="bundled-scripts">Bundled scripts</h2>
 <p>FCEUX ships example scripts in the <code>luaScripts</code> folder. Examples include:</p>
@@ -198,7 +197,7 @@ end
 
 		<div class="pager">
 <a rel="prev" href="menu-file.html">&larr; File Menu</a>
-<a rel="next" href="javascript.html">JavaScript &rarr;</a>
+<a rel="next" href="lua-api.html">Lua API Reference &rarr;</a>
 		</div>
 	</main>
 </div>

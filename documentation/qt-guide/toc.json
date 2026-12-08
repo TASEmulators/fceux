@@ -4,7 +4,9 @@
 	{"id": "main-window", "title": "Main Window and Menus", "children": [
 		{"id": "menu-file", "title": "File Menu", "children": [
 			{"id": "lua-scripting", "title": "Lua Scripting"},
-			{"id": "javascript", "title": "JavaScript"}
+			{"id": "lua-api", "title": "Lua API Reference"},
+			{"id": "javascript", "title": "JavaScript"},
+			{"id": "javascript-api", "title": "JavaScript API Reference"}
 		]},
 		{"id": "menu-movie", "title": "Movie Menu"},
 		{"id": "menu-options", "title": "Options Menu", "children": [

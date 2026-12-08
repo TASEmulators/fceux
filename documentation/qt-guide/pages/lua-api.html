@@ -1,0 +1,255 @@
+<p>This reference covers the FCEUX-specific Lua 5.1 functions in the Qt/SDL build. See
+<a href="lua-scripting.html">Lua Scripting</a> for how to run a script and
+<a href="lua-debugger.html">Lua Debugger</a> for how to step through one. Square brackets in a
+signature mark optional arguments; they are not part of the Lua syntax. Function names are case-sensitive.</p>
+
+<ul>
+	<li><a href="#emu">Emulator control</a>: <code>emu</code> and <code>FCEU</code></li>
+	<li>Memory and ROM: <a href="#memory"><code>memory</code></a>, <a href="#ppu"><code>ppu</code></a>,
+	<a href="#rom"><code>rom</code></a></li>
+	<li>Input: <a href="#joypad"><code>joypad</code></a>, <a href="#zapper"><code>zapper</code></a>,
+	<a href="#input"><code>input</code></a></li>
+	<li><a href="#savestate">Save states</a>: <code>savestate</code></li>
+	<li><a href="#movie">Input movies</a>: <code>movie</code></li>
+	<li><a href="#gui">Drawing and screen capture</a>: <code>gui</code></li>
+	<li><a href="#sound">Sound channels</a>: <code>sound</code></li>
+	<li>Debugging: <a href="#debugger"><code>debugger</code></a>, <a href="#cdlog"><code>cdlog</code></a></li>
+	<li><a href="#taseditor">TAS Editor</a>: <code>taseditor</code></li>
+	<li><a href="#bit">Bit operations</a>: <code>bit</code></li>
+	<li><a href="#globals">Global helpers</a></li>
+</ul>
+
+<h2 id="emu">Emulator control: <code>emu</code></h2>
+<p>The same functions are also registered under <code>FCEU</code> for compatibility.</p>
+<table>
+	<thead><tr><th>Function</th><th>Behavior</th></tr></thead>
+	<tbody>
+		<tr><td><code>emu.poweron()</code>, <code>emu.softreset()</code></td><td>Power-cycle or soft-reset the loaded game, respectively.</td></tr>
+		<tr><td><code>emu.speedmode(mode)</code></td><td>Accepts <code>"normal"</code>, <code>"turbo"</code>, <code>"maximum"</code> or <code>"nothrottle"</code>. In Qt/SDL the last two both select the fastest speed setting; they do not independently disable the throttle. Use <code>"normal"</code> to restore normal speed and turn turbo off.</td></tr>
+		<tr><td><code>emu.frameadvance()</code></td><td>Yields the main script to the emulator and resumes at the next frame boundary. Use it in the main script loop, not inside a callback.</td></tr>
+		<tr><td><code>emu.paused()</code>, <code>emu.pause()</code>, <code>emu.unpause()</code></td><td>Test, set or clear emulation pause. The test returns a boolean; changing pause does not yield the script.</td></tr>
+		<tr><td><code>emu.framecount()</code>, <code>emu.lagcount()</code></td><td>Return the current frame counter or the number of lag frames counted so far.</td></tr>
+		<tr><td><code>emu.lagged()</code>, <code>emu.setlagflag(value)</code></td><td>Read or set the current frame's lag flag. A lag frame normally means the game did not poll for input.</td></tr>
+		<tr><td><code>emu.emulating()</code></td><td>Returns whether a game is loaded, even when emulation is paused.</td></tr>
+		<tr><td><code>emu.registerbefore(callback)</code>, <code>emu.registerafter(callback)</code>, <code>emu.registerexit(callback)</code></td><td>Run a no-argument function before emulating a frame, after emulating a frame, or when the script stops. Each call replaces and returns the previous callback for that event, or <code>nil</code> if none was set. Pass <code>nil</code> to clear it.</td></tr>
+		<tr><td><code>emu.setrenderplanes(sprites, background)</code></td><td>Show or hide each rendering plane independently using booleans.</td></tr>
+		<tr><td><code>emu.message(text)</code>, <code>emu.print(...)</code></td><td>Display an emulator status message, or write to the script output like <a href="#globals"><code>print</code></a>.</td></tr>
+		<tr><td><code>emu.getscreenpixel(x, y [, raw])</code></td><td>Returns red, green, blue and NES palette index at a pixel. Coordinates are <code>0..255</code> by <code>0..239</code>. Pass <code>true</code> to sample the framebuffer before emulator overlays. Use <code>gui.getpixel</code> to inspect the Lua drawing layer itself.</td></tr>
+		<tr><td><code>emu.addgamegenie(code)</code>, <code>emu.delgamegenie(code)</code></td><td>Add or remove a <a href="game-genie.html">Game Genie</a> code. Both return a boolean and raise a Lua error for an invalid code. Adding a code already present or removing a code not present counts as success.</td></tr>
+		<tr><td><code>emu.readonly()</code>, <code>emu.setreadonly(value)</code></td><td>Same operations as <a href="#movie"><code>movie.readonly</code> and <code>movie.setreadonly</code></a>.</td></tr>
+		<tr><td><code>emu.getdir()</code></td><td>Returns the executable's directory when available, not the script's directory.</td></tr>
+		<tr><td><code>emu.loadrom(path)</code></td><td>Requests a ROM load through the Qt frontend. The return value describes the currently loaded ROM, if any, and is not a success status for the request.</td></tr>
+		<tr><td><code>emu.exit()</code></td><td>Requests that FCEUX exit at a frame boundary.</td></tr>
+		<tr><td><code>emu.exec_count(count, callback)</code></td><td>Runs the callback under a Lua instruction-count limit. Returns a Lua protected-call status code (<code>0</code> for success), not the callback's result. The count measures Lua instructions, not NES CPU instructions.</td></tr>
+		<tr><td><code>emu.exec_time(...)</code>, <code>emu.debuggerloop()</code>, <code>emu.debuggerloopstep()</code></td><td>Legacy Win32 functions registered for compatibility. They do nothing in Qt/SDL.</td></tr>
+	</tbody>
+</table>
+
+<h2 id="memory">CPU memory and registers: <code>memory</code></h2>
+<p>Addresses refer to the NES CPU address space (<code>0x0000..0xFFFF</code>), not offsets in the ROM
+file. Bus reads and writes can access mapped devices as well as RAM, so use care with hardware registers.</p>
+<table>
+	<thead><tr><th>Function</th><th>Behavior</th></tr></thead>
+	<tbody>
+		<tr><td><code>memory.readbyte(address)</code>, <code>memory.readbytesigned(address)</code></td><td>Read one byte as <code>0..255</code> or <code>-128..127</code>, respectively. <code>memory.readbyteunsigned</code> is an alias for <code>memory.readbyte</code>.</td></tr>
+		<tr><td><code>memory.readword(low [, high])</code>, <code>memory.readwordsigned(low [, high])</code></td><td>Read a little-endian 16-bit value as unsigned or signed. The high byte defaults to the address after <code>low</code>. <code>memory.readwordunsigned</code> is an alias for <code>memory.readword</code>.</td></tr>
+		<tr><td><code>memory.readbyterange(address, length)</code></td><td>Returns a binary string, not a table. Use <code>string.byte(data, i)</code> with a Lua index starting at 1.</td></tr>
+		<tr><td><code>memory.writebyte(address, value)</code>, <code>memory.legacywritebyte(address, value)</code></td><td>Write the low eight bits of <code>value</code>. <code>writebyte</code> uses the CPU bus; <code>legacywritebyte</code> uses the older cheat-memory write helper and is not interchangeable for all addresses.</td></tr>
+		<tr><td><code>memory.getregister(name)</code>, <code>memory.setregister(name, value)</code></td><td>Read or set <code>pc</code>, <code>a</code>, <code>x</code>, <code>y</code>, <code>s</code> or <code>p</code>. Names are case-insensitive; reading an unknown name returns <code>nil</code>.</td></tr>
+		<tr><td><code>memory.registerread(address [, size], callback)</code>, <code>memory.registerwrite(address [, size], callback)</code>, <code>memory.registerexec(address [, size], callback)</code></td><td>Hook CPU reads, writes or instruction execution over <code>size</code> bytes, defaulting to 1. The callback receives <code>(address, size, value)</code> for the access. There is one callback per byte and hook type; pass <code>nil</code> to clear the range. Hooks can run mid-frame. Keep them short and do not advance frames or load or save states inside a hook.</td></tr>
+		<tr><td><code>memory.register</code>, <code>memory.registerrun</code>, <code>memory.registerexecute</code></td><td>Compatibility aliases: <code>register</code> means <code>registerwrite</code>; the other two mean <code>registerexec</code>.</td></tr>
+	</tbody>
+</table>
+
+<h2 id="ppu">PPU memory: <code>ppu</code></h2>
+<table>
+	<thead><tr><th>Function</th><th>Behavior</th></tr></thead>
+	<tbody>
+		<tr><td><code>ppu.readbyte(address)</code></td><td>Returns one unsigned byte from the PPU address space (<code>0x0000..0x3FFF</code>).</td></tr>
+		<tr><td><code>ppu.readbyterange(address, length)</code></td><td>Returns PPU bytes as a binary string.</td></tr>
+	</tbody>
+</table>
+
+<h2 id="rom">Loaded ROM: <code>rom</code></h2>
+<p>The byte functions use an iNES-style offset: 16 header bytes followed by PRG and then CHR data.
+They do not take CPU addresses and should not be used as a general reader for arbitrary ROM file formats.</p>
+<table>
+	<thead><tr><th>Function</th><th>Behavior</th></tr></thead>
+	<tbody>
+		<tr><td><code>rom.getfilename()</code></td><td>Returns the loaded ROM's base name, or <code>nil</code> when no game is loaded.</td></tr>
+		<tr><td><code>rom.gethash(format)</code></td><td><code>"md5"</code> returns the ROM's MD5 in hex; <code>"base64"</code> returns the same digest encoded as Base64 with a <code>base64:</code> prefix. Returns <code>nil</code> without a game and an empty string for an unrecognized format.</td></tr>
+		<tr><td><code>rom.readbyte(offset)</code>, <code>rom.readbytesigned(offset)</code></td><td>Read an unsigned or signed byte. <code>rom.readbyteunsigned</code> is an alias for <code>rom.readbyte</code>.</td></tr>
+		<tr><td><code>rom.readbyterange(offset, length)</code></td><td>Returns a binary string.</td></tr>
+		<tr><td><code>rom.writebyte(offset, value)</code></td><td>Changes one byte in the loaded PRG or CHR data, not in the file on disk. Header writes raise a Lua error.</td></tr>
+	</tbody>
+</table>
+
+<h2 id="joypad">NES controller input: <code>joypad</code></h2>
+<p><code>player</code> is required and ranges from 1 to 4. Button keys are <code>A</code>, <code>B</code>,
+<code>select</code>, <code>start</code>, <code>up</code>, <code>down</code>, <code>left</code> and
+<code>right</code>.</p>
+<table>
+	<thead><tr><th>Function</th><th>Behavior</th></tr></thead>
+	<tbody>
+		<tr><td><code>joypad.get(player)</code>, <code>joypad.read(player)</code></td><td>Return a table with a boolean for every button at the last frame boundary. This includes input from a playing movie.</td></tr>
+		<tr><td><code>joypad.getdown(player)</code>, <code>joypad.readdown(player)</code></td><td>Return only held buttons, each with value <code>true</code>. This is a state query, not a press-edge detector.</td></tr>
+		<tr><td><code>joypad.getup(player)</code>, <code>joypad.readup(player)</code></td><td>Return only unheld buttons, each with value <code>false</code>.</td></tr>
+		<tr><td><code>joypad.getimmediate(player)</code>, <code>joypad.readimmediate(player)</code></td><td>Return the current state of the player's mapped controls without waiting for the next frame boundary.</td></tr>
+		<tr><td><code>joypad.set(player, buttons)</code>, <code>joypad.write(player, buttons)</code></td><td>Override input for the next poll. Use <code>true</code> to force a button on, <code>false</code> to force it off, an omitted or <code>nil</code> field to pass input through, or a string to invert the incoming state. Submit the override again for each poll that needs it.</td></tr>
+	</tbody>
+</table>
+
+<h2 id="zapper">Light gun input: <code>zapper</code></h2>
+<table>
+	<thead><tr><th>Function</th><th>Behavior</th></tr></thead>
+	<tbody>
+		<tr><td><code>zapper.read()</code></td><td>Returns a table with pixel coordinates <code>x</code> and <code>y</code> and a numeric <code>fire</code> field. Reads recorded Zapper input during movie playback.</td></tr>
+		<tr><td><code>zapper.set(state)</code></td><td>Accepts a table with optional <code>x</code>, <code>y</code> and boolean <code>fire</code> fields. The override is not applied to game input in Qt/SDL; this binding is registered for compatibility.</td></tr>
+	</tbody>
+</table>
+
+<h2 id="input">Host keyboard, mouse and prompts: <code>input</code></h2>
+<table>
+	<thead><tr><th>Function</th><th>Behavior</th></tr></thead>
+	<tbody>
+		<tr><td><code>input.get()</code>, <code>input.read()</code></td><td>Return named fields for held keys and mouse buttons (including <code>leftclick</code>, <code>rightclick</code> and <code>middleclick</code>), plus numeric <code>xmouse</code>, <code>ymouse</code> and <code>click</code> fields. Coordinates are in game pixels. Qt/SDL derives key names from SDL, with spaces stripped and punctuation names such as <code>LeftBracket</code>; do not assume legacy Win32 key names. Use <code>print(input.get())</code> to check a key name.</td></tr>
+		<tr><td><code>input.popup(message [, buttons [, icon]])</code>, <code>gui.popup(message [, buttons [, icon]])</code></td><td>Legacy prompts, not native Qt dialogs. The Qt/SDL build can require a terminal and ignores <code>icon</code>. The <code>"ok"</code> prompt returns no value; <code>"yesno"</code> and <code>"yesnocancel"</code> return <code>"yes"</code>, <code>"no"</code> or <code>"cancel"</code> as applicable. The default is <code>"yesno"</code> for <code>input.popup</code> and <code>"ok"</code> for <code>gui.popup</code>. Avoid these calls in unattended scripts.</td></tr>
+		<tr><td><code>input.openfilepopup()</code>, <code>input.savefilepopup()</code></td><td>In Qt/SDL these prompt on the process terminal, not in a file dialog. The result is a table with the input line at index 1, including the newline if present. Prefer <code>arg</code> or another way of passing a path to the script.</td></tr>
+	</tbody>
+</table>
+
+<h2 id="savestate">Save states: <code>savestate</code></h2>
+<p>Pass the object returned by <code>savestate.create</code> or <code>savestate.object</code> to the
+state operations. Creating an object does not capture a state. For an in-memory checkpoint, use
+<code>local state = savestate.create()</code>, then <code>savestate.save(state)</code> and later
+<code>savestate.load(state)</code>.</p>
+<table>
+	<thead><tr><th>Function</th><th>Behavior</th></tr></thead>
+	<tbody>
+		<tr><td><code>savestate.create([slot_or_path])</code></td><td>Returns a state object. With no argument it is anonymous. A string refers to a file and reads it if present. A numeric argument from 1 to 10 maps to UI slots 0 through 9, respectively.</td></tr>
+		<tr><td><code>savestate.object([slot_or_path])</code></td><td>Same as <code>create</code> except that numeric arguments 1 through 9 select the matching UI slot, and 10 selects slot 0.</td></tr>
+		<tr><td><code>savestate.save(state)</code>, <code>savestate.load(state)</code></td><td>Capture the current state into the object or restore from it. Before loading, save into the object or create it from an existing state file. These operations use the in-memory snapshot; they do not update the slot file on disk.</td></tr>
+		<tr><td><code>savestate.persist(state)</code></td><td>Writes the object's saved data to its associated path, overwriting the file if present. Save before calling it and use a named path for a state you want to keep.</td></tr>
+		<tr><td><code>savestate.registersave(callback)</code>, <code>savestate.registerload(callback)</code></td><td>Set callbacks for the emulator's file-based save and load operations, not the in-memory calls above. The save callback receives a state number and its return values can be stored in a <code>.luasav</code> sidecar. The load callback receives the state number followed by the stored values. Both registration calls return the previous callback; pass <code>nil</code> to clear it.</td></tr>
+		<tr><td><code>savestate.loadscriptdata(state)</code></td><td>Legacy sidecar reader. Do not use it with current state objects: it expects a filename field that the current constructors do not expose. Use the load callback for sidecar data instead.</td></tr>
+	</tbody>
+</table>
+
+<h2 id="movie">Input movies: <code>movie</code></h2>
+<p>These functions operate on <a href="movies.html">input movies</a>, not AVI files.</p>
+<table>
+	<thead><tr><th>Function</th><th>Behavior</th></tr></thead>
+	<tbody>
+		<tr><td><code>movie.active()</code>, <code>movie.recording()</code>, <code>movie.playing()</code></td><td>Test whether a movie is playing or recording, recording only, or in playback (including finished playback), respectively. Use <code>movie.mode</code> to detect TAS Editor mode.</td></tr>
+		<tr><td><code>movie.mode()</code></td><td>Returns <code>"record"</code>, <code>"playback"</code>, <code>"finished"</code>, <code>"taseditor"</code> or <code>nil</code>.</td></tr>
+		<tr><td><code>movie.framecount()</code>, <code>movie.length()</code>, <code>movie.rerecordcount()</code></td><td>The current frame (same as <code>emu.framecount</code>), the total recorded frames, and the rerecord count. The last two raise an error outside movie or TAS Editor mode.</td></tr>
+		<tr><td><code>movie.name()</code>, <code>movie.getname()</code>, <code>movie.filename()</code></td><td><code>name</code> and <code>getname</code> return the movie's path; <code>filename</code> drops directory components. These calls raise an error outside movie or TAS Editor mode.</td></tr>
+		<tr><td><code>movie.readonly()</code>, <code>movie.getreadonly()</code>, <code>movie.setreadonly(value)</code></td><td>Read or set the movie read-only flag. The flag can be set before loading a movie.</td></tr>
+		<tr><td><code>movie.play(path [, read_only [, pause_frame]])</code></td><td>Load and play a movie. Returns whether loading succeeded. The defaults are read/write and no requested pause frame. Aliases: <code>movie.load</code>, <code>movie.playback</code>.</td></tr>
+		<tr><td><code>movie.record(path [, start_type [, author]])</code></td><td>Request a new recording: <code>0</code> or omitted starts from power-on, <code>1</code> from the current state and <code>2</code> from Save RAM. The binding returns <code>true</code> after making the request; it does not report whether file creation succeeded. Alias: <code>movie.save</code>.</td></tr>
+		<tr><td><code>movie.stop()</code>, <code>movie.close()</code></td><td>Stop playback or recording. Raise a Lua error if neither is active.</td></tr>
+		<tr><td><code>movie.replay()</code>, <code>movie.playbeginning()</code></td><td>Restart the loaded movie using Play From Beginning.</td></tr>
+		<tr><td><code>movie.rerecordcounting(skip)</code></td><td>Despite the name, <code>true</code> suppresses rerecord increments on state loads while the script runs; <code>false</code> restores normal counting.</td></tr>
+		<tr><td><code>movie.ispoweron()</code>, <code>movie.isfromsavestate()</code></td><td>Legacy movie-origin queries. The current bindings do not reliably return a Lua boolean. Do not rely on them to distinguish recording start types.</td></tr>
+	</tbody>
+</table>
+
+<h2 id="gui">Drawing and screen capture: <code>gui</code></h2>
+<p>Coordinates are NES screen pixels, with <code>(0, 0)</code> at the upper left of the
+256 &times; 240 drawing area. Colors can be names such as <code>"white"</code>, hexadecimal
+strings such as <code>"#FF000080"</code>, packed numbers in <code>0xRRGGBBAA</code> order, or
+tables such as <code>{r=255, g=0, b=0, a=128}</code>. Components range from 0 to 255. Alpha
+defaults to opaque for <code>"#RRGGBB"</code> and for tables without an alpha field.</p>
+<table>
+	<thead><tr><th>Function</th><th>Behavior</th></tr></thead>
+	<tbody>
+		<tr><td><code>gui.pixel(x, y, color)</code></td><td>Draw one pixel. Aliases: <code>gui.drawpixel</code>, <code>gui.setpixel</code>, <code>gui.writepixel</code>.</td></tr>
+		<tr><td><code>gui.getpixel(x, y)</code></td><td>Returns red, green, blue and alpha for a pixel in the Lua drawing layer, not the NES framebuffer. Use <code>emu.getscreenpixel</code> for the game image.</td></tr>
+		<tr><td><code>gui.line(x1, y1, x2, y2 [, color [, skip_first]])</code></td><td>Draw a line. The default color is white; pass <code>true</code> for <code>skip_first</code> when joining lines without redrawing the starting pixel. Alias: <code>gui.drawline</code>.</td></tr>
+		<tr><td><code>gui.box(x1, y1, x2, y2 [, fill [, outline]])</code></td><td>Draw a filled rectangle with an outline. The default is translucent white fill with a white outline; use <code>"clear"</code> for no fill. Aliases: <code>gui.drawbox</code>, <code>gui.rect</code>, <code>gui.drawrect</code>.</td></tr>
+		<tr><td><code>gui.text(x, y, text [, color [, background]])</code></td><td>Draw text and return the final x coordinate. Alias: <code>gui.drawtext</code>.</td></tr>
+		<tr><td><code>gui.parsecolor(color)</code></td><td>Returns the red, green, blue and alpha components. The current drawing opacity is applied to alpha.</td></tr>
+		<tr><td><code>gui.opacity(multiplier)</code>, <code>gui.transparency(strength)</code></td><td>Scale the alpha of subsequent drawing calls. For <code>opacity</code>, 0 is invisible and 1 uses the supplied alpha unchanged. The legacy <code>transparency</code> scale goes the other way: 0 leaves alpha unchanged and 4 is invisible.</td></tr>
+		<tr><td><code>gui.register(callback)</code></td><td>Run a no-argument function before the Lua drawing layer is composited. Returns the old callback, or <code>nil</code>. Pass <code>nil</code> to clear it. This is a drawing callback, not an every-emulated-frame clock.</td></tr>
+		<tr><td><code>gui.savescreenshot()</code>, <code>gui.savescreenshotas(path)</code></td><td>Request a screenshot under the usual generated name or at the given path. The latter can overwrite an existing file. Neither provides a file-write status.</td></tr>
+		<tr><td><code>gui.gdscreenshot([raw])</code></td><td>Returns the screen as a binary string in GD image format. Pass <code>true</code> to capture the framebuffer before emulator overlays.</td></tr>
+		<tr><td><code>gui.gdoverlay([x, y,] image [, sx, sy, width, height] [, alpha])</code></td><td>Draw a GD-format binary string, for example one returned by <code>gui.gdscreenshot</code>. The destination defaults to <code>(0, 0)</code>; supply all four source rectangle arguments to crop, and an optional opacity multiplier. Aliases: <code>gui.drawimage</code>, <code>gui.image</code>.</td></tr>
+	</tbody>
+</table>
+<p>See <a href="#input">host input and prompts</a> for <code>gui.popup</code>.</p>
+
+<h2 id="sound">Sound channels: <code>sound</code></h2>
+<p><code>sound.get()</code> returns a table whose <code>rp2a03</code> field contains <code>square1</code>,
+<code>square2</code>, <code>triangle</code>, <code>noise</code> and <code>dpcm</code> channel tables.
+Each channel exposes <code>volume</code>, <code>frequency</code>, <code>midikey</code> and
+<code>regs.frequency</code>. The pulse channels also expose <code>duty</code>, noise exposes
+<code>short</code>, and DPCM exposes <code>dmcaddress</code>, <code>dmcsize</code>, <code>dmcloop</code>
+and <code>dmcseed</code>. This reports emulated channel state, not output samples or platform mixer levels.</p>
+
+<h2 id="debugger">6502 debugger: <code>debugger</code></h2>
+<table>
+	<thead><tr><th>Function</th><th>Behavior</th></tr></thead>
+	<tbody>
+		<tr><td><code>debugger.hitbreakpoint()</code></td><td>Request a break in the NES <a href="debugger.html">6502 Debugger</a>, not in the Lua Source Debugger.</td></tr>
+		<tr><td><code>debugger.getcyclescount()</code>, <code>debugger.getinstructionscount()</code></td><td>Read the debugger's elapsed CPU cycle or CPU instruction counter.</td></tr>
+		<tr><td><code>debugger.resetcyclescount()</code>, <code>debugger.resetinstructionscount()</code></td><td>Reset the respective debugger counter.</td></tr>
+		<tr><td><code>debugger.getsymboloffset(name [, bank])</code></td><td>Look up a <a href="debug-symbols.html">debug symbol</a>. If no bank is specified, search across banks. Returns the offset, or <code>-1</code> if the name was not found.</td></tr>
+	</tbody>
+</table>
+
+<h2 id="cdlog">Code/Data Logger: <code>cdlog</code></h2>
+<p>The Code/Data Logger itself is available in Qt/SDL, but its Lua bindings are Win32-only.
+In Qt/SDL, <code>cdlog.docdlogger</code>, <code>cdlog.loadcdlog</code> and <code>cdlog.pausecdlogging</code>
+return <code>0</code> without doing anything. <code>cdlog.loadfile</code>, <code>cdlog.savecdlogfile</code>,
+<code>cdlog.savecdlogfileas</code>, <code>cdlog.startcdlogging</code> and <code>cdlog.resetcdlog</code> are
+no-ops. Use the <a href="code-data-logger.html">Code/Data Logger</a> window instead.</p>
+
+<h2 id="taseditor">TAS Editor: <code>taseditor</code></h2>
+<p>Check <code>taseditor.engaged()</code> before using the editor APIs. Frame numbers are zero-based;
+Lua arrays returned by the API are indexed from 1. See the <a href="tas-editor.html#menu-lua">TAS
+Editor Lua menu</a> for the callback controls.</p>
+<table>
+	<thead><tr><th>Function</th><th>Behavior</th></tr></thead>
+	<tbody>
+		<tr><td><code>taseditor.engaged()</code></td><td>Returns whether the TAS Editor is active.</td></tr>
+		<tr><td><code>taseditor.registerauto(callback)</code>, <code>taseditor.registermanual(callback [, caption])</code></td><td>Set a no-argument callback for editor updates when <strong>Lua &gt; Auto Function</strong> is checked, or for <strong>Lua &gt; Run Function</strong>, respectively. Each returns the previous callback; pass <code>nil</code> to clear it. Qt/SDL ignores the optional manual caption.</td></tr>
+		<tr><td><code>taseditor.markedframe(frame)</code>, <code>taseditor.getmarker(frame)</code></td><td>Test if the specified frame has a marker, or find the ID of the nearest marker at or before that frame. The ID is <code>0</code> if there is no such marker.</td></tr>
+		<tr><td><code>taseditor.setmarker(frame)</code>, <code>taseditor.removemarker(frame)</code></td><td>Create or remove a marker at the specified frame. <code>setmarker</code> returns the marker ID, including the existing ID if the frame was already marked.</td></tr>
+		<tr><td><code>taseditor.getnote(marker_id)</code>, <code>taseditor.setnote(marker_id, text)</code></td><td>Read or replace the note associated with the marker ID, not with a frame number.</td></tr>
+		<tr><td><code>taseditor.getcurrentbranch()</code>, <code>taseditor.getrecordermode()</code>, <code>taseditor.getsuperimpose()</code></td><td>Return the current branch index, recording target (<code>"All"</code>, <code>"1P"</code> through <code>"4P"</code>), or Superimpose setting (0 for off, 1 for on, 2 for partial).</td></tr>
+		<tr><td><code>taseditor.getlostplayback()</code>, <code>taseditor.getplaybacktarget()</code></td><td>Return the saved last playback position or the current seek target, respectively. No position or target is represented by <code>-1</code>.</td></tr>
+		<tr><td><code>taseditor.setplayback(frame)</code>, <code>taseditor.stopseeking()</code></td><td>Jump playback to the given frame or stop the current seek.</td></tr>
+		<tr><td><code>taseditor.getselection()</code>, <code>taseditor.setselection(frames)</code></td><td>Read or replace the selected Piano Roll frames. An empty selection reads as <code>nil</code>; pass <code>nil</code> or an empty table to clear it.</td></tr>
+		<tr><td><code>taseditor.getinput(frame, player)</code>, <code>taseditor.submitinputchange(frame, player, value)</code></td><td>Read stored input or queue its replacement. Players 1&ndash;4 use an eight-bit button mask in order from bit 0 to 7: A, B, Select, Start, Up, Down, Left, Right. Player 0 instead addresses the movie command byte. These calls operate on project input, not live controller input.</td></tr>
+		<tr><td><code>taseditor.submitinsertframes(frame, count)</code>, <code>taseditor.submitdeleteframes(frame, count)</code></td><td>Queue the insertion of blank frames or deletion of existing frames starting at <code>frame</code>. Operations are applied in submission order, so later edits see the shifted frame indices.</td></tr>
+		<tr><td><code>taseditor.applyinputchanges([name])</code>, <code>taseditor.clearinputchanges()</code></td><td>Apply the queued edits, optionally with a History label, or discard the queue. Applying returns the first changed input or lag frame, or <code>-1</code> if neither changed.</td></tr>
+	</tbody>
+</table>
+
+<h2 id="bit">32-bit operations: <code>bit</code></h2>
+<p>These LuaBitOp functions use 32-bit operands and return signed 32-bit results unless noted.</p>
+<table>
+	<thead><tr><th>Function</th><th>Behavior</th></tr></thead>
+	<tbody>
+		<tr><td><code>bit.tobit(value)</code>, <code>bit.bnot(value)</code></td><td>Normalize a number to signed 32 bits or invert all its bits.</td></tr>
+		<tr><td><code>bit.band(a, b, ...)</code>, <code>bit.bor(a, b, ...)</code>, <code>bit.bxor(a, b, ...)</code></td><td>Bitwise AND, OR and XOR.</td></tr>
+		<tr><td><code>bit.lshift(value, n)</code>, <code>bit.rshift(value, n)</code>, <code>bit.arshift(value, n)</code></td><td>Logical left shift, logical right shift and sign-extending right shift. Only the low five bits of <code>n</code> are used.</td></tr>
+		<tr><td><code>bit.rol(value, n)</code>, <code>bit.ror(value, n)</code>, <code>bit.bswap(value)</code></td><td>Rotate left, rotate right or reverse the byte order.</td></tr>
+		<tr><td><code>bit.tohex(value [, digits])</code></td><td>Returns a hex string with eight lowercase digits by default. A negative digit count selects uppercase.</td></tr>
+	</tbody>
+</table>
+
+<h2 id="globals">Global helpers</h2>
+<p>When arguments are supplied from <a href="lua-scripting.html#window">Lua Script Control</a>,
+<code>arg</code> is a single string, not the standard Lua interpreter's argument table.</p>
+<table>
+	<thead><tr><th>Function</th><th>Behavior</th></tr></thead>
+	<tbody>
+		<tr><td><code>print(...)</code>, <code>tostring(...)</code></td><td>FCEUX versions that format table contents as well as ordinary values. <code>print</code> writes to Lua output; <code>tostring</code> returns the formatted string.</td></tr>
+		<tr><td><code>tobitstring(value)</code></td><td>Returns the low eight bits as a string of two four-bit groups separated by a space.</td></tr>
+		<tr><td><code>gethash(data, length)</code></td><td>Returns the CRC-32 of the first <code>length</code> bytes of a string as a signed 32-bit integer. Use a length between <code>0</code> and <code>#data</code>; pass <code>#data</code> to hash the whole string.</td></tr>
+		<tr><td><code>copytable(table)</code>, <code>addressof(value)</code></td><td>Make a shallow table copy (including its metatable reference), or return a number representing the underlying Lua object's address when applicable. This is not an NES address.</td></tr>
+		<tr><td><code>AND(a, b, ...)</code>, <code>OR(a, b, ...)</code>, <code>XOR(a, b, ...)</code></td><td>Legacy aliases for <code>bit.band</code>, <code>bit.bor</code> and <code>bit.bxor</code>.</td></tr>
+		<tr><td><code>SHIFT(value, n)</code>, <code>BIT(index, ...)</code></td><td>Legacy helpers. <code>SHIFT</code> shifts right for a positive count and left for a negative count. <code>BIT</code> returns the mask with the specified zero-based bit positions set (0 through 31).</td></tr>
+	</tbody>
+</table>

@@ -25,7 +25,11 @@
 <ul>
 <li><a href="lua-scripting.html">Lua Scripting</a>
 </li>
+<li><a href="lua-api.html">Lua API Reference</a>
+</li>
 <li><a class="current" href="javascript.html">JavaScript</a>
+</li>
+<li><a href="javascript-api.html">JavaScript API Reference</a>
 </li>
 </ul>
 </li>
@@ -63,10 +67,10 @@
 	</nav>
 	<main>
 		<h1>JavaScript</h1>
-<p>FCEUX can run JavaScript (ECMAScript) scripts through the Qt QML JavaScript engine. JavaScript scripts
-have access to emulator, memory, ROM, PPU, input, movie and GUI functions, similar to
-<a href="lua-scripting.html">Lua scripting</a>. Each JavaScript Control window runs its own script, so
-several scripts can run at the same time.</p>
+<p>FCEUX runs JavaScript (ECMAScript) scripts through Qt's JavaScript engine. Each JavaScript Control
+window runs its own script, so several can run at the same time. Look up functions and classes in the
+<a href="javascript-api.html">JavaScript API Reference</a>. For Lua, see
+<a href="lua-scripting.html">Lua Scripting</a>.</p>
 <div class="note">JavaScript support is available only in builds made with the Qt Qml module. Without it,
 the menu item does not exist.</div>
 
@@ -116,11 +120,12 @@ keep it.</p>
 	<code>No function exists: main</code>.</li>
 </ol>
 <p>After <code>main</code> returns, the script stays active and its registered callbacks keep running
-until you press <strong>Stop</strong>, close the window or the script calls <code>emu.exit()</code>.
-An uncaught exception prints <code>Uncaught exception at:</code> with the file, line and stack trace,
-and stops the script.</p>
-<p>A callback that runs longer than one second is interrupted, so a script with an endless loop cannot
-freeze the emulator. Use frame callbacks instead of busy loops.</p>
+until you press <strong>Stop</strong> or close the window. <code>emu.exit()</code> requests that the
+entire application close. An uncaught exception prints <code>Uncaught exception at:</code> with the
+file, line and stack trace, and stops the script.</p>
+<p>The script monitor requests an interruption when <code>main</code> or a monitored callback runs
+for about a second. Keep the top-level code and callbacks short; use frame callbacks instead of busy
+loops.</p>
 
 <h3 id="console">Console messages</h3>
 <p>The standard <code>console</code> object is available. Its messages are prefixed with
@@ -132,181 +137,46 @@ normal output.</p>
 <h3 id="example">Example</h3>
 <pre>function main(args)
 {
-	gui.print("Arguments: " + args.join(", "));
+	gui.print("Arguments: " + args.join(", ") + "\n");
 
+	let lastFrame = -1;
 	emu.registerAfterFrame(function()
 	{
-		if ((emu.frameCount() % 60) == 0)
+		const frame = emu.frameCount();
+		if (frame !== lastFrame &amp;&amp; frame % 60 === 0)
 		{
-			gui.print("Frame " + emu.frameCount() + ": $0075 = " + memory.readByte(0x0075));
+			gui.print("Frame " + frame + ": $0075 = " + memory.readByte(0x0075) + "\n");
 		}
+		lastFrame = frame;
 	});
 }
 </pre>
 
-<h2 id="api">API reference</h2>
-<p>The following global objects are available. Addresses and values are numbers.</p>
-
-<h3 id="api-emu">emu</h3>
-<table>
-	<thead>
-		<tr><th>Function</th><th>Description</th></tr>
-	</thead>
-	<tbody>
-		<tr><td><code>print(msg)</code></td><td>Writes a line to the console.</td></tr>
-		<tr><td><code>powerOn()</code>, <code>softReset()</code></td><td>Power cycles or resets the console.</td></tr>
-		<tr><td><code>pause()</code>, <code>unpause()</code>, <code>paused()</code></td><td>Pause control and status.</td></tr>
-		<tr><td><code>frameAdvance()</code></td><td>Requests a single frame advance. The request is queued and takes effect at the start of the next frame; the function does not wait.</td></tr>
-		<tr><td><code>frameCount()</code>, <code>lagCount()</code>, <code>lagged()</code>, <code>setLagFlag(bool)</code></td><td>Frame and lag counters and the lag flag of the current frame.</td></tr>
-		<tr><td><code>emulating()</code></td><td>True if a game is loaded.</td></tr>
-		<tr><td><code>isReadOnly()</code>, <code>setReadOnly(bool)</code></td><td>Movie read-only mode.</td></tr>
-		<tr><td><code>setRenderPlanes(sprites, background)</code></td><td>Turns rendering of sprites and background on or off.</td></tr>
-		<tr><td><code>registerBeforeFrame(func)</code>, <code>registerAfterFrame(func)</code></td><td>Callbacks on the emulation thread before and after each frame. Only one callback of each kind is kept; registering again replaces it.</td></tr>
-		<tr><td><code>registerStop(func)</code></td><td>Callback when the script stops.</td></tr>
-		<tr><td><code>message(text)</code></td><td>Shows an on-screen message.</td></tr>
-		<tr><td><code>speedMode(mode)</code></td><td>Sets the speed: <code>"normal"</code>, <code>"nothrottle"</code>, <code>"turbo"</code> or <code>"maximum"</code>. Other values throw a <code>TypeError</code>.</td></tr>
-		<tr><td><code>loadRom(path)</code></td><td>Loads a ROM.</td></tr>
-		<tr><td><code>addGameGenie(code)</code>, <code>delGameGenie(code)</code></td><td>Adds or removes a <a href="game-genie.html">Game Genie</a> code.</td></tr>
-		<tr><td><code>getScreenPixel(x, y, useBackup)</code></td><td>Returns a <code>Color</code> object for a screen pixel, including its palette index.</td></tr>
-		<tr><td><code>createState(slot)</code></td><td>Returns an <code>EmuState</code> object for a slot.</td></tr>
-		<tr><td><code>getDir()</code></td><td>The directory of the FCEUX executable.</td></tr>
-		<tr><td><code>onEmulationThread()</code></td><td>True if called from the emulation thread.</td></tr>
-		<tr><td><code>exit()</code></td><td>Stops the script.</td></tr>
-	</tbody>
-</table>
-
-<h3 id="api-memory">memory</h3>
-<table>
-	<thead>
-		<tr><th>Function</th><th>Description</th></tr>
-	</thead>
-	<tbody>
-		<tr><td><code>readByte(addr)</code>, <code>readByteSigned(addr)</code>, <code>readByteUnsigned(addr)</code></td><td>Read a CPU memory byte.</td></tr>
-		<tr><td><code>readWord(lo, hi)</code>, <code>readWordSigned</code>, <code>readWordUnsigned</code></td><td>Read a 16-bit value from <code>lo</code> (low byte) and <code>hi</code> (high byte). Without <code>hi</code>, the high byte is read from <code>lo + 1</code>.</td></tr>
-		<tr><td><code>writeByte(addr, value)</code></td><td>Writes a CPU memory byte.</td></tr>
-		<tr><td><code>getRegisterPC()</code>, <code>getRegisterA()</code>, <code>getRegisterX()</code>, <code>getRegisterY()</code>, <code>getRegisterS()</code>, <code>getRegisterP()</code></td><td>Read CPU registers. Matching <code>setRegister*</code> functions change them.</td></tr>
-		<tr><td><code>registerRead(func, addr, size)</code>, <code>registerWrite(...)</code>, <code>registerExec(...)</code></td><td>Calls <code>func(address, value)</code> when the address range is read, written or executed. <code>size</code> defaults to 1.</td></tr>
-		<tr><td><code>unregisterRead(func, addr, size)</code>, <code>unregisterWrite(...)</code>, <code>unregisterExec(...)</code>, <code>unregisterAll()</code></td><td>Remove memory callbacks.</td></tr>
-	</tbody>
-</table>
-
-<h3 id="api-rom">rom</h3>
+<h2 id="api">API overview</h2>
+<p>The <a href="javascript-api.html">JavaScript API Reference</a> lists the available bindings,
+their signatures, return values and limitations.</p>
 <ul>
-	<li><code>isLoaded()</code>, <code>getFileName()</code>.</li>
-	<li><code>getHash(type)</code>: <code>"md5"</code> or <code>"base64"</code>.</li>
-	<li><code>readByte(addr)</code>, <code>readByteSigned(addr)</code>, <code>readByteUnsigned(addr)</code>
-	and <code>readByteRange(start, end)</code>: read ROM bytes.</li>
-	<li><code>writeByte(addr, value)</code>: writes a ROM byte. Addresses below 16 (the iNES header) are
-	refused.</li>
+	<li id="api-emu"><a href="javascript-api.html#emu"><code>emu</code></a>: emulator control and frame callbacks.</li>
+	<li id="api-memory"><a href="javascript-api.html#memory"><code>memory</code></a>: CPU memory, registers and memory hooks.</li>
+	<li id="api-rom"><a href="javascript-api.html#rom"><code>rom</code></a>: loaded ROM information and bytes.</li>
+	<li id="api-ppu"><a href="javascript-api.html#ppu"><code>ppu</code></a>: PPU memory.</li>
+	<li id="api-input"><a href="javascript-api.html#input"><code>input</code></a>: read the controller state.</li>
+	<li id="api-movie"><a href="javascript-api.html#movie"><code>movie</code></a>: input movie playback and recording.</li>
+	<li id="api-gui"><a href="javascript-api.html#gui"><code>gui</code></a>: windows and script output.</li>
+	<li id="api-module"><a href="javascript-api.html#module"><code>Module</code></a>: import ECMAScript modules.</li>
 </ul>
 
-<h3 id="api-ppu">ppu</h3>
-<p><code>readByte(addr)</code>, <code>readByteSigned(addr)</code>, <code>readByteUnsigned(addr)</code>,
-<code>readByteRange(start, end)</code> and <code>writeByte(addr, value)</code> access PPU memory.</p>
-
-<h3 id="api-input">input</h3>
+<h3 id="classes">Classes</h3>
 <ul>
-	<li><code>readJoypad(player, immediate)</code>: returns a <code>Joypad</code> object. <code>player</code>
-	defaults to 0. With <code>immediate</code> true, the current physical input is read instead of the
-	input of the last frame.</li>
-	<li><code>maxJoypadPlayers()</code>: the number of joypads (4).</li>
-</ul>
-
-<h3 id="api-movie">movie</h3>
-<table>
-	<thead>
-		<tr><th>Function</th><th>Description</th></tr>
-	</thead>
-	<tbody>
-		<tr><td><code>active()</code>, <code>isPlaying()</code>, <code>isRecording()</code>, <code>isPowerOn()</code>, <code>isFromSaveState()</code></td><td>Movie status.</td></tr>
-		<tr><td><code>mode()</code></td><td>One of <code>movie.IDLE</code>, <code>RECORD</code>, <code>PLAYBACK</code>, <code>FINISHED</code> or <code>TAS_EDITOR</code>.</td></tr>
-		<tr><td><code>play(file, readOnly, pauseFrame)</code></td><td>Plays a movie file. Alias: <code>load</code>.</td></tr>
-		<tr><td><code>record(file, saveType, author)</code></td><td>Records a new movie. <code>saveType</code> is <code>movie.FROM_POWERON</code>, <code>FROM_SAVESTATE</code> or <code>FROM_SAVERAM</code>. Alias: <code>save</code>.</td></tr>
-		<tr><td><code>replay()</code></td><td>Restarts the movie from the beginning. Aliases: <code>playBeginning</code>, <code>playback</code>.</td></tr>
-		<tr><td><code>stop()</code></td><td>Stops the movie. Alias: <code>close</code>.</td></tr>
-		<tr><td><code>getReadOnly()</code>, <code>setReadOnly(bool)</code></td><td>Read-only mode. Alias: <code>readOnly</code>.</td></tr>
-		<tr><td><code>frameCount()</code>, <code>length()</code>, <code>rerecordCount()</code></td><td>Current frame, movie length and rerecord count.</td></tr>
-		<tr><td><code>rerecordCounting(bool)</code></td><td>Turns rerecord counting on or off for loads done by the script.</td></tr>
-		<tr><td><code>getFilename()</code>, <code>getFilepath()</code></td><td>Movie file name and full path.</td></tr>
-	</tbody>
-</table>
-<p><code>length</code>, <code>rerecordCount</code>, <code>getFilename</code> and <code>getFilepath</code>
-throw <code>No movie loaded.</code> when no movie is active. See <a href="movies.html">Movies</a>.</p>
-
-<h3 id="api-gui">gui</h3>
-<table>
-	<thead>
-		<tr><th>Function</th><th>Description</th></tr>
-	</thead>
-	<tbody>
-		<tr><td><code>print(msg)</code></td><td>Writes a line to the console.</td></tr>
-		<tr><td><code>registerBeforeEmuFrame(func)</code>, <code>registerAfterEmuFrame(func)</code></td><td>Same as <code>emu.registerBeforeFrame</code> and <code>emu.registerAfterFrame</code>.</td></tr>
-		<tr><td><code>registerGuiUpdate(func)</code></td><td>Callback called about 20 times per second on the GUI thread.</td></tr>
-		<tr><td><code>registerStop(func)</code></td><td>Callback when the script stops.</td></tr>
-		<tr><td><code>loadUI(file)</code></td><td>Loads a Qt Designer <code>.ui</code> file and shows it. The global <code>ui</code> object then gives access to its named widgets. Requires a build with Qt UI Tools.</td></tr>
-		<tr><td><code>openFileBrowser(initialPath)</code></td><td>Shows a file dialog and returns the selected path.</td></tr>
-		<tr><td><code>onGuiThread()</code>, <code>onEmulationThread()</code></td><td>Report the calling thread.</td></tr>
-	</tbody>
-</table>
-
-<h3 id="api-module">Module</h3>
-<p><code>Module.GlobalImport(namespace, file)</code> imports an ECMAScript module and makes it available
-as the global <code>namespace</code>. The file path is relative to the script.</p>
-
-<h2 id="classes">Classes</h2>
-<h3 id="class-color">Color</h3>
-<p><code>new Color(r, g, b)</code>. Properties <code>red</code>, <code>green</code>, <code>blue</code> and
-<code>palette</code> (the NES palette index when returned by <code>emu.getScreenPixel</code>). Methods
-<code>toRGB8()</code> and <code>name()</code> (hexadecimal colour name).</p>
-
-<h3 id="class-joypad">Joypad</h3>
-<p><code>new Joypad(player, immediate)</code> or <code>input.readJoypad()</code>.</p>
-<ul>
-	<li>Read-only properties <code>a</code>, <code>b</code>, <code>select</code>, <code>start</code>,
-	<code>up</code>, <code>down</code>, <code>left</code>, <code>right</code> and <code>player</code>.</li>
-	<li><code>refreshData()</code> reads the state again. <code>getState()</code> and
-	<code>setState()</code> get and set it as a bit mask.</li>
-	<li><code>getButton(btn)</code> and <code>buttonChanged(btn)</code> take a button constant
-	(<code>Joypad.A_BUTTON</code> to <code>Joypad.RIGHT_BUTTON</code>).</li>
-	<li><code>stateChanged()</code> and per-button methods such as <code>aChanged()</code> report changes
-	since the previous read.</li>
-	<li>Override methods change the input of the next frame only: <code>ovrdA(bool)</code> to
-	<code>ovrdRight(bool)</code> force a button on or off, the <code>ovrdClear*</code> and
-	<code>ovrdInvert*</code> methods clear or invert it, and <code>ovrdReset()</code> and
-	<code>ovrdResetAll()</code> remove overrides.</li>
-</ul>
-
-<h3 id="class-emustate">EmuState</h3>
-<p><code>new EmuState(slot)</code> or <code>emu.createState(slot)</code> creates a savestate object for
-slot 0 to 999. It uses the standard savestate file name for that slot.</p>
-<ul>
-	<li>Properties: <code>slot</code>, <code>compressionLevel</code> and <code>persist</code>. With
-	<code>persist</code> set, the state is also written to disk when it is saved and when the object is
-	destroyed.</li>
-	<li>Methods: <code>save()</code>, <code>load()</code>, <code>isValid()</code>,
-	<code>setFilename()</code>, <code>saveToFile()</code>, <code>loadFromFile()</code>,
-	<code>saveFileExists()</code> and <code>copy()</code>.</li>
-</ul>
-<p>See <a href="save-states.html">Save states</a>.</p>
-
-<h3 id="class-file">File</h3>
-<p><code>new File(path)</code> gives file access.</p>
-<ul>
-	<li><code>open(mode)</code> uses the mode flags <code>File.ReadOnly</code> (1),
-	<code>WriteOnly</code> (2), <code>ReadWrite</code> (3), <code>Append</code> (4) and
-	<code>Truncate</code> (8).</li>
-	<li>Other methods: <code>close</code>, <code>isOpen</code>, <code>isReadable</code>,
-	<code>isWritable</code>, <code>flush</code>, <code>atEnd</code>, <code>truncate</code>,
-	<code>resize</code>, <code>seek</code>, <code>pos</code>, <code>bytesAvailable</code>,
-	<code>readLine</code>, <code>readData</code>, <code>peekData</code>, <code>skip</code>,
-	<code>writeString</code>, <code>writeData</code>, <code>getChar</code>, <code>putChar</code>,
-	<code>fileName</code>, <code>fileSuffix</code>, <code>filePath</code>, <code>setFilePath</code>,
-	<code>isTemporary</code> and <code>setTemporary</code>.</li>
+	<li id="class-color"><a href="javascript-api.html#color"><code>Color</code></a>: RGB values and NES palette indices.</li>
+	<li id="class-joypad"><a href="javascript-api.html#joypad"><code>Joypad</code></a>: controller snapshots and input overrides.</li>
+	<li id="class-emustate"><a href="javascript-api.html#emustate"><code>EmuState</code></a>: save-state snapshots and files.</li>
+	<li id="class-file"><a href="javascript-api.html#file"><code>File</code></a>: read and write text and binary data.</li>
 </ul>
 
 		<div class="pager">
-<a rel="prev" href="lua-scripting.html">&larr; Lua Scripting</a>
-<a rel="next" href="menu-movie.html">Movie Menu &rarr;</a>
+<a rel="prev" href="lua-api.html">&larr; Lua API Reference</a>
+<a rel="next" href="javascript-api.html">JavaScript API Reference &rarr;</a>
 		</div>
 	</main>
 </div>
