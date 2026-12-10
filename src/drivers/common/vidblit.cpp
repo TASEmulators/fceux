@@ -484,8 +484,8 @@ template<int SCALE> static u32 _ModernDeemphColorMap(const u8* src, const u8* sr
 	//find out which deemph bitplane value we're on
 	uint8 deemph = XDBuf[ofs];
 
-	//if it was a deemph'd value, grab it from the deemph palette
-	if(deemph != 0)
+	// Reserved GUI colors below 0x40 must not inherit the game's emphasis.
+	if(deemph != 0 && pixel >= 0x40)
 	{
 		color = palettetranslate[256+(pixel&0x3F)+(deemph*64)];
 	}

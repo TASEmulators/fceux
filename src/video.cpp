@@ -793,7 +793,7 @@ void ShowFPS(void)
 	}
 	boopcount++;
 
-	DrawTextTrans(XBuf + ((256 - ClipSidesOffset) - 40) + (FSettings.FirstSLine + 4) * 256, 256, (uint8*)fpsmsg, 0xA0);
+	DrawTextTrans(XBuf + ((256 - ClipSidesOffset) - 40) + (FSettings.FirstSLine + 4) * 256, 256, (uint8*)fpsmsg, FCEU_GUI_WHITE);
 }
 
 bool showPauseCountDown = true;
@@ -822,7 +822,7 @@ static void FCEU_DrawPauseCountDown(uint8 *XBuf)
 
 			if (text[0])
 			{
-				DrawTextTrans(XBuf + ClipSidesOffset + (FSettings.FirstSLine) * 256, 256, (uint8*)text, 0xA0);
+				DrawTextTrans(XBuf + ClipSidesOffset + (FSettings.FirstSLine) * 256, 256, (uint8*)text, FCEU_GUI_WHITE);
 			}
 		}
 	}

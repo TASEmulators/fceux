@@ -1367,7 +1367,7 @@ void FCEU_DrawMovies(uint8 *XBuf)
 	if (frame_display)
 	{
 		char counterbuf[32] = {0};
-		int color = 0x20;
+		int color = FCEU_GUI_WHITE;
 		
 		if (movieMode == MOVIEMODE_PLAY)
 		{
@@ -1381,7 +1381,7 @@ void FCEU_DrawMovies(uint8 *XBuf)
 		} else if (movieMode == MOVIEMODE_FINISHED)
 		{
 			snprintf(counterbuf, sizeof(counterbuf), "%d/%d%s%s (finished)",currFrameCounter,(int)currMovieData.records.size(), GetMovieRecordModeStr(), GetMovieReadOnlyStr());
-			color = 0x17; //Show red to get attention
+			color = FCEU_GUI_RED; //Show red to get attention
 		} else if (movieMode == MOVIEMODE_TASEDITOR)
 		{
 			snprintf(counterbuf, sizeof(counterbuf),"%d",currFrameCounter);
@@ -1389,7 +1389,7 @@ void FCEU_DrawMovies(uint8 *XBuf)
 			snprintf(counterbuf, sizeof(counterbuf),"%d (no movie)",currFrameCounter);
 
 		if (counterbuf[0])
-			DrawTextTrans(ClipSidesOffset+XBuf+FCEU_TextScanlineOffsetFromBottom(30)+1, 256, (uint8*)counterbuf, color+0x80);
+			DrawTextTrans(ClipSidesOffset+XBuf+FCEU_TextScanlineOffsetFromBottom(30)+1, 256, (uint8*)counterbuf, color);
 	}
 	if (rerecord_display && movieMode != MOVIEMODE_INACTIVE)
 	{
@@ -1397,7 +1397,7 @@ void FCEU_DrawMovies(uint8 *XBuf)
 		snprintf(counterbuf, sizeof(counterbuf), "%d", currMovieData.rerecordCount);
 
 		if (counterbuf[0])
-			DrawTextTrans(ClipSidesOffset+XBuf+FCEU_TextScanlineOffsetFromBottom(50)+1, 256, (uint8*)counterbuf, 0x28+0x80);
+			DrawTextTrans(ClipSidesOffset+XBuf+FCEU_TextScanlineOffsetFromBottom(50)+1, 256, (uint8*)counterbuf, FCEU_GUI_YELLOW);
 	}
 }
 
@@ -1406,7 +1406,7 @@ void FCEU_DrawLagCounter(uint8 *XBuf)
 	if (lagCounterDisplay)
 	{
 		// If currently lagging - display red, else display green
-		uint8 color = (lagFlag) ? (0x16+0x80) : (0x2A+0x80);
+		uint8 color = (lagFlag) ? FCEU_GUI_RED : FCEU_GUI_GREEN;
 		snprintf(lagcounterbuf, sizeof(lagcounterbuf), "%d", lagCounter);
 		if(lagcounterbuf[0])
 			DrawTextTrans(ClipSidesOffset + XBuf + FCEU_TextScanlineOffsetFromBottom(40) + 1, 256, (uint8*)lagcounterbuf, color);

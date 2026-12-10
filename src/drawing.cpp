@@ -4,6 +4,7 @@
 #include "video.h"
 #include "movie.h"
 #include "driver.h"
+#include "palette.h"
 
 static uint8 Font6x7[792] =
 {
@@ -141,26 +142,15 @@ void DrawMessage(bool beforeMovie)
 		else
 			t=XBuf+FCEU_TextScanlineOffsetFromBottom(20)+1;
 
-		/*
-		FCEU palette:
-		$00: [8] unvpalette found in palettes/palettes.h
-		black, white, black, greyish, redish, bright green, bluish
-		$80:
-		nes palette
-		$C0:
-		dim version of nes palette
-
-		*/
-
 		if(t>=XBuf)
 		{
-			int color = 0x20;
-			if(guiMessage.howlong <= 40) color = 0x3C;
-			if(guiMessage.howlong <= 32) color = 0x31;
-			if(guiMessage.howlong <= 24) color = 0x21;
-			if(guiMessage.howlong <= 16) color = 0x51;
-			if(guiMessage.howlong <=  8) color = 0x41;
-			DrawTextTrans(ClipSidesOffset+t, 256, (uint8 *)guiMessage.errmsg, color+0x80);
+			int color = FCEU_GUI_WHITE;
+			if(guiMessage.howlong <= 40) color = FCEU_GUI_TEXT_FADE1;
+			if(guiMessage.howlong <= 32) color = FCEU_GUI_TEXT_FADE2;
+			if(guiMessage.howlong <= 24) color = FCEU_GUI_TEXT_FADE3;
+			if(guiMessage.howlong <= 16) color = FCEU_GUI_TEXT_FADE4;
+			if(guiMessage.howlong <=  8) color = FCEU_GUI_TEXT_FADE5;
+			DrawTextTrans(ClipSidesOffset+t, 256, (uint8 *)guiMessage.errmsg, color);
 		}
 	}
 
@@ -176,13 +166,13 @@ void DrawMessage(bool beforeMovie)
 
 		if(tt>=XBuf)
 		{
-			int color = 0x20;
-			if(subtitleMessage.howlong == 39) color = 0x38;
-			if(subtitleMessage.howlong <= 30) color = 0x2C;
-			if(subtitleMessage.howlong <= 20) color = 0x1C;
-			if(subtitleMessage.howlong <= 10) color = 0x11;
-			if(subtitleMessage.howlong <= 5) color = 0x1;
-			DrawTextTrans(ClipSidesOffset+tt, 256, (uint8 *)subtitleMessage.errmsg, color+0x80);
+			int color = FCEU_GUI_WHITE;
+			if(subtitleMessage.howlong <= 39) color = FCEU_GUI_TEXT_FADE1;
+			if(subtitleMessage.howlong <= 30) color = FCEU_GUI_TEXT_FADE2;
+			if(subtitleMessage.howlong <= 20) color = FCEU_GUI_TEXT_FADE3;
+			if(subtitleMessage.howlong <= 10) color = FCEU_GUI_TEXT_FADE4;
+			if(subtitleMessage.howlong <= 5) color = FCEU_GUI_TEXT_FADE5;
+			DrawTextTrans(ClipSidesOffset+tt, 256, (uint8 *)subtitleMessage.errmsg, color);
 		}
 	}
 }
@@ -563,14 +553,11 @@ textoverflow:
 				dest[offs] = fgcolor;
 			else if(pixel_color >= 10)
 			{
-				if(dest[offs] < 0xA0)
-					dest[offs] = 0xC1;
-				else
-					dest[offs] = 0xD1;
+				dest[offs] = FCEU_GUI_DARK_BLUE;
 			}
 			else if(pixel_color > 0)
 			{
-				dest[offs] = 0xCF;
+				dest[offs] = FCEU_GUI_BLACK;
 			}
 		}
 	}
