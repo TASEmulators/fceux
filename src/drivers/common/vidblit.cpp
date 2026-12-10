@@ -45,6 +45,7 @@ uint8 burst_phase = 0;
 
 static uint32 CBM[3];
 static uint32 *palettetranslate=0;
+static uint32 deemphTranslate[8][256];	// palettetranslate with each emphasis value applied, for scale2x/3x
 static int backBpp, backshiftr[3], backshiftl[3];
 static int silt;
 static int Bpp;	// BYTES per pixel
@@ -350,6 +351,15 @@ void SetPaletteBlitToHigh(uint8 *src)
 
 		break;
 	}
+
+	for(int e=0;e<8;e++)
+	{
+		for(int x=0;x<256;x++)
+		{
+			// Reserved GUI colors below 0x40 must not inherit the game's emphasis.
+			deemphTranslate[e][x] = (e != 0 && x >= 0x40) ? palettetranslate[256+(x&0x3F)+e*64] : palettetranslate[x];
+		}
+	}
 }
 
 void Blit32to24(uint32 *src, uint8 *dest, int xr, int yr, int dpitch)
@@ -563,6 +573,28 @@ static void DrawFilteredGui(const uint8 *src, uint8 *dest, int xr, int yr, int p
 	}
 }
 
+// Colors a scale2x/scale3x output buffer. xr and yr are source dimensions, and every MULTxMULT
+// output block takes the emphasis of the source pixel it was expanded from.
+template<int MULT>
+static void BlitScaledToHigh32(const uint8 *scaled, const uint8 *deemph, uint8 *dest, int xr, int yr, int pitch)
+{
+	for (int y = 0; y < yr * MULT; ++y)
+	{
+		const uint8 *deemphRow = deemph + (y / MULT) * 256;
+		const uint8 *in = scaled + y * 256 * MULT;
+		uint32 *out = reinterpret_cast<uint32 *>(dest + y * pitch);
+		for (int sx = 0; sx < xr; ++sx)
+		{
+			const uint32 *translate = deemphTranslate[deemphRow[sx]];
+			for (int j = 0; j < MULT; ++j)
+			{
+				const int x = sx * MULT + j;
+				out[x] = translate[in[x]];
+			}
+		}
+	}
+}
+
 void Blit8ToHigh(uint8 *src, uint8 *dest, int xr, int yr, int pitch, int xscale, int yscale)
 {
 	FCEU_PROFILE_FUNC("Video blit total");
@@ -595,6 +627,9 @@ void Blit8ToHigh(uint8 *src, uint8 *dest, int xr, int yr, int pitch, int xscale,
 		
 		ModernDeemphColorMapFunc = getModernDeemphColorMapFunc( mdcmxs );
 
+		const uint8 *deemphSrc = XDBuf + (src - XBuf);
+		const int srcXr = xr;
+		const int srcYr = yr;
 		xr *= mult;
 		yr *= mult;
 		xscale=yscale=1;
@@ -604,17 +639,10 @@ void Blit8ToHigh(uint8 *src, uint8 *dest, int xr, int yr, int pitch, int xscale,
 		switch(Bpp)
 		{
 		case 4:
-			pinc=pitch-(xr<<2);
-			for(y=yr;y;y--,src+=base-xr)
-			{
-				for(x=xr;x;x--)
-				{
-				 *(uint32 *)dest=ModernDeemphColorMapFunc(src,specbuf8bpp);
-				 dest+=4;
-				 src++;
-				}
-				dest+=pinc;
-			}
+			if (mult == 2)
+				BlitScaledToHigh32<2>(specbuf8bpp, deemphSrc, dest, srcXr, srcYr, pitch);
+			else
+				BlitScaledToHigh32<3>(specbuf8bpp, deemphSrc, dest, srcXr, srcYr, pitch);
 			break;
 		case 3:
 			pinc=pitch-(xr+xr+xr);
