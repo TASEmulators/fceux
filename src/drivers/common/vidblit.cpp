@@ -28,6 +28,7 @@
 #include "../../types.h"
 #include "../../palette.h"
 #include "../../utils/memory.h"
+#include "../../profiler.h"
 #include "nes_ntsc.h"
 #include "video.h"
 
@@ -536,6 +537,7 @@ static uint8 FilterGamePixel(const uint8 *src)
 
 static void DrawFilteredGui(const uint8 *src, uint8 *dest, int xr, int yr, int pitch, bool ntsc)
 {
+	FCEU_PROFILE_FUNC("Video filter GUI overlay");
 	const int outputWidth = ntsc ? 2 * (301 - (ClipSidesOffset ? 19 : 0)) : xr * 3;
 	const int scaleY = ntsc ? 2 : 1;
 	for (int y = 0; y < yr; ++y)
@@ -563,6 +565,7 @@ static void DrawFilteredGui(const uint8 *src, uint8 *dest, int xr, int yr, int p
 
 void Blit8ToHigh(uint8 *src, uint8 *dest, int xr, int yr, int pitch, int xscale, int yscale)
 {
+	FCEU_PROFILE_FUNC("Video blit total");
 	int x,y;
 	int pinc;
 	uint8 *destbackup = NULL;	/* For hq2x */
@@ -574,6 +577,7 @@ void Blit8ToHigh(uint8 *src, uint8 *dest, int xr, int yr, int pitch, int xscale,
 	
 	if(specbuf8bpp)                  // 2xscale/3xscale
 	{
+		FCEU_PROFILE_FUNC("Video filter scale2x/3x");
 		int mult; 
 		int base;
 		ModernDeemphColorMapFuncPtr ModernDeemphColorMapFunc = NULL;
@@ -648,6 +652,7 @@ void Blit8ToHigh(uint8 *src, uint8 *dest, int xr, int yr, int pitch, int xscale,
 	}
 	else if(prescalebuf)             // bare prescale
 	{
+		FCEU_PROFILE_FUNC("Video filter prescale");
 		destbackup = dest;
 		dest = (uint8 *)prescalebuf;
 		pitchbackup = pitch;		
@@ -697,6 +702,7 @@ void Blit8ToHigh(uint8 *src, uint8 *dest, int xr, int yr, int pitch, int xscale,
 		// written by feos in 2015, credits to HardWareMan and r57shell
 		if (palupdate)
 		{
+			FCEU_PROFILE_FUNC("Video filter PAL palette update");
 			uint8 *source = (uint8 *)palettetranslate;
 			int16 R,G,B;
 			float Y,U,V;
@@ -768,6 +774,7 @@ void Blit8ToHigh(uint8 *src, uint8 *dest, int xr, int yr, int pitch, int xscale,
 
 		if (Bpp == 4)
 		{
+			FCEU_PROFILE_FUNC("Video filter PAL");
 			uint32 *d = (uint32 *)dest;
 			uint8  xsub      = 0;
 			uint16 xabs      = 0;
@@ -899,21 +906,31 @@ void Blit8ToHigh(uint8 *src, uint8 *dest, int xr, int yr, int pitch, int xscale,
 					//if(xr == 282) outxr = 282; //hack for windows
 					burst_phase ^= 1;
 					u8* srcD = XDBuf + (src-XBuf); // get deemphasis buffer
-					for (int row = 0; row < yr; ++row)
-						for (int col = 0; col < xr; ++col)
-							ntscInput[row * 256 + col] = FilterGamePixel(src + row * 256 + col);
-					nes_ntsc_blit( nes_ntsc, ntscInput, (unsigned char*)srcD, 256, burst_phase, xr, yr, ntscblit, (2*outxr) * Bpp );
+					{
+						FCEU_PROFILE_FUNC("Video filter NTSC GUI input");
+						for (int row = 0; row < yr; ++row)
+							for (int col = 0; col < xr; ++col)
+								ntscInput[row * 256 + col] = FilterGamePixel(src + row * 256 + col);
+					}
+					{
+						FCEU_PROFILE_FUNC("Video filter NTSC");
+						nes_ntsc_blit( nes_ntsc, ntscInput, (unsigned char*)srcD, 256, burst_phase, xr, yr, ntscblit, (2*outxr) * Bpp );
+					}
 
-					const uint8 *in = ntscblit + (Bpp * xscale);
-					uint8 *out = dest;
-					const int in_stride = Bpp * outxr * 2;
-					const int out_stride = pitch;
-					for( int y = 0; y < yr; y++, in += in_stride, out += 2*out_stride ) {
-						memcpy(out, in, Bpp * outxr * xscale);
-						memcpy(out + out_stride, in, Bpp * outxr * xscale);
+					{
+						FCEU_PROFILE_FUNC("Video filter NTSC row double");
+						const uint8 *in = ntscblit + (Bpp * xscale);
+						uint8 *out = dest;
+						const int in_stride = Bpp * outxr * 2;
+						const int out_stride = pitch;
+						for( int y = 0; y < yr; y++, in += in_stride, out += 2*out_stride ) {
+							memcpy(out, in, Bpp * outxr * xscale);
+							memcpy(out + out_stride, in, Bpp * outxr * xscale);
+						}
 					}
 					DrawFilteredGui(src, dest, xr, yr, pitch, true);
 				} else {
+					FCEU_PROFILE_FUNC("Video blit scaled");
 					pinc=pitch-((xr*xscale)<<2);
 					for(y=yr;y;y--,src+=256-xr)
 					{
@@ -995,6 +1012,8 @@ void Blit8ToHigh(uint8 *src, uint8 *dest, int xr, int yr, int pitch, int xscale,
 			}
 		}
 		else
+		{
+			FCEU_PROFILE_FUNC("Video blit unscaled");
 			switch(Bpp)
 			{
 			case 4:
@@ -1041,10 +1060,12 @@ void Blit8ToHigh(uint8 *src, uint8 *dest, int xr, int yr, int pitch, int xscale,
 				}
 				break;
 			}
+		}
 	}
 	
 	if(specbuf)
 	{
+		FCEU_PROFILE_FUNC("Video filter hq2x/hq3x");
 		if(specbuf32bpp)
 		{
 			// -Video Modes Tag-
