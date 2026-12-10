@@ -54,6 +54,7 @@ static uint16 *specbuf=NULL;		// 8bpp -> 16bpp, pre hq2x/hq3x
 static uint32 *specbuf32bpp= NULL;	// Buffer to hold output of hq2x/hq3x when converting to 16bpp and 24bpp
 static uint8  *specbuf8bpp = NULL;	// For 2xscale, 3xscale.
 static uint8  *ntscblit    = NULL;	// For nes_ntsc
+static uint8 ntscInput[256 * 256];
 static uint32 *prescalebuf = NULL;	// Prescale pointresizes to 2x-4x to allow less blur with hardware acceleration.
 
 //////////////////////
@@ -527,6 +528,39 @@ static ModernDeemphColorMapFuncPtr getModernDeemphColorMapFunc(int scale)
 	return ptr;
 }
 
+static uint8 FilterGamePixel(const uint8 *src)
+{
+	// Filter the original game pixel underneath reserved GUI colors to avoid colored fringes.
+	return *src < 0x40 ? XBackBuf[src - XBuf] : *src;
+}
+
+static void DrawFilteredGui(const uint8 *src, uint8 *dest, int xr, int yr, int pitch, bool ntsc)
+{
+	const int outputWidth = ntsc ? 2 * (301 - (ClipSidesOffset ? 19 : 0)) : xr * 3;
+	const int scaleY = ntsc ? 2 : 1;
+	for (int y = 0; y < yr; ++y)
+	{
+		for (int x = 0; x < xr; ++x)
+		{
+			const uint8 pixel = src[y * 256 + x];
+			if (pixel >= 0x40)
+				continue;
+
+			// NTSC expands 3 pixels to 7, with kernel delay and the two-pixel output crop.
+			const int left = ntsc ? (x * 7 + 4) / 3 : x * 3;
+			int right = ntsc ? ((x + 1) * 7 + 4) / 3 : (x + 1) * 3;
+			if (right > outputWidth)
+				right = outputWidth;
+			for (int dy = 0; dy < scaleY; ++dy)
+			{
+				uint32 *row = reinterpret_cast<uint32 *>(dest + (y * scaleY + dy) * pitch);
+				for (int dx = left; dx < right; ++dx)
+					row[dx] = palettetranslate[pixel];
+			}
+		}
+	}
+}
+
 void Blit8ToHigh(uint8 *src, uint8 *dest, int xr, int yr, int pitch, int xscale, int yscale)
 {
 	int x,y;
@@ -658,6 +692,7 @@ void Blit8ToHigh(uint8 *src, uint8 *dest, int xr, int yr, int pitch, int xscale,
 	}
 	else if (palrgb)                 // pal moire
 	{
+		const uint8 *guiSrc = src;
 		// skip usual palette translation, fill lookup array of RGB+moire values per palette update, and send directly to DX dest
 		// written by feos in 2015, credits to HardWareMan and r57shell
 		if (palupdate)
@@ -755,14 +790,14 @@ void Blit8ToHigh(uint8 *src, uint8 *dest, int xr, int yr, int pitch, int xscale,
 					ofs = src-XBuf;                  //find out which deemph bitplane value we're on
 					deemph = XDBuf[ofs];
 					int temp = *src;
-					index = (*src&63) | (deemph*64); //get combined index from basic value and preemph bitplane
+					index = (FilterGamePixel(src)&63) | (deemph*64); //get combined index from basic value and preemph bitplane
 					index += 256;
 
 					src++;
 					
 					ofs = src-XBuf;
 					deemph = XDBuf[ofs];
-					newindex = (*src&63) | (deemph*64);
+					newindex = (FilterGamePixel(src)&63) | (deemph*64);
 					newindex += 256;
 
 					if(GameInfo && GameInfo->type==GIT_NSF)
@@ -838,6 +873,7 @@ void Blit8ToHigh(uint8 *src, uint8 *dest, int xr, int yr, int pitch, int xscale,
 				src += (256-xr);
 			}
 
+			DrawFilteredGui(guiSrc, dest, xr, yr, pitch, false);
 		}
 		return;
 	}
@@ -863,7 +899,10 @@ void Blit8ToHigh(uint8 *src, uint8 *dest, int xr, int yr, int pitch, int xscale,
 					//if(xr == 282) outxr = 282; //hack for windows
 					burst_phase ^= 1;
 					u8* srcD = XDBuf + (src-XBuf); // get deemphasis buffer
-					nes_ntsc_blit( nes_ntsc, (unsigned char*)src, (unsigned char*)srcD, xr, burst_phase, xr, yr, ntscblit, (2*outxr) * Bpp );
+					for (int row = 0; row < yr; ++row)
+						for (int col = 0; col < xr; ++col)
+							ntscInput[row * 256 + col] = FilterGamePixel(src + row * 256 + col);
+					nes_ntsc_blit( nes_ntsc, ntscInput, (unsigned char*)srcD, 256, burst_phase, xr, yr, ntscblit, (2*outxr) * Bpp );
 
 					const uint8 *in = ntscblit + (Bpp * xscale);
 					uint8 *out = dest;
@@ -873,6 +912,7 @@ void Blit8ToHigh(uint8 *src, uint8 *dest, int xr, int yr, int pitch, int xscale,
 						memcpy(out, in, Bpp * outxr * xscale);
 						memcpy(out + out_stride, in, Bpp * outxr * xscale);
 					}
+					DrawFilteredGui(src, dest, xr, yr, pitch, true);
 				} else {
 					pinc=pitch-((xr*xscale)<<2);
 					for(y=yr;y;y--,src+=256-xr)
