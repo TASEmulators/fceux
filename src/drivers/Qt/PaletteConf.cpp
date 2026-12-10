@@ -32,6 +32,7 @@
 #include "Qt/fceuWrapper.h"
 #include "Qt/ConsoleUtilities.h"
 #include "Qt/PaletteEditor.h"
+#include "Qt/ConsoleWindow.h"
 
 #include "../../ppu.h"
 
@@ -343,6 +344,11 @@ PaletteConfDialog_t::PaletteConfDialog_t(QWidget *parent)
 	connect(updateTimer, &QTimer::timeout, this, &PaletteConfDialog_t::updatePeriodic);
 
 	updateTimer->start(500); // 2hz
+
+	if (consoleWindow != nullptr)
+	{
+		connect(consoleWindow, &consoleWin_t::paletteFileChanged, this, &PaletteConfDialog_t::paletteFileChanged);
+	}
 }
 
 //----------------------------------------------------
@@ -370,6 +376,15 @@ void PaletteConfDialog_t::closeWindow(void)
 void PaletteConfDialog_t::updatePeriodic(void)
 {
 	palFrame->setEnabled( nes_shm->video.preScaler == 9 );
+}
+//----------------------------------------------------
+void PaletteConfDialog_t::paletteFileChanged(void)
+{
+	std::string paletteFile;
+
+	g_config->getOption("SDL.Palette", &paletteFile);
+
+	custom_palette_path->setText(paletteFile.c_str());
 }
 //----------------------------------------------------
 void PaletteConfDialog_t::ntscResetClicked(void)

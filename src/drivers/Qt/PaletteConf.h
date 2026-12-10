@@ -57,6 +57,7 @@ public slots:
 	void closeWindow(void);
 private slots:
 	void updatePeriodic(void);
+	void paletteFileChanged(void);
 	void hueChanged(int value);
 	void tintChanged(int value);
 	void openPaletteFile(void);

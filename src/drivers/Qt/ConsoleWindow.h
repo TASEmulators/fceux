@@ -373,6 +373,7 @@ class  consoleWin_t : public QMainWindow
 		void nesResetOccurred(void);
 		void pauseToggled(bool state);
 		void cheatsChanged(void);
+		void paletteFileChanged(void);
 		void statusMessageRequest(QString msg);
 
 	public slots:

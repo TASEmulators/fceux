@@ -50,6 +50,7 @@
 #include "Qt/keyscan.h"
 #include "Qt/fceuWrapper.h"
 #include "Qt/PaletteEditor.h"
+#include "Qt/ConsoleWindow.h"
 #include "Qt/ConsoleUtilities.h"
 #include "Qt/WindowLayoutManager.h"
 
@@ -663,6 +664,11 @@ void PaletteEditorDialog_t::openPaletteFileDialog(void)
 
 	palView->loadFromFile( filename.toLocal8Bit().constData() );
 	g_config->setOption ("SDL.Palette", filename.toLocal8Bit().constData() );
+
+	if ( consoleWindow != nullptr )
+	{
+		emit consoleWindow->paletteFileChanged();
+	}
 
    return;
 }
