@@ -227,7 +227,8 @@ def main():
         if old.read_text(encoding="utf-8").startswith(GENERATED_HEADER):
             old.unlink()
     for name, content in pages.items():
-        (args.out / name).write_text(content, encoding="utf-8", newline="\n")
+        with (args.out / name).open("w", encoding="utf-8", newline="\n") as output:
+            output.write(content)
     shutil.copyfile(icon_source, icon)
     print("wrote %d files to %s" % (len(pages) + 1, args.out))
 
