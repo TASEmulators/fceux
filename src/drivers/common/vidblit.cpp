@@ -700,25 +700,21 @@ void Blit8ToHigh(uint8 *src, uint8 *dest, int xr, int yr, int pitch, int xscale,
 
 		if (Bpp == 4) // are other modes really needed?
 		{
-			uint32 *s = prescalebuf;
-			uint32 *d = (uint32 *)destbackup; // use 32-bit pointers ftw
-			int subpixel,yend;
+			const uint32 *s = prescalebuf;
+			const int rowBytes = xr * xscale * sizeof(uint32);
 
-			yend = yr*yscale;
-
-			for (y=0; y<yend; y++)
+			for (y = 0; y < yr; ++y)
 			{
-				int back = xr*(y%yscale>0); // bool as multiplier
-				for (x=0; x<xr; x++)
+				uint8 *row = destbackup + y * yscale * pitchbackup;
+				uint32 *d = reinterpret_cast<uint32 *>(row);
+				for (x = 0; x < xr; ++x)
 				{
-					for (subpixel=0; subpixel<xscale; subpixel++)
-					{
-						*d++ = *(s-back);
-					}
-					s++;
+					const uint32 color = *s++;
+					for (int subpixel = 0; subpixel < xscale; ++subpixel)
+						*d++ = color;
 				}
-				if (back)
-					s -= xr;
+				for (int repeat = 1; repeat < yscale; ++repeat)
+					memcpy(row + repeat * pitchbackup, row, rowBytes);
 			}
 		}
 		return;
