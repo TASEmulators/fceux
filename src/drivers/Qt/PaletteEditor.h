@@ -106,9 +106,16 @@ class PaletteEditorDialog_t : public QDialog
 		QAction *redoAct;
 		QTimer  *updateTimer;
 	private:
+		void applyReorder( const QString &desc, const int *srcIdx );
+		void reorderToVsPpu( int ppuIdx );
+		void reorderFromVsPpu( int ppuIdx );
+		bool hasEditorChanges(void) const;
+		void recordSyncedPalette(void);
+		QColor syncedPalette[nesPaletteView::NUM_COLORS];
 
 	public slots:
 		void closeWindow(void);
+		void syncActivePalette(void);
 	private slots:
 		void updatePeriodic(void);
 		void openPaletteFileDialog(void);
@@ -119,6 +126,8 @@ class PaletteEditorDialog_t : public QDialog
 		void redoLastOperation(void);
 
 };
+
+void notifyPaletteEditorPaletteChanged(void);
 
 class nesPalettePickerView : public QWidget
 {

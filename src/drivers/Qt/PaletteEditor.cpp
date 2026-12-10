@@ -34,6 +34,7 @@
 #include <QCloseEvent>
 #include <QFileDialog>
 #include <QColorDialog>
+#include <QMessageBox>
 
 #include "../../types.h"
 #include "../../fceu.h"
@@ -59,8 +60,46 @@ struct colorChangeData_t
 	QColor  newColor;
 };
 
-static std::vector <colorChangeData_t>  undoColorHistory;  
-static std::vector <colorChangeData_t>  redoColorHistory;  
+// One undo/redo step. Single color edits leave desc empty and hold one change.
+struct colorEditOp_t
+{
+	QString  desc;
+	std::vector <colorChangeData_t>  changes;
+};
+
+static std::vector <colorEditOp_t>  undoColorHistory;
+static std::vector <colorEditOp_t>  redoColorHistory;
+
+static QString colorEditOpText( const colorEditOp_t &op );
+
+// RP2C04 Vs. System PPU lookup tables: Vs. palette entry n = standard palette entry vsPpuLut[n].
+static const struct
+{
+	const char *name;
+	unsigned char lut[64];
+} vsPpuTables[4] =
+{
+	{ "RP2C04-0001", {
+	  0x35,0x23,0x16,0x22,0x1C,0x09,0x1D,0x15,0x20,0x00,0x27,0x05,0x04,0x28,0x08,0x20,
+	  0x21,0x3E,0x1F,0x29,0x3C,0x32,0x36,0x12,0x3F,0x2B,0x2E,0x1E,0x3D,0x2D,0x24,0x01,
+	  0x0E,0x31,0x33,0x2A,0x2C,0x0C,0x1B,0x14,0x2E,0x07,0x34,0x06,0x13,0x02,0x26,0x2E,
+	  0x2E,0x19,0x10,0x0A,0x39,0x03,0x37,0x17,0x0F,0x11,0x0B,0x0D,0x38,0x25,0x18,0x3A } },
+	{ "RP2C04-0002", {
+	  0x2E,0x27,0x18,0x39,0x3A,0x25,0x1C,0x31,0x16,0x13,0x38,0x34,0x20,0x23,0x3C,0x0B,
+	  0x0F,0x21,0x06,0x3D,0x1B,0x29,0x1E,0x22,0x1D,0x24,0x0E,0x2B,0x32,0x08,0x2E,0x03,
+	  0x04,0x36,0x26,0x33,0x11,0x1F,0x10,0x02,0x14,0x3F,0x00,0x09,0x12,0x2E,0x28,0x20,
+	  0x3E,0x0D,0x2A,0x17,0x0C,0x01,0x15,0x19,0x2E,0x2C,0x07,0x37,0x35,0x05,0x0A,0x2D } },
+	{ "RP2C04-0003", {
+	  0x14,0x25,0x3A,0x10,0x0B,0x20,0x31,0x09,0x01,0x2E,0x36,0x08,0x15,0x3D,0x3E,0x3C,
+	  0x22,0x1C,0x05,0x12,0x19,0x18,0x17,0x1B,0x00,0x03,0x2E,0x02,0x16,0x06,0x34,0x35,
+	  0x23,0x0F,0x0E,0x37,0x0D,0x27,0x26,0x20,0x29,0x04,0x21,0x24,0x11,0x2D,0x2E,0x1F,
+	  0x2C,0x1E,0x39,0x33,0x07,0x2A,0x28,0x1D,0x0A,0x2E,0x32,0x38,0x13,0x2B,0x3F,0x0C } },
+	{ "RP2C04-0004", {
+	  0x18,0x03,0x1C,0x28,0x2E,0x35,0x01,0x17,0x10,0x1F,0x2A,0x0E,0x36,0x37,0x0B,0x39,
+	  0x25,0x1E,0x12,0x34,0x2E,0x1D,0x06,0x26,0x3E,0x1B,0x22,0x19,0x04,0x2E,0x3A,0x21,
+	  0x05,0x0A,0x07,0x02,0x13,0x14,0x00,0x15,0x0C,0x3D,0x11,0x0F,0x0D,0x38,0x2D,0x24,
+	  0x33,0x20,0x08,0x16,0x3F,0x2B,0x20,0x3C,0x2E,0x27,0x23,0x31,0x29,0x32,0x2C,0x09 } },
+};
 //----------------------------------------------------------------------------
 static PaletteEditorDialog_t *paletteEditorWin = nullptr;
 //----------------------------------------------------------------------------
@@ -162,8 +201,43 @@ PaletteEditorDialog_t::PaletteEditorDialog_t(QWidget *parent)
 	
 	editMenu->addAction(redoAct);
 
+	editMenu->addSeparator();
+
+	// Edit -> Reorder for Vs. PPU
+	subMenu = editMenu->addMenu( tr("Reorder for &Vs. PPU") );
+	subMenu->setStatusTip(tr("Reorder a Standard NES Palette for an RP2C04 Vs. System PPU"));
+
+	for (int i=0; i<4; i++)
+	{
+		act = new QAction(tr(vsPpuTables[i].name), this);
+		act->setStatusTip(tr("Reorder Standard Palette to %1 Order").arg(vsPpuTables[i].name));
+		connect(act, &QAction::triggered, this, [this, i]{ reorderToVsPpu(i); } );
+
+		subMenu->addAction(act);
+	}
+
+	// Edit -> Restore Standard Order From
+	subMenu = editMenu->addMenu( tr("Restore &Standard Order From") );
+	subMenu->setStatusTip(tr("Convert an RP2C04 Vs. System Palette Back to Standard NES Order"));
+
+	for (int i=0; i<4; i++)
+	{
+		act = new QAction(tr(vsPpuTables[i].name), this);
+		act->setStatusTip(tr("Convert %1 Order Palette to Standard Order").arg(vsPpuTables[i].name));
+		connect(act, &QAction::triggered, this, [this, i]{ reorderFromVsPpu(i); } );
+
+		subMenu->addAction(act);
+	}
+
 	// Memory
 	memMenu = menuBar->addMenu(tr("&Memory"));
+
+	// Memory -> Read From
+	act = new QAction(tr("&Read From"), this);
+	act->setStatusTip(tr("Read the Active Color Palette"));
+	connect(act, &QAction::triggered, this, &PaletteEditorDialog_t::syncActivePalette);
+
+	memMenu->addAction(act);
 
 	// Emulator -> Write To
 	act = new QAction(tr("&Write To"), this);
@@ -191,6 +265,7 @@ PaletteEditorDialog_t::PaletteEditorDialog_t(QWidget *parent)
 	mainLayout->addWidget( palView );
 
 	palView->loadActivePalette();
+	recordSyncedPalette();
 
 	updateTimer = new QTimer(this);
 
@@ -254,44 +329,166 @@ void PaletteEditorDialog_t::setActivePalette(void)
 	palView->setActivePalette();
 }
 //----------------------------------------------------------------------------
+bool PaletteEditorDialog_t::hasEditorChanges(void) const
+{
+	for (int i=0; i<nesPaletteView::NUM_COLORS; i++)
+	{
+		if (palView->color[i] != syncedPalette[i])
+		{
+			return true;
+		}
+	}
+	return false;
+}
+//----------------------------------------------------------------------------
+void PaletteEditorDialog_t::recordSyncedPalette(void)
+{
+	for (int i=0; i<nesPaletteView::NUM_COLORS; i++)
+	{
+		syncedPalette[i] = palView->color[i];
+	}
+}
+//----------------------------------------------------------------------------
+void PaletteEditorDialog_t::syncActivePalette(void)
+{
+	if (hasEditorChanges())
+	{
+		QMessageBox messageBox(this);
+		messageBox.setIcon(QMessageBox::Question);
+		messageBox.setWindowTitle(tr("Active Palette Changed"));
+		messageBox.setText(tr("The active palette has changed. Replace the palette in the editor?"));
+		messageBox.setInformativeText(tr("Reloading clears the undo and redo history."));
+		QPushButton *reloadButton = messageBox.addButton(tr("Reload Active Palette"), QMessageBox::AcceptRole);
+		QPushButton *keepButton = messageBox.addButton(tr("Keep Editor Palette"), QMessageBox::RejectRole);
+		messageBox.setDefaultButton(keepButton);
+		messageBox.exec();
+
+		if (messageBox.clickedButton() != reloadButton)
+		{
+			return;
+		}
+	}
+
+	palView->loadActivePalette();
+	recordSyncedPalette();
+	updatePeriodic();
+	update();
+}
+//----------------------------------------------------------------------------
+void notifyPaletteEditorPaletteChanged(void)
+{
+	if (paletteEditorWin != nullptr)
+	{
+		paletteEditorWin->syncActivePalette();
+	}
+}
+//----------------------------------------------------------------------------
 void PaletteEditorDialog_t::updatePeriodic(void)
 {
 	undoAct->setEnabled( undoColorHistory.size() > 0 );
 	redoAct->setEnabled( redoColorHistory.size() > 0 );
 
-	if ( undoAct->isEnabled() )
+	undoAct->setText( undoAct->isEnabled() ?
+			tr("&Undo %1").arg( colorEditOpText( undoColorHistory.back() ) ) : tr("&Undo") );
+
+	redoAct->setText( redoAct->isEnabled() ?
+			tr("&Redo %1").arg( colorEditOpText( redoColorHistory.back() ) ) : tr("&Redo") );
+}
+//----------------------------------------------------------------------------
+static QString colorEditOpText( const colorEditOp_t &op )
+{
+	if ( !op.desc.isEmpty() || (op.changes.size() != 1) )
 	{
-		char stmp[64];
-		colorChangeData_t chg;
-
-		chg = undoColorHistory.back();
-
-		snprintf( stmp, sizeof(stmp), "&Undo $%02X = rgb(%3i,%3i,%3i)", chg.palIdx, 
-				chg.newColor.red(), chg.newColor.green(), chg.newColor.blue() );
-
-		undoAct->setText( tr(stmp) );
+		return op.desc;
 	}
-	else
+	const colorChangeData_t &chg = op.changes[0];
+	char stmp[64];
+
+	snprintf( stmp, sizeof(stmp), "$%02X = rgb(%3i,%3i,%3i)", chg.palIdx,
+			chg.newColor.red(), chg.newColor.green(), chg.newColor.blue() );
+
+	return QString(stmp);
+}
+//----------------------------------------------------------------------------
+void PaletteEditorDialog_t::applyReorder( const QString &desc, const int *srcIdx )
+{
+	colorEditOp_t op;
+	QColor newColor[64];
+
+	op.desc = desc;
+
+	for (int i=0; i<64; i++)
 	{
-		undoAct->setText( tr("&Undo") );
+		newColor[i] = (srcIdx[i] >= 0) ? palView->color[ srcIdx[i] ] : palView->color[i];
 	}
-
-	if ( redoAct->isEnabled() )
+	for (int i=0; i<64; i++)
 	{
-		char stmp[64];
-		colorChangeData_t chg;
+		if ( newColor[i] != palView->color[i] )
+		{
+			colorChangeData_t chg;
 
-		chg = redoColorHistory.back();
+			chg.palIdx   = i;
+			chg.oldColor = palView->color[i];
+			chg.newColor = newColor[i];
 
-		snprintf( stmp, sizeof(stmp), "&Redo $%02X = rgb(%3i,%3i,%3i)", chg.palIdx, 
-				chg.newColor.red(), chg.newColor.green(), chg.newColor.blue() );
+			op.changes.push_back(chg);
 
-		redoAct->setText( tr(stmp) );
+			palView->color[i] = newColor[i];
+		}
 	}
-	else
+	if ( op.changes.size() == 0 )
 	{
-		redoAct->setText( tr("&Redo") );
+		return;
 	}
+	undoColorHistory.push_back(op);
+	redoColorHistory.clear();
+
+	palView->setActivePalette();
+
+	updatePeriodic();
+
+	update();
+}
+//----------------------------------------------------------------------------
+void PaletteEditorDialog_t::reorderToVsPpu( int ppuIdx )
+{
+	int srcIdx[64];
+
+	if ( (ppuIdx < 0) || (ppuIdx >= 4) )
+	{
+		return;
+	}
+	for (int i=0; i<64; i++)
+	{
+		srcIdx[i] = vsPpuTables[ppuIdx].lut[i];
+	}
+	applyReorder( tr("Reorder for %1").arg(vsPpuTables[ppuIdx].name), srcIdx );
+}
+//----------------------------------------------------------------------------
+void PaletteEditorDialog_t::reorderFromVsPpu( int ppuIdx )
+{
+	int srcIdx[64];
+
+	if ( (ppuIdx < 0) || (ppuIdx >= 4) )
+	{
+		return;
+	}
+	// The tables map several Vs. entries to the same standard entry, and some
+	// standard entries have no source. Those entries keep their current color.
+	for (int i=0; i<64; i++)
+	{
+		srcIdx[i] = -1;
+	}
+	for (int i=0; i<64; i++)
+	{
+		int stdIdx = vsPpuTables[ppuIdx].lut[i];
+
+		if ( srcIdx[stdIdx] < 0 )
+		{
+			srcIdx[stdIdx] = i;
+		}
+	}
+	applyReorder( tr("Restore Standard Order from %1").arg(vsPpuTables[ppuIdx].name), srcIdx );
 }
 //----------------------------------------------------------------------------
 void PaletteEditorDialog_t::undoLastOperation(void)
@@ -301,15 +498,15 @@ void PaletteEditorDialog_t::undoLastOperation(void)
 		undoAct->setEnabled(false);
 		return;
 	}
-	colorChangeData_t chg;
+	colorEditOp_t op = undoColorHistory.back();
 
-	chg = undoColorHistory.back();
-
-	redoColorHistory.push_back(chg);
+	redoColorHistory.push_back(op);
 	undoColorHistory.pop_back();
 
-	//printf("Undo Palette Op: %02X  \n", chg.palIdx);
-	palView->color[ chg.palIdx ] = chg.oldColor;
+	for (auto it = op.changes.rbegin(); it != op.changes.rend(); it++)
+	{
+		palView->color[ it->palIdx ] = it->oldColor;
+	}
 
 	palView->setActivePalette();
 
@@ -326,15 +523,15 @@ void PaletteEditorDialog_t::redoLastOperation(void)
 		redoAct->setEnabled(false);
 		return;
 	}
-	colorChangeData_t chg;
+	colorEditOp_t op = redoColorHistory.back();
 
-	chg = redoColorHistory.back();
-
-	undoColorHistory.push_back(chg);
+	undoColorHistory.push_back(op);
 	redoColorHistory.pop_back();
 
-	//printf("Undo Palette Op: %02X  \n", chg.palIdx);
-	palView->color[ chg.palIdx ] = chg.newColor;
+	for (const colorChangeData_t &chg : op.changes)
+	{
+		palView->color[ chg.palIdx ] = chg.newColor;
+	}
 
 	palView->setActivePalette();
 
@@ -607,6 +804,8 @@ nesPaletteView::~nesPaletteView(void)
 //----------------------------------------------------------------------------
 void nesPaletteView::loadActivePalette(void)
 {
+	FCEU_WRAPPER_SCOPED_LOCK();
+
 	if ( palo == NULL )
 	{
 		return;
@@ -1060,12 +1259,15 @@ void nesColorPickerDialog_t::colorChanged( const QColor &color )
 void nesColorPickerDialog_t::colorAccepted(void)
 {
 	colorChangeData_t chg;
+	colorEditOp_t op;
 
 	chg.palIdx   =  palIdx;
 	chg.oldColor =  origColor;
 	chg.newColor = *colorPtr;
 
-	undoColorHistory.push_back( chg );
+	op.changes.push_back( chg );
+
+	undoColorHistory.push_back( op );
 	redoColorHistory.clear();
 
 	//printf("nesColorPicker Accepted: %zi\n", colorChangeHistory.size() );

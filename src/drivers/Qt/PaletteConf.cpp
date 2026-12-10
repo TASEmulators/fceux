@@ -31,6 +31,7 @@
 #include "Qt/keyscan.h"
 #include "Qt/fceuWrapper.h"
 #include "Qt/ConsoleUtilities.h"
+#include "Qt/PaletteEditor.h"
 
 #include "../../ppu.h"
 
@@ -395,6 +396,7 @@ void PaletteConfDialog_t::hueChanged(int v)
 	{
 		FCEUI_SetNTSCTH(c, t, v);
 		fceuWrapperUnLock();
+		notifyPaletteEditorPaletteChanged();
 	}
 }
 //----------------------------------------------------
@@ -416,6 +418,7 @@ void PaletteConfDialog_t::tintChanged(int v)
 	{
 		FCEUI_SetNTSCTH(c, v, h);
 		fceuWrapperUnLock();
+		notifyPaletteEditorPaletteChanged();
 	}
 }
 //----------------------------------------------------
@@ -430,16 +433,23 @@ void PaletteConfDialog_t::use_Custom_Changed(bool state)
 
 	if (fceuWrapperTryLock())
 	{
+		bool paletteChanged = false;
+
 		if (value && (filename.size() > 0))
 		{
-			LoadCPalette(filename.c_str());
+			paletteChanged = LoadCPalette(filename.c_str()) != 0;
 		}
 		else
 		{
 			FCEUI_SetUserPalette(NULL, 0);
+			paletteChanged = true;
 		}
 		palupdate = 1;
 		fceuWrapperUnLock();
+		if (paletteChanged)
+		{
+			notifyPaletteEditorPaletteChanged();
+		}
 	}
 }
 //----------------------------------------------------
@@ -457,6 +467,7 @@ void PaletteConfDialog_t::force_GrayScale_Changed(bool state)
 		FCEUI_SetNTSCTH(e, t, h);
 		palupdate = 1;
 		fceuWrapperUnLock();
+		notifyPaletteEditorPaletteChanged();
 
 		g_config->setOption("SDL.ForceGrayScale", force_grayscale);
 	}
@@ -475,6 +486,7 @@ void PaletteConfDialog_t::deemphswap_Changed(bool state)
 		paldeemphswap = value ? true : false;
 		FCEUI_SetNTSCTH(e, t, h);
 		fceuWrapperUnLock();
+		notifyPaletteEditorPaletteChanged();
 
 		g_config->setOption("SDL.DeempBitSwap", paldeemphswap);
 	}
@@ -496,6 +508,7 @@ void PaletteConfDialog_t::use_NTSC_Changed(bool state)
 		FCEUI_SetNTSCTH(value, t, h);
 		//UpdateEMUCore (g_config);
 		fceuWrapperUnLock();
+		notifyPaletteEditorPaletteChanged();
 	}
 }
 //----------------------------------------------------
@@ -629,8 +642,11 @@ void PaletteConfDialog_t::openPaletteFile(void)
 
 	if (fceuWrapperTryLock())
 	{
+		bool paletteLoaded = false;
+
 		if (LoadCPalette(filename.toLocal8Bit().constData()))
 		{
+			paletteLoaded = true;
 			g_config->setOption("SDL.Palette", filename.toLocal8Bit().constData());
 			custom_palette_path->setText(filename.toLocal8Bit().constData());
 		}
@@ -641,7 +657,12 @@ void PaletteConfDialog_t::openPaletteFile(void)
 		palupdate = 1;
 		fceuWrapperUnLock();
 
+		bool wasCustomEnabled = useCustom->isChecked();
 		useCustom->setChecked(FCEUI_GetUserPaletteAvail());
+		if (paletteLoaded && (wasCustomEnabled == useCustom->isChecked()))
+		{
+			notifyPaletteEditorPaletteChanged();
+		}
 	}
 
 	return;

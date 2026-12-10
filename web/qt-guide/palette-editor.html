@@ -159,11 +159,18 @@ standard shortcuts of your platform.</p>
 	</thead>
 	<tbody>
 		<tr><td><strong>Undo</strong></td><td><kbd>Ctrl</kbd>+<kbd>Z</kbd></td><td>Reverts the last confirmed color
-		change and applies the result to the emulator. The menu item shows the change that will be undone, for
-		example <code>Undo $16 = rgb(181, 49, 32)</code>.</td></tr>
+		change or reorder and applies the result to the emulator. The menu item shows the change that will be
+		undone, for example <code>Undo $16 = rgb(181, 49, 32)</code> or <code>Undo Reorder for
+		RP2C04-0001</code>.</td></tr>
 		<tr><td><strong>Redo</strong></td><td><kbd>Ctrl</kbd>+<kbd>Y</kbd> or
 		<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd></td><td>Applies an undone change again. Making a new change
 		clears the redo history.</td></tr>
+		<tr><td><strong>Reorder for Vs. PPU &gt; RP2C04-000<code>n</code></strong></td><td></td><td>Rearranges a
+		palette in standard NES order into the color order of the selected RP2C04 Vs. System PPU and applies it to
+		the emulator. See <a href="#vs-system">Vs. System palettes</a>.</td></tr>
+		<tr><td><strong>Restore Standard Order From &gt; RP2C04-000<code>n</code></strong></td><td></td><td>The
+		reverse operation: converts a palette in the order of the selected RP2C04 PPU back to standard NES
+		order.</td></tr>
 	</tbody>
 </table>
 <p>The undo history is lost when the editor is closed or a palette file is opened.</p>
@@ -177,6 +184,10 @@ standard shortcuts of your platform.</p>
 		<tr><td><strong>Write To</strong></td><td><kbd>F5</kbd></td><td>Sends all colors of the grid to the emulator
 		as the active palette. Needed after <strong>File &gt; Open</strong>; color edits are applied
 		automatically.</td></tr>
+		<tr><td><strong>Read From</strong></td><td></td><td>Reloads the palette currently active in the emulator.
+		If the editor palette has changed since it was last synchronized, confirms before replacing it and clearing
+		the undo and redo history. Palette changes made in Palette Config also refresh the editor automatically when
+		the editor has no changes of its own.</td></tr>
 	</tbody>
 </table>
 
@@ -199,6 +210,31 @@ automatically. They are lost when FCEUX exits and are replaced when another cust
 </ol>
 <p>The window size and position are remembered between sessions. The Palette Editor can also be part of a saved
 window layout; see <a href="window-layouts.html">Window Layouts</a>.</p>
+
+<h2 id="vs-system">Vs. System palettes</h2>
+<p>Several Vs. System arcade boards use an RP2C04 PPU. There are four variants, RP2C04-0001 to RP2C04-0004, and
+each one stores the same kind of colors in a different, scrambled order. When such a game runs with the built-in
+palette, FCEUX selects the matching Vs. palette automatically. A custom palette is used as it is, however, so a
+custom palette in standard NES order shows wrong colors in these games.</p>
+<p>To make a custom palette for an RP2C04 game:</p>
+<ol>
+	<li>Load the game, open the Palette Editor and open the palette you want to use with <strong>File &gt;
+	Open</strong>.</li>
+	<li>Choose <strong>Edit &gt; Reorder for Vs. PPU</strong> and the PPU of the game. The Vs. game database entry
+	of the game determines the PPU; when unsure, try each variant and keep the one that shows correct colors.
+	A wrong choice can be reverted with <strong>Edit &gt; Undo</strong>.</li>
+	<li>Save the result with <strong>File &gt; Save</strong>.</li>
+</ol>
+<p>A custom palette applies to every game. To use the reordered palette for one game only, save it as
+<code>&lt;game name&gt;.pal</code> in the FCEUX base directory and turn off <strong>Use Custom Palette</strong> in
+<a href="palette-config.html">Palette Config</a>.</p>
+<div class="note">The RP2C04 PPUs contain about ten colors that the standard NES palette does not have. The
+reorder fills those entries from standard entries such as <code>$0E</code>, <code>$1F</code> or <code>$3E</code>,
+which are black in most palettes. Edit those entries afterwards if a game uses them. For the same reason,
+<strong>Restore Standard Order From</strong> cannot fill every standard entry; entries without a source keep their
+current color.</div>
+<p>Vs. System games with an RP2C03, RP2C05 or a standard 2C02 PPU use the standard NES order and need no
+reordering.</p>
 
 <h2 id="tips">Tips</h2>
 <ul>
