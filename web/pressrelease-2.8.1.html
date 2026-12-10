@@ -49,6 +49,16 @@
 		<ul>
 			<li>Fixed ROMs containing embedded archive data being mistaken for archives.</li>
 			<li>Fixed a security issue: a buffer overflow when applying malformed IPS patches (#863).</li>
+			<li>Improved the performance of the 32-bit Scale2x, Scale3x, Prescale2x, Prescale3x, and Prescale4x video filters. In a Release build benchmark with a 256&times;224 frame, per-frame filter time was reduced by:
+				<ul>
+					<li>Scale2x: ~40%</li>
+					<li>Scale3x: ~50%</li>
+					<li>Prescale2x: ~46%</li>
+					<li>Prescale3x: ~62%</li>
+					<li>Prescale4x: ~73%</li>
+				</ul>
+				Results depend on hardware.</li>
+			<li>Fixed color emphasis in the Scale2x and Scale3x video filters when the image is cropped or emphasis changes within a frame.</li>
 		</ul>
 
 		<h2>Qt/SDL</h2>
@@ -64,6 +74,13 @@
 			<li>Qt now defaults to Fusion when no style is configured, fixing unreadable menus in Windows dark mode. Style changes take effect immediately (#864).</li>
 			<li>Fixed a memory leak when handling SDL controller mappings.</li>
 			<li>The About window now reports the build type, build date, compiler, C++ standard, and any enabled sanitizers.</li>
+		</ul>
+
+		<h3>Palette Editor</h3>
+		<ul>
+			<li>Added <strong>Edit &gt; Reorder for Vs. PPU</strong> and <strong>Restore Standard Order From</strong> for the RP2C04-0001 through RP2C04-0004 Vs. System PPUs. A custom palette in standard NES order can be converted to the color order of a Vs. PPU, and back. Each reorder is a single undo or redo step.</li>
+			<li>Added <strong>Memory &gt; Read From</strong> to reload the palette active in the emulator. The editor also refreshes after Palette Config changes, and asks for confirmation before discarding unsaved editor changes.</li>
+			<li>Opening a palette file in the Palette Editor now updates the custom palette path in Palette Config.</li>
 		</ul>
 
 		<h3>Developer Testing</h3>
