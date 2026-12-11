@@ -77,7 +77,7 @@ AudioDriverBase::AudioDriverBase(void)
 	: buffer(nullptr), bufferSize(0), bufferSize25(0), bufferSize50(0), bufferSize75(0),
 	  bufferRead(0), bufferWrite(0), bufferIn(0), lastSample(0), skipCounter(0),
 	  fillInit(true), noiseGateActive(true), noiseGate(0.0), noiseGateRate(0.010),
-	  chimePos(0)
+	  chimePos(0), stretchLevel(0), stretchCounter(0)
 {
 }
 //----------------------------------------------------------
@@ -497,6 +497,40 @@ void AudioDriverBase::write(int32_t *buf, int count)
 		{
 			ovrFlowSkip += 1;
 		}
+
+		if ( getFramePacingState() == PACING_VSYNC_LOCKED )
+		{	// The frame rate follows the display, which is not exactly the rate the sound is
+			// generated for, so keep the buffer in range by stretching or draining the audio.
+			const unsigned int lowLevel2 = bufferSize / 8;
+			const unsigned int lowLevel1 = bufferSize25;
+			const unsigned int highLevel = (3 * bufferSize) / 8;
+
+			if ( bufferIn >= bufferSize75 )
+			{
+				ovrFlowSkip += 4;
+			}
+
+			if ( bufferIn < lowLevel2 )
+			{
+				stretchLevel = 2;
+			}
+			else if ( bufferIn < lowLevel1 )
+			{
+				stretchLevel = 1;
+			}
+			else if ( bufferIn >= highLevel )
+			{
+				stretchLevel = 0;
+			}
+			else if ( stretchLevel == 2 )
+			{
+				stretchLevel = 1;
+			}
+		}
+		else
+		{
+			stretchLevel = 0;
+		}
 	}
 	else
 	{
@@ -550,7 +584,9 @@ void AudioDriverBase::write(int32_t *buf, int count)
 			unlockBuffer();
 		}
 		else if ( ovrFlowSkip <= 1000 )
-		{	// Perfect one to one realtime
+		{	// Perfect one to one realtime, with an occasional repeated sample while stretching
+			const int stretchPeriod = (stretchLevel == 2) ? 100 : ((stretchLevel == 1) ? 350 : 0);
+
 			skipCounter = 0;
 
 			lockBuffer();
@@ -567,10 +603,23 @@ void AudioDriverBase::write(int32_t *buf, int count)
 				}
 
 				buffer[bufferWrite] = *buf;
-				count--;
 				bufferWrite = (bufferWrite + 1) % bufferSize;
 
 				bufferIn++;
+
+				if ( stretchPeriod && (++stretchCounter >= stretchPeriod) )
+				{
+					stretchCounter = 0;
+
+					if ( bufferIn < bufferSize )
+					{
+						buffer[bufferWrite] = *buf;
+						bufferWrite = (bufferWrite + 1) % bufferSize;
+
+						bufferIn++;
+					}
+				}
+				count--;
 				buf++;
 			}
 			unlockBuffer();

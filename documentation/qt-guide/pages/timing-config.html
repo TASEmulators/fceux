@@ -65,7 +65,9 @@ not saved in the configuration.</p>
 	of a whole multiple or divisor of the frame rate, such as 60 Hz or 120 Hz for 60 fps, gets an exact ratio.
 	Other rates, such as 144 Hz, skip swaps unevenly, which makes frame pacing uneven. Turbo and fast forward skip the wait.
 	If no swap arrives for 50 ms (window hidden or vsync disabled) frames are paced by the sleep
-	function until swaps resume.</li>
+	function until swaps resume. While locked to the display, the emulation rate can differ slightly from the rate
+	the sound is generated for. The sound buffer is kept in range by repeating or dropping an occasional single sample, so the
+	sound stays in step without changing the sound generator.</li>
 </ul>
 
 <h2 id="overclocking">Overclocking (Old PPU Only)</h2>

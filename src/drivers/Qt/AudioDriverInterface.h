@@ -117,4 +117,9 @@ class AudioDriverBase
 		// device thread touches chimePos after init().
 		std::vector<int16_t> chimeSamples;
 		size_t chimePos;
+		// Buffer trimming while Video VSync pacing is locked: 0 off, 1 mild and 2 strong
+		// stretch, which repeats a sample every stretchPeriod samples. Only used by the
+		// emulation thread.
+		int stretchLevel;
+		int stretchCounter;
 };
