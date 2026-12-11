@@ -4,13 +4,13 @@ An open source NES Emulator for Windows and Unix that features solid emulation a
 
 ## Builds and Releases
 
-FCEUX 2.8.0 is the current stable release. The Qt GUI is recommended for most users.
-See the [release notes](web/pressrelease-2.8.0.html) or [all releases](https://github.com/TASEmulators/fceux/releases).
+FCEUX 2.8.1 is the current stable release. The Qt GUI is recommended for most users.
+See the [release notes](web/pressrelease-2.8.1.html) or [all releases](https://github.com/TASEmulators/fceux/releases).
 
-* Windows 64-bit (Qt GUI, recommended): [fceux-2.8.0-win64-QtSDL.zip](https://github.com/TASEmulators/fceux/releases/download/v2.8.0/fceux-2.8.0-win64-QtSDL.zip)
-* macOS (Qt GUI, Apple Silicon): [fceux-2.8.0-Darwin.dmg](https://github.com/TASEmulators/fceux/releases/download/v2.8.0/fceux-2.8.0-Darwin.dmg)
-* Windows 64-bit (original Windows GUI): [fceux-2.8.0-win64.zip](https://github.com/TASEmulators/fceux/releases/download/v2.8.0/fceux-2.8.0-win64.zip)
-* Windows 32-bit (original Windows GUI): [fceux-2.8.0-win32.zip](https://github.com/TASEmulators/fceux/releases/download/v2.8.0/fceux-2.8.0-win32.zip)
+* Windows 64-bit (Qt GUI, recommended): [fceux-2.8.1-win64-QtSDL.zip](https://github.com/TASEmulators/fceux/releases/download/v2.8.1/fceux-2.8.1-win64-QtSDL.zip)
+* macOS (Qt GUI, Apple Silicon): [fceux-2.8.1-Darwin.dmg](https://github.com/TASEmulators/fceux/releases/download/v2.8.1/fceux-2.8.1-Darwin.dmg)
+* Windows 64-bit (original Windows GUI): [fceux-2.8.1-win64.zip](https://github.com/TASEmulators/fceux/releases/download/v2.8.1/fceux-2.8.1-win64.zip)
+* Windows 32-bit (original Windows GUI): [fceux-2.8.1-win32.zip](https://github.com/TASEmulators/fceux/releases/download/v2.8.1/fceux-2.8.1-win32.zip)
 * Linux: binaries are not published with releases. Use your distribution's packages or follow the [Linux installation and build instructions](README).
 
 Interim builds are development snapshots for testing:
