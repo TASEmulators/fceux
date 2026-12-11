@@ -534,7 +534,9 @@ void AudioDriverBase::write(int32_t *buf, int count)
 	}
 	else
 	{
-		udrFlowDup = (int)(1.0 / g_fpsScale);
+		// Speed steps are built by repeated multiplication, so an exact 1/n scale can land a hair
+		// above it and truncate to n-1; the epsilon keeps the duplication range around the true value.
+		udrFlowDup = (int)((1.0 / g_fpsScale) + 1e-4);
 
 		if ( udrFlowDup < 1 )
 		{
