@@ -3,21 +3,16 @@
 
 #pragma once
 
-#include <QWidget>
 #include <QDialog>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
-#include <QComboBox>
 #include <QCheckBox>
 #include <QPushButton>
-#include <QLabel>
 #include <QTimer>
-#include <QFrame>
-#include <QGroupBox>
-#include <QTreeWidget>
-#include <QTreeWidgetItem>
 
 #include "Qt/main.h"
+
+class FrameTimingDisplay;
 
 class FrameTimingDialog_t : public QDialog
 {
@@ -33,26 +28,10 @@ protected:
 
 	QTimer *updateTimer;
 	QCheckBox *timingEnable;
-	QTreeWidgetItem *frameTimeAbs;
-	QTreeWidgetItem *frameTimeDel;
-	QTreeWidgetItem *frameTimeWork;
-	QTreeWidgetItem *frameTimeWorkPct;
-	QTreeWidgetItem *frameTimeIdle;
-	QTreeWidgetItem *frameTimeIdlePct;
-	QTreeWidgetItem *frameLateCount;
-	QTreeWidgetItem *frameRepeatCount;
-	QTreeWidgetItem *frameDropCount;
-	QTreeWidgetItem *videoTimeAbs;
-	QTreeWidgetItem *emuSignalDelay;
-	QGroupBox *statFrame;
-	QLabel *pacingLabel;
-	QLabel *patternLabel;
-
-	QTreeWidget *tree;
+	FrameTimingDisplay *statsDisplay;
 
 private:
-	void updateTimingStats(void);
-	void updatePacingLabel(void);
+	QString pacingText(void) const;
 
 public slots:
 	void closeWindow(void);

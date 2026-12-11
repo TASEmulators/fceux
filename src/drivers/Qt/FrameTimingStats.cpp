@@ -17,230 +17,374 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
  */
-// FrameTimingStats.cpp
-//
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <string>
+#include "Qt/FrameTimingStats.h"
 
-#include <SDL.h>
-#include <QHeaderView>
+#include <algorithm>
+#include <array>
+
 #include <QCloseEvent>
+#include <QCoreApplication>
+#include <QPainter>
+#include <QScrollArea>
 #include <QSettings>
+#include <QStyle>
+#include <QStyleOptionHeader>
 
-#include "Qt/main.h"
-#include "Qt/dface.h"
-#include "Qt/input.h"
-#include "Qt/config.h"
-#include "Qt/keyscan.h"
+#include "../../profiler.h"
 #include "Qt/throttle.h"
 #include "Qt/VsyncMonitor.h"
-#include "Qt/fceuWrapper.h"
-#include "Qt/FrameTimingStats.h"
 #include "Qt/WindowLayoutManager.h"
-#include "../../profiler.h"
 
-//----------------------------------------------------------------------------
-static FrameTimingDialog_t *frameTimingWin = nullptr;
-//----------------------------------------------------------------------------
-int openFrameTimingWindow( QWidget *parent )
+class FrameTimingDisplay : public QWidget
 {
-	if ( frameTimingWin != nullptr )
+public:
+	explicit FrameTimingDisplay(QWidget *parent = nullptr) : QWidget(parent)
+	{
+		setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+	}
+
+	void setStats(const frameTimingStat_t &value, const QString &pacing, const QString &pattern)
+	{
+		stats = value;
+		pacingText = pacing;
+		patternText = pattern;
+		update();
+	}
+
+	QSize sizeHint() const override
+	{
+		const QFontMetrics fm(font());
+		int parameterWidth = fm.horizontalAdvance(label("Parameter"));
+		for (const char *name : rowNames)
+			parameterWidth = std::max(parameterWidth, fm.horizontalAdvance(label(name)));
+		int columnWidth = fm.horizontalAdvance(QStringLiteral("lt -0000.000"));
+		for (size_t col = 1; col < headerNames.size(); ++col)
+			columnWidth = std::max(columnWidth, fm.horizontalAdvance(label(headerNames[col])));
+		const int preferredWidth = parameterWidth + 16 + 4 * (columnWidth + 16);
+		return QSize(preferredWidth, statusHeight(preferredWidth) +
+		             rowHeight() * static_cast<int>(rowNames.size() + 2));
+	}
+
+	QSize minimumSizeHint() const override { return sizeHint(); }
+
+protected:
+	void paintEvent(QPaintEvent *) override
+	{
+		FCEU_PROFILE_FUNC("Frame Timing Statistics paint");
+		QPainter painter(this);
+		painter.fillRect(rect(), palette().base());
+
+		const QFontMetrics fm(font());
+		const int margin = 8;
+		int y = margin;
+		const int textWidth = width() - 2 * margin;
+		const int textFlags = Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap;
+		painter.setPen(palette().color(QPalette::Text));
+		const int pacingHeight = fm.boundingRect(QRect(0, 0, textWidth, 10000), textFlags, pacingText).height();
+		painter.drawText(QRect(margin, y, textWidth, pacingHeight), textFlags, pacingText);
+		y += pacingHeight + margin;
+		paintPattern(painter, margin, y, textWidth);
+		y = statusHeight(sizeHint().width());
+		painter.drawText(QRect(margin, y, textWidth, rowHeight()), Qt::AlignLeft | Qt::AlignVCenter,
+		                 label("Timing Statistics"));
+		const int tableTop = y + rowHeight();
+		int parameterWidth = fm.horizontalAdvance(label("Parameter"));
+		for (const char *name : rowNames)
+			parameterWidth = std::max(parameterWidth, fm.horizontalAdvance(label(name)));
+		parameterWidth += 16;
+		const int valueWidth = (width() - parameterWidth) / 4;
+		const int height = rowHeight();
+		for (int col = 0; col < 5; ++col)
+		{
+			QStyleOptionHeader option;
+			option.initFrom(this);
+			option.rect = columnRect(col, tableTop, parameterWidth, valueWidth, height);
+			option.section = col;
+			option.position = col == 0 ? QStyleOptionHeader::Beginning :
+				(col == 4 ? QStyleOptionHeader::End : QStyleOptionHeader::Middle);
+			option.text = label(headerNames[col]);
+			option.textAlignment = col == 0 ? Qt::AlignLeft | Qt::AlignVCenter : Qt::AlignCenter;
+			if (!stats.enabled)
+			{
+				option.state &= ~QStyle::State_Enabled;
+				option.palette.setCurrentColorGroup(QPalette::Disabled);
+			}
+			painter.save();
+			style()->drawControl(QStyle::CE_Header, &option, &painter, this);
+			painter.restore();
+		}
+
+		using Row = std::array<QString, 4>;
+		auto number = [](double value, int precision) { return QString::number(value, 'f', precision); };
+		auto timeRow = [&number](double target, double current, double minimum, double maximum,
+		                         const QString &prefix = QString()) -> Row {
+			return { prefix + number(target * 1000.0, 3), number(current * 1000.0, 3),
+			         number(minimum * 1000.0, 3), number(maximum * 1000.0, 3) };
+		};
+		auto percentRow = [&number, this](double target, double current, double minimum, double maximum,
+		                                 const QString &prefix) -> Row {
+			if (stats.frameTimeAbs.tgt <= 0.0)
+				return { QStringLiteral("-"), QStringLiteral("-"), QStringLiteral("-"), QStringLiteral("-") };
+			const double scale = 100.0 / stats.frameTimeAbs.tgt;
+			return { prefix + number(target * scale, 1), number(current * scale, 1),
+			         number(minimum * scale, 1), number(maximum * scale, 1) };
+		};
+		const auto &a = stats.frameTimeAbs;
+		const auto &d = stats.frameTimeDel;
+		const auto &w = stats.frameTimeWork;
+		const auto &i = stats.frameTimeIdle;
+		const auto &v = stats.videoTimeDel;
+		const auto &s = stats.emuSignalDelay;
+		const std::array<Row, 11> rows = {{
+			timeRow(a.tgt, a.cur, a.min, a.max),
+			timeRow(d.tgt, d.cur, d.min, d.max),
+			timeRow(w.tgt, w.cur, w.min, w.max, QStringLiteral("lt ")),
+			timeRow(i.tgt, i.cur, i.min, i.max, QStringLiteral("gt ")),
+			percentRow(w.tgt, w.cur, w.min, w.max, QStringLiteral("lt ")),
+			percentRow(i.tgt, i.cur, i.min, i.max, QStringLiteral("gt ")),
+			timeRow(v.tgt, v.cur, v.min, v.max),
+			timeRow(s.tgt, s.cur, s.min, s.max),
+			{ QStringLiteral("0"), QString::number(stats.lateCount), QString(), QString() },
+			{ QStringLiteral("-"), QString::number(stats.repeatCount), QString(), QString() },
+			{ QStringLiteral("0"), QString::number(stats.dropCount), QString(), QString() }
+		}};
+
+		const QPalette::ColorGroup group = stats.enabled ? palette().currentColorGroup() : QPalette::Disabled;
+		painter.setPen(palette().color(group, QPalette::Text));
+		for (int row = 0; row < static_cast<int>(rows.size()); ++row)
+		{
+			const int y = tableTop + (row + 1) * height;
+			if (row % 2)
+				painter.fillRect(QRect(0, y, width(), height), palette().brush(group, QPalette::AlternateBase));
+			QRect nameRect = columnRect(0, y, parameterWidth, valueWidth, height).adjusted(8, 0, -4, 0);
+			painter.drawText(nameRect, Qt::AlignLeft | Qt::AlignVCenter,
+			                 fm.elidedText(label(rowNames[row]), Qt::ElideRight, nameRect.width()));
+			for (int col = 1; col < 5; ++col)
+			{
+				QRect cell = columnRect(col, y, parameterWidth, valueWidth, height).adjusted(2, 0, -2, 0);
+				painter.drawText(cell, Qt::AlignCenter, fm.elidedText(rows[row][col - 1], Qt::ElideRight, cell.width()));
+			}
+		}
+	}
+
+private:
+	static QString label(const char *text)
+	{
+		return QCoreApplication::translate("FrameTimingDialog_t", text);
+	}
+	int rowHeight() const { return fontMetrics().height() + 8; }
+	int statusHeight(int width) const
+	{
+		const QFontMetrics fm(font());
+		const int flags = Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap;
+		const int textWidth = width - 16;
+		const QRect bounds(0, 0, textWidth, 10000);
+		const QString messages[] = {
+			label("Frame pacing: Video VSync, locked to the display") + label(" vblank") +
+				label(" (%1 Hz)").arg(1000.0, 0, 'f', 3),
+			label("Frame pacing: Video VSync, measuring the display refresh (sleep timer paced)"),
+			label("Frame pacing: sleep timer fallback. Video VSync is selected but no display vblanks arrive; "
+			      "the display may be asleep or disconnected."),
+			label("Frame pacing: sleep timer fallback. Video VSync is selected but no video swaps arrive; "
+			      "it needs the OpenGL or Vulkan driver with Enable Vertical Sync turned on."),
+			label("Frame pacing: sleep timer")
+		};
+		int pacingHeight = 0;
+		for (const QString &message : messages)
+			pacingHeight = std::max(pacingHeight, fm.boundingRect(bounds, flags, message).height());
+		return 24 + pacingHeight + patternHeight(textWidth);
+	}
+
+	static constexpr int patternSlots = 32;
+	int boxSize() const { return std::max(8, fontMetrics().height() - 2); }
+	static constexpr int boxGap = 3;
+	int boxesPerRow(int textWidth) const
+	{
+		return std::max(1, std::min(patternSlots, (textWidth + boxGap) / (boxSize() + boxGap)));
+	}
+	int patternHeight(int textWidth) const
+	{
+		const int perRow = boxesPerRow(textWidth);
+		const int boxRows = (patternSlots + perRow - 1) / perRow;
+		const int lineHeight = fontMetrics().height();
+		return lineHeight + 4 + boxRows * (boxSize() + boxGap) + 2 + lineHeight;
+	}
+	QColor presentColor(char kind) const
+	{
+		QColor color;
+		switch (kind)
+		{
+			case 'N': color = QColor(40, 170, 60); break;
+			case 'R': color = QColor(235, 195, 20); break;
+			case 'D': color = QColor(215, 45, 45); break;
+			default: return QColor();
+		}
+		if (!stats.enabled)
+		{
+			const QColor base = palette().color(QPalette::Base);
+			color = QColor((color.red() + 2 * base.red()) / 3, (color.green() + 2 * base.green()) / 3,
+			               (color.blue() + 2 * base.blue()) / 3);
+		}
+		return color;
+	}
+	void paintBox(QPainter &painter, const QRect &box, char kind) const
+	{
+		const QColor fill = presentColor(kind);
+		if (fill.isValid())
+			painter.fillRect(box, fill);
+		painter.setPen(palette().color(stats.enabled ? QPalette::Active : QPalette::Disabled, QPalette::Mid));
+		painter.drawRect(box.adjusted(0, 0, -1, -1));
+	}
+	void paintPattern(QPainter &painter, int x, int y, int textWidth) const
+	{
+		const QFontMetrics fm(font());
+		const QPalette::ColorGroup group = stats.enabled ? palette().currentColorGroup() : QPalette::Disabled;
+		const QColor textColor = palette().color(group, QPalette::Text);
+		const int lineHeight = fm.height();
+		painter.setPen(textColor);
+		painter.drawText(QRect(x, y, textWidth, lineHeight), Qt::AlignLeft | Qt::AlignVCenter,
+		                 fm.elidedText(label("Presented frames, oldest to newest:"), Qt::ElideRight, textWidth));
+		y += lineHeight + 4;
+
+		// Right-align the history so the newest frame stays in the last slot while it fills.
+		const QByteArray kinds = patternText.toLatin1().right(patternSlots);
+		const int offset = patternSlots - kinds.size();
+		const int box = boxSize();
+		const int perRow = boxesPerRow(textWidth);
+		for (int slot = 0; slot < patternSlots; ++slot)
+		{
+			const QRect rect(x + (slot % perRow) * (box + boxGap), y + (slot / perRow) * (box + boxGap), box, box);
+			paintBox(painter, rect, slot >= offset ? kinds[slot - offset] : '\0');
+		}
+		y += ((patternSlots + perRow - 1) / perRow) * (box + boxGap) + 2;
+
+		int legendX = x;
+		const struct { char kind; const char *text; } legend[] = {
+			{ 'N', QT_TRANSLATE_NOOP("FrameTimingDialog_t", "New") },
+			{ 'R', QT_TRANSLATE_NOOP("FrameTimingDialog_t", "Repeated") },
+			{ 'D', QT_TRANSLATE_NOOP("FrameTimingDialog_t", "Dropped") }
+		};
+		const int legendBox = std::max(6, lineHeight - 6);
+		for (const auto &entry : legend)
+		{
+			paintBox(painter, QRect(legendX, y + (lineHeight - legendBox) / 2, legendBox, legendBox), entry.kind);
+			legendX += legendBox + 4;
+			const QString text = label(entry.text);
+			painter.setPen(textColor);
+			painter.drawText(QRect(legendX, y, fm.horizontalAdvance(text), lineHeight),
+			                 Qt::AlignLeft | Qt::AlignVCenter, text);
+			legendX += fm.horizontalAdvance(text) + 14;
+		}
+	}
+	QRect columnRect(int col, int y, int parameterWidth, int valueWidth, int height) const
+	{
+		if (col == 0)
+			return QRect(0, y, parameterWidth, height);
+		const int x = parameterWidth + (col - 1) * valueWidth;
+		return QRect(x, y, col == 4 ? width() - x : valueWidth, height);
+	}
+
+	const std::array<const char *, 5> headerNames = {{
+		QT_TRANSLATE_NOOP("FrameTimingDialog_t", "Parameter"),
+		QT_TRANSLATE_NOOP("FrameTimingDialog_t", "Target"),
+		QT_TRANSLATE_NOOP("FrameTimingDialog_t", "Current"),
+		QT_TRANSLATE_NOOP("FrameTimingDialog_t", "Minimum"),
+		QT_TRANSLATE_NOOP("FrameTimingDialog_t", "Maximum")
+	}};
+	const std::array<const char *, 11> rowNames = {{
+		QT_TRANSLATE_NOOP("FrameTimingDialog_t", "Frame Period ms"),
+		QT_TRANSLATE_NOOP("FrameTimingDialog_t", "Frame Delta ms"),
+		QT_TRANSLATE_NOOP("FrameTimingDialog_t", "Frame Work ms"),
+		QT_TRANSLATE_NOOP("FrameTimingDialog_t", "Frame Idle ms"),
+		QT_TRANSLATE_NOOP("FrameTimingDialog_t", "Frame Work %"),
+		QT_TRANSLATE_NOOP("FrameTimingDialog_t", "Frame Idle %"),
+		QT_TRANSLATE_NOOP("FrameTimingDialog_t", "Video Period ms"),
+		QT_TRANSLATE_NOOP("FrameTimingDialog_t", "EMU Signal Delay ms"),
+		QT_TRANSLATE_NOOP("FrameTimingDialog_t", "Frame Late Count"),
+		QT_TRANSLATE_NOOP("FrameTimingDialog_t", "Frames Repeated"),
+		QT_TRANSLATE_NOOP("FrameTimingDialog_t", "Frames Dropped")
+	}};
+	frameTimingStat_t stats = {};
+	QString pacingText;
+	QString patternText;
+};
+
+static FrameTimingDialog_t *frameTimingWin = nullptr;
+
+int openFrameTimingWindow(QWidget *parent)
+{
+	if (frameTimingWin != nullptr)
 	{
 		frameTimingWin->activateWindow();
 		frameTimingWin->raise();
 		return -1;
 	}
 	frameTimingWin = new FrameTimingDialog_t(parent);
-
 	frameTimingWin->show();
-
 	return 0;
 }
-//----------------------------------------------------------------------------
-FrameTimingDialog_t::FrameTimingDialog_t(QWidget *parent)
-	: QDialog(parent)
+
+FrameTimingDialog_t::FrameTimingDialog_t(QWidget *parent) : QDialog(parent)
 {
-	QVBoxLayout *mainLayout, *vbox;
-	QHBoxLayout *hbox;
-	QTreeWidgetItem *item;
-	QPushButton *resetBtn, *closeButton;
-	struct frameTimingStat_t stats;
+	frameTimingStat_t stats;
+	getFrameTimingStats(&stats);
 	QSettings settings;
 
-	getFrameTimingStats(&stats);
-
 	setWindowTitle("Frame Timing Statistics");
-
 	resize(512, 512);
 
-	mainLayout = new QVBoxLayout();
-	vbox = new QVBoxLayout();
-	statFrame = new QGroupBox(tr("Timing Statistics"));
-	statFrame->setLayout(vbox);
-
-	tree = new QTreeWidget();
-	vbox->addWidget(tree);
-
-	tree->setColumnCount(4);
-
-	item = new QTreeWidgetItem();
-	item->setText(0, tr("Parameter"));
-	item->setText(1, tr("Target"));
-	item->setText(2, tr("Current"));
-	item->setText(3, tr("Minimum"));
-	item->setText(4, tr("Maximum"));
-	item->setTextAlignment(0, Qt::AlignLeft);
-	item->setTextAlignment(1, Qt::AlignCenter);
-	item->setTextAlignment(2, Qt::AlignCenter);
-	item->setTextAlignment(3, Qt::AlignCenter);
-	item->setTextAlignment(4, Qt::AlignCenter);
-
-	tree->setHeaderItem(item);
-	tree->header()->setSectionResizeMode(QHeaderView::Stretch);
-	tree->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-
-	frameTimeAbs = new QTreeWidgetItem();
-	frameTimeDel = new QTreeWidgetItem();
-	frameTimeWork = new QTreeWidgetItem();
-	frameTimeIdle = new QTreeWidgetItem();
-	frameTimeWorkPct = new QTreeWidgetItem();
-	frameTimeIdlePct = new QTreeWidgetItem();
-	frameLateCount = new QTreeWidgetItem();
-	frameRepeatCount = new QTreeWidgetItem();
-	frameDropCount = new QTreeWidgetItem();
-	videoTimeAbs = new QTreeWidgetItem();
-	emuSignalDelay = new QTreeWidgetItem();
-
-	tree->addTopLevelItem(frameTimeAbs);
-	tree->addTopLevelItem(frameTimeDel);
-	tree->addTopLevelItem(frameTimeWork);
-	tree->addTopLevelItem(frameTimeIdle);
-	tree->addTopLevelItem(frameTimeWorkPct);
-	tree->addTopLevelItem(frameTimeIdlePct);
-	tree->addTopLevelItem(videoTimeAbs);
-	tree->addTopLevelItem(emuSignalDelay);
-	tree->addTopLevelItem(frameLateCount);
-	tree->addTopLevelItem(frameRepeatCount);
-	tree->addTopLevelItem(frameDropCount);
-
-	frameTimeAbs->setFlags(Qt::ItemIsEnabled | Qt::ItemNeverHasChildren);
-	frameTimeDel->setFlags(Qt::ItemIsEnabled | Qt::ItemNeverHasChildren);
-
-	frameTimeAbs->setText(0, tr("Frame Period ms"));
-	frameTimeDel->setText(0, tr("Frame Delta ms"));
-	frameTimeWork->setText(0, tr("Frame Work ms"));
-	frameTimeIdle->setText(0, tr("Frame Idle ms"));
-	frameTimeWorkPct->setText(0, tr("Frame Work %"));
-	frameTimeIdlePct->setText(0, tr("Frame Idle %"));
-	frameLateCount->setText(0, tr("Frame Late Count"));
-	frameRepeatCount->setText(0, tr("Frames Repeated"));
-	frameDropCount->setText(0, tr("Frames Dropped"));
-	emuSignalDelay->setText(0, tr("EMU Signal Delay ms"));
-	videoTimeAbs->setText(0, tr("Video Period ms"));
-
-	frameTimeAbs->setTextAlignment(0, Qt::AlignLeft);
-	frameTimeDel->setTextAlignment(0, Qt::AlignLeft);
-	frameTimeWork->setTextAlignment(0, Qt::AlignLeft);
-	frameTimeIdle->setTextAlignment(0, Qt::AlignLeft);
-	frameTimeWorkPct->setTextAlignment(0, Qt::AlignLeft);
-	frameTimeIdlePct->setTextAlignment(0, Qt::AlignLeft);
-	frameLateCount->setTextAlignment(0, Qt::AlignLeft);
-	frameRepeatCount->setTextAlignment(0, Qt::AlignLeft);
-	frameDropCount->setTextAlignment(0, Qt::AlignLeft);
-	videoTimeAbs->setTextAlignment(0, Qt::AlignLeft);
-	emuSignalDelay->setTextAlignment(0, Qt::AlignLeft);
-
-	for (int i = 0; i < 4; i++)
-	{
-		frameTimeAbs->setTextAlignment(i + 1, Qt::AlignCenter);
-		frameTimeDel->setTextAlignment(i + 1, Qt::AlignCenter);
-		frameTimeWork->setTextAlignment(i + 1, Qt::AlignCenter);
-		frameTimeIdle->setTextAlignment(i + 1, Qt::AlignCenter);
-		frameTimeWorkPct->setTextAlignment(i + 1, Qt::AlignCenter);
-		frameTimeIdlePct->setTextAlignment(i + 1, Qt::AlignCenter);
-		frameLateCount->setTextAlignment(i + 1, Qt::AlignCenter);
-		frameRepeatCount->setTextAlignment(i + 1, Qt::AlignCenter);
-		frameDropCount->setTextAlignment(i + 1, Qt::AlignCenter);
-		videoTimeAbs->setTextAlignment(i + 1, Qt::AlignCenter);
-		emuSignalDelay->setTextAlignment(i + 1, Qt::AlignCenter);
-	}
-
-	hbox = new QHBoxLayout();
+	QVBoxLayout *mainLayout = new QVBoxLayout(this);
+	QHBoxLayout *controls = new QHBoxLayout();
 	timingEnable = new QCheckBox(tr("Enable Timing Statistics Calculations"));
-	resetBtn = new QPushButton(tr("Reset"));
+	timingEnable->setToolTip(tr("Enable statistics collection and refresh this display five times per second."));
+	QPushButton *resetBtn = new QPushButton(tr("Reset"));
 	resetBtn->setIcon(style()->standardIcon(QStyle::SP_DialogResetButton));
-
 	timingEnable->setChecked(stats.enabled);
-	statFrame->setEnabled(stats.enabled);
+	controls->addWidget(timingEnable);
+	controls->addWidget(resetBtn);
+	mainLayout->addLayout(controls);
 
-	hbox->addWidget(timingEnable);
-	hbox->addWidget(resetBtn);
+	QScrollArea *scroll = new QScrollArea();
+	scroll->setWidgetResizable(true);
+	statsDisplay = new FrameTimingDisplay();
+	scroll->setWidget(statsDisplay);
+	mainLayout->addWidget(scroll);
 
-	connect(timingEnable, SIGNAL(toggled(bool)), this, SLOT(timingEnableChanged(bool)));
-	connect(resetBtn, SIGNAL(clicked(void)), this, SLOT(resetTimingClicked(void)));
-
-	mainLayout->addLayout(hbox);
-
-	pacingLabel = new QLabel();
-	pacingLabel->setWordWrap(true);
-	mainLayout->addWidget(pacingLabel);
-	patternLabel = new QLabel();
-	patternLabel->setWordWrap(true);
-	patternLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
-	mainLayout->addWidget(patternLabel);
-	mainLayout->addWidget(statFrame);
-
-	closeButton = new QPushButton( tr("Close") );
+	QPushButton *closeButton = new QPushButton(tr("Close"));
 	closeButton->setIcon(style()->standardIcon(QStyle::SP_DialogCloseButton));
-	connect(closeButton, SIGNAL(clicked(void)), this, SLOT(closeWindow(void)));
-
-	hbox = new QHBoxLayout();
-	hbox->addStretch(5);
-	hbox->addWidget( closeButton, 1 );
-	mainLayout->addLayout( hbox );
-
-	setLayout(mainLayout);
-
-	updateTimingStats();
-	updatePacingLabel();
+	QHBoxLayout *buttons = new QHBoxLayout();
+	buttons->addStretch(5);
+	buttons->addWidget(closeButton, 1);
+	mainLayout->addLayout(buttons);
 
 	updateTimer = new QTimer(this);
-
+	updateTimer->setInterval(200);
 	connect(updateTimer, &QTimer::timeout, this, &FrameTimingDialog_t::updatePeriodic);
+	connect(timingEnable, &QCheckBox::toggled, this, &FrameTimingDialog_t::timingEnableChanged);
+	connect(resetBtn, &QPushButton::clicked, this, &FrameTimingDialog_t::resetTimingClicked);
+	connect(closeButton, &QPushButton::clicked, this, &FrameTimingDialog_t::closeWindow);
 
-	updateTimer->start(200); // 5hz
+	updatePeriodic();
+	if (stats.enabled)
+		updateTimer->start();
 
 	WindowLayoutManager *layoutMgr = WindowLayoutManager::instance();
-
-	layoutMgr->registerWindow( this, "FrameTiming" );
-
-	if ( !layoutMgr->restorePendingLayout( this ) )
-	{
+	layoutMgr->registerWindow(this, "FrameTiming");
+	if (!layoutMgr->restorePendingLayout(this))
 		restoreGeometry(settings.value("frameTimingWindow/geometry").toByteArray());
-	}
-
-	connect( this, SIGNAL(rejected(void)), this, SLOT(deleteLater(void)));
+	connect(this, &QDialog::rejected, this, &QObject::deleteLater);
 }
-//----------------------------------------------------------------------------
+
 FrameTimingDialog_t::~FrameTimingDialog_t(void)
 {
 	QSettings settings;
-
-	WindowLayoutManager::instance()->unregisterWindow( this );
-
-	if ( frameTimingWin == this )
-	{
+	WindowLayoutManager::instance()->unregisterWindow(this);
+	if (frameTimingWin == this)
 		frameTimingWin = nullptr;
-	}
-
-	//printf("Destroy Frame Timing Window\n");
 	updateTimer->stop();
-
 	settings.setValue("frameTimingWindow/geometry", saveGeometry());
 }
-//----------------------------------------------------------------------------
+
 bool FrameTimingDialog_t::event(QEvent *event)
 {
 	if (event->type() == QEvent::UpdateRequest)
@@ -255,209 +399,73 @@ bool FrameTimingDialog_t::event(QEvent *event)
 	}
 	return QDialog::event(event);
 }
-//----------------------------------------------------------------------------
+
 void FrameTimingDialog_t::closeEvent(QCloseEvent *event)
 {
-	//printf("Frame Timing Close Window Event\n");
 	done(0);
 	deleteLater();
 	event->accept();
 }
-//----------------------------------------------------------------------------
+
 void FrameTimingDialog_t::closeWindow(void)
 {
-	//printf("Close Window\n");
 	done(0);
 	deleteLater();
 }
-//----------------------------------------------------------------------------
-void FrameTimingDialog_t::updateTimingStats(void)
-{
-	char stmp[128];
-	struct frameTimingStat_t stats;
 
-	getFrameTimingStats(&stats);
-
-	// Absolute
-	snprintf(stmp, sizeof(stmp), "%.3f", stats.frameTimeAbs.tgt * 1e3);
-	frameTimeAbs->setText(1, tr(stmp));
-
-	snprintf(stmp, sizeof(stmp), "%.3f", stats.frameTimeAbs.cur * 1e3);
-	frameTimeAbs->setText(2, tr(stmp));
-
-	snprintf(stmp, sizeof(stmp), "%.3f", stats.frameTimeAbs.min * 1e3);
-	frameTimeAbs->setText(3, tr(stmp));
-
-	snprintf(stmp, sizeof(stmp), "%.3f", stats.frameTimeAbs.max * 1e3);
-	frameTimeAbs->setText(4, tr(stmp));
-
-	// Delta
-	snprintf(stmp, sizeof(stmp), "%.3f", stats.frameTimeDel.tgt * 1e3);
-	frameTimeDel->setText(1, tr(stmp));
-
-	snprintf(stmp, sizeof(stmp), "%.3f", stats.frameTimeDel.cur * 1e3);
-	frameTimeDel->setText(2, tr(stmp));
-
-	snprintf(stmp, sizeof(stmp), "%.3f", stats.frameTimeDel.min * 1e3);
-	frameTimeDel->setText(3, tr(stmp));
-
-	snprintf(stmp, sizeof(stmp), "%.3f", stats.frameTimeDel.max * 1e3);
-	frameTimeDel->setText(4, tr(stmp));
-
-	// Work
-	snprintf(stmp, sizeof(stmp), "lt %.3f", stats.frameTimeWork.tgt * 1e3);
-	frameTimeWork->setText(1, tr(stmp));
-
-	snprintf(stmp, sizeof(stmp), "%.3f", stats.frameTimeWork.cur * 1e3);
-	frameTimeWork->setText(2, tr(stmp));
-
-	snprintf(stmp, sizeof(stmp), "%.3f", stats.frameTimeWork.min * 1e3);
-	frameTimeWork->setText(3, tr(stmp));
-
-	snprintf(stmp, sizeof(stmp), "%.3f", stats.frameTimeWork.max * 1e3);
-	frameTimeWork->setText(4, tr(stmp));
-
-	// Idle
-	snprintf(stmp, sizeof(stmp), "gt %.3f", stats.frameTimeIdle.tgt * 1e3);
-	frameTimeIdle->setText(1, tr(stmp));
-
-	snprintf(stmp, sizeof(stmp), "%.3f", stats.frameTimeIdle.cur * 1e3);
-	frameTimeIdle->setText(2, tr(stmp));
-
-	snprintf(stmp, sizeof(stmp), "%.3f", stats.frameTimeIdle.min * 1e3);
-	frameTimeIdle->setText(3, tr(stmp));
-
-	snprintf(stmp, sizeof(stmp), "%.3f", stats.frameTimeIdle.max * 1e3);
-	frameTimeIdle->setText(4, tr(stmp));
-
-	// Work %
-	snprintf(stmp, sizeof(stmp), "lt %.1f", 100.0 * stats.frameTimeWork.tgt / stats.frameTimeAbs.tgt);
-	frameTimeWorkPct->setText(1, tr(stmp));
-
-	snprintf(stmp, sizeof(stmp), "%.1f", 100.0 * stats.frameTimeWork.cur / stats.frameTimeAbs.tgt);
-	frameTimeWorkPct->setText(2, tr(stmp));
-
-	snprintf(stmp, sizeof(stmp), "%.1f", 100.0 * stats.frameTimeWork.min / stats.frameTimeAbs.tgt);
-	frameTimeWorkPct->setText(3, tr(stmp));
-
-	snprintf(stmp, sizeof(stmp), "%.1f", 100.0 * stats.frameTimeWork.max / stats.frameTimeAbs.tgt);
-	frameTimeWorkPct->setText(4, tr(stmp));
-
-	// Idle %
-	snprintf(stmp, sizeof(stmp), "gt %.1f", 100.0 * stats.frameTimeIdle.tgt / stats.frameTimeAbs.tgt);
-	frameTimeIdlePct->setText(1, tr(stmp));
-
-	snprintf(stmp, sizeof(stmp), "%.1f", 100.0 * stats.frameTimeIdle.cur / stats.frameTimeAbs.tgt);
-	frameTimeIdlePct->setText(2, tr(stmp));
-
-	snprintf(stmp, sizeof(stmp), "%.1f", 100.0 * stats.frameTimeIdle.min / stats.frameTimeAbs.tgt);
-	frameTimeIdlePct->setText(3, tr(stmp));
-
-	snprintf(stmp, sizeof(stmp), "%.1f", 100.0 * stats.frameTimeIdle.max / stats.frameTimeAbs.tgt);
-	frameTimeIdlePct->setText(4, tr(stmp));
-
-	// Video
-	snprintf(stmp, sizeof(stmp), "%.3f", stats.videoTimeDel.tgt * 1e3);
-	videoTimeAbs->setText(1, tr(stmp));
-
-	snprintf(stmp, sizeof(stmp), "%.3f", stats.videoTimeDel.cur * 1e3);
-	videoTimeAbs->setText(2, tr(stmp));
-
-	snprintf(stmp, sizeof(stmp), "%.3f", stats.videoTimeDel.min * 1e3);
-	videoTimeAbs->setText(3, tr(stmp));
-
-	snprintf(stmp, sizeof(stmp), "%.3f", stats.videoTimeDel.max * 1e3);
-	videoTimeAbs->setText(4, tr(stmp));
-
-	// Emulator to GUI Thread Signal Delay
-	snprintf(stmp, sizeof(stmp), "%.3f", stats.emuSignalDelay.tgt * 1e3);
-	emuSignalDelay->setText(1, tr(stmp));
-
-	snprintf(stmp, sizeof(stmp), "%.3f", stats.emuSignalDelay.cur * 1e3);
-	emuSignalDelay->setText(2, tr(stmp));
-
-	snprintf(stmp, sizeof(stmp), "%.3f", stats.emuSignalDelay.min * 1e3);
-	emuSignalDelay->setText(3, tr(stmp));
-
-	snprintf(stmp, sizeof(stmp), "%.3f", stats.emuSignalDelay.max * 1e3);
-	emuSignalDelay->setText(4, tr(stmp));
-
-	// Late Count
-	snprintf(stmp, sizeof(stmp), "%u", stats.lateCount);
-	frameLateCount->setText(1, QStringLiteral("0"));
-	frameLateCount->setText(2, tr(stmp));
-
-	// Presentation counts, only the Current column is used
-	snprintf(stmp, sizeof(stmp), "%u", stats.repeatCount);
-	frameRepeatCount->setText(1, QStringLiteral("-"));
-	frameRepeatCount->setText(2, tr(stmp));
-
-	snprintf(stmp, sizeof(stmp), "%u", stats.dropCount);
-	frameDropCount->setText(1, QStringLiteral("0"));
-	frameDropCount->setText(2, tr(stmp));
-
-	statFrame->setEnabled(stats.enabled);
-
-	tree->viewport()->update();
-}
-//----------------------------------------------------------------------------
 void FrameTimingDialog_t::updatePeriodic(void)
 {
 	FCEU_PROFILE_FUNC("Frame Timing Dialog update");
-	updateTimingStats();
-	updatePacingLabel();
+	frameTimingStat_t stats;
+	getFrameTimingStats(&stats);
+	char pattern[64];
+	getFramePresentPattern(pattern, sizeof(pattern));
+	statsDisplay->setStats(stats, pacingText(), QString::fromLatin1(pattern));
 }
-//----------------------------------------------------------------------------
-void FrameTimingDialog_t::updatePacingLabel(void)
+
+QString FrameTimingDialog_t::pacingText(void) const
 {
 	QString text;
 	double period = videoVsyncRefreshPeriod();
-
-	switch ( getFramePacingState() )
+	switch (getFramePacingState())
 	{
 		case PACING_VSYNC_LOCKED:
 			text = tr("Frame pacing: Video VSync, locked to the display");
-			if ( vsyncMonitorActive() )
-			{
+			if (vsyncMonitorActive())
 				text += tr(" vblank");
-			}
-			if ( period > 0.0 )
-			{
-				text += tr(" (%1 Hz)").arg( 1.0 / period, 0, 'f', 3 );
-			}
+			if (period > 0.0)
+				text += tr(" (%1 Hz)").arg(1.0 / period, 0, 'f', 3);
 			break;
 		case PACING_VSYNC_MEASURING:
 			text = tr("Frame pacing: Video VSync, measuring the display refresh (sleep timer paced)");
 			break;
 		case PACING_VSYNC_NO_SWAPS:
-			if ( vsyncMonitorSupported() )
-			{
+			if (vsyncMonitorSupported())
 				text = tr("Frame pacing: sleep timer fallback. Video VSync is selected but no display vblanks arrive; "
-					"the display may be asleep or disconnected.");
-				break;
-			}
-			text = tr("Frame pacing: sleep timer fallback. Video VSync is selected but no video swaps arrive; "
-				"it needs the OpenGL or Vulkan driver with Enable Vertical Sync turned on.");
+				          "the display may be asleep or disconnected.");
+			else
+				text = tr("Frame pacing: sleep timer fallback. Video VSync is selected but no video swaps arrive; "
+				          "it needs the OpenGL or Vulkan driver with Enable Vertical Sync turned on.");
 			break;
 		default:
 			text = tr("Frame pacing: sleep timer");
 			break;
 	}
-	pacingLabel->setText(text);
-
-	char pattern[64];
-
-	getFramePresentPattern(pattern, sizeof(pattern));
-	patternLabel->setText(tr("Presented frames, newest last (N new, R repeated, D after dropped): %1").arg(pattern));
+	return text;
 }
-//----------------------------------------------------------------------------
+
 void FrameTimingDialog_t::timingEnableChanged(bool state)
 {
 	setFrameTimingEnable(state);
+	if (state)
+		updateTimer->start();
+	else
+		updateTimer->stop();
+	updatePeriodic();
 }
-//----------------------------------------------------------------------------
+
 void FrameTimingDialog_t::resetTimingClicked(void)
 {
 	resetFrameTiming();
+	updatePeriodic();
 }
-//----------------------------------------------------------------------------

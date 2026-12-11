@@ -14,7 +14,8 @@ The window position and size are saved, and the window can be part of a
 	</thead>
 	<tbody>
 		<tr><td><strong>Enable Timing Statistics Calculations</strong></td><td>Turns on measuring. The statistics are
-		only collected while this box is checked; otherwise the <strong>Timing Statistics</strong> table is disabled.
+		only collected while this box is checked; otherwise the <strong>Timing Statistics</strong> table is disabled
+		and the window stops refreshing periodically.
 		The setting is not saved and is off each time FCEUX starts.</td></tr>
 		<tr><td><strong>Reset</strong></td><td>Clears the minimum and maximum values and the late frame count.</td></tr>
 		<tr><td><strong>Close</strong></td><td>Closes the window. Closing the window does not stop the
@@ -27,14 +28,16 @@ measured refresh rate), Video VSync still measuring the refresh, or a sleep time
 selected in <a href="timing-config.html">Timing Config</a> but no video swaps arrive, for example because
 <em>Enable Vertical Sync</em> is off (on Windows: no display vertical blanks arrive, for example because the
 display is asleep). The locked line says <em>locked to the display vblank</em> when the Windows vertical blank
-thread paces frames. This line is shown even when the statistics are turned off.</p>
-<p>A second line lists the most recent display refreshes, newest last: <strong>N</strong> for a new frame,
-<strong>R</strong> for a repeated frame and <strong>D</strong> for a new frame that followed dropped frames. For
-example a 50&nbsp;Hz game on a 60&nbsp;Hz display with Video VSync shows <code>NNNNNR</code> repeating. Reset clears
-the counts and the list.</p>
+thread paces frames. When statistics are turned off, this line shows the state from when the window was last
+refreshed; enabling statistics or pressing Reset refreshes it.</p>
+<p>Below it, a row of 32 boxes shows the most recent display refreshes, oldest on the left and newest on the
+right: <strong>green</strong> for a new frame, <strong>yellow</strong> for a repeated frame and <strong>red</strong>
+for a new frame that followed dropped frames. Empty boxes have no history yet. For example a 50&nbsp;Hz game on a
+60&nbsp;Hz display with Video VSync shows five green boxes and one yellow box repeating. Reset clears the counts and
+the boxes. The colors are muted while statistics are turned off.</p>
 
 <h2 id="statistics">Timing Statistics</h2>
-<p>The table is refreshed five times per second. Its columns are <strong>Parameter</strong>,
+<p>While statistics are enabled, the table is refreshed five times per second. Its columns are <strong>Parameter</strong>,
 <strong>Target</strong>, <strong>Current</strong> (last measured value), <strong>Minimum</strong> and
 <strong>Maximum</strong>. Minimum and maximum cover the time since the last Reset.</p>
 <table>
