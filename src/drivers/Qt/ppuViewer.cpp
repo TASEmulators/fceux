@@ -3213,6 +3213,15 @@ void spriteViewerDialog_t::scanLineChanged(int value)
 	g_config->setOption("SDL.PPU_ViewScanLine", PPUViewScanline);
 }
 //----------------------------------------------------
+// setText resets the line edit and schedules a repaint even when the text is unchanged
+static void setTextIfChanged( QLineEdit *edit, const QString &text )
+{
+	if ( edit->text() != text )
+	{
+		edit->setText( text );
+	}
+}
+//----------------------------------------------------
 void spriteViewerDialog_t::periodicUpdate(void)
 {
 	FCEU_PROFILE_FUNC("Sprite Viewer update");
@@ -3224,16 +3233,16 @@ void spriteViewerDialog_t::periodicUpdate(void)
 	idx = oamView->getSpriteIndex();
 
 	snprintf( stmp, sizeof(stmp), "$%02X", idx );
-	spriteIndexBox->setText( tr(stmp) );
+	setTextIfChanged( spriteIndexBox, tr(stmp) );
 
 	snprintf( stmp, sizeof(stmp), "$%02X", oamPattern.sprite[idx].tNum );
-	tileIndexBox->setText( tr(stmp) );
+	setTextIfChanged( tileIndexBox, tr(stmp) );
 
 	snprintf( stmp, sizeof(stmp), "$%04X", oamPattern.sprite[idx].chrAddr );
-	tileAddrBox->setText( tr(stmp) );
+	setTextIfChanged( tileAddrBox, tr(stmp) );
 
 	snprintf( stmp, sizeof(stmp), "$%04X", 0x3F00 + (oamPattern.sprite[idx].pal*4) );
-	palAddrBox->setText( tr(stmp) );
+	setTextIfChanged( palAddrBox, tr(stmp) );
 
 	if ( showPosHex->isChecked() )
 	{
@@ -3243,7 +3252,7 @@ void spriteViewerDialog_t::periodicUpdate(void)
 	{
 		snprintf( stmp, sizeof(stmp), "%3i, %3i", oamPattern.sprite[idx].x, oamPattern.sprite[idx].y );
 	}
-	posBox->setText( tr(stmp) );
+	setTextIfChanged( posBox, tr(stmp) );
 
 	if ( scanLineEdit->value() != PPUViewScanline )
 	{
@@ -3255,14 +3264,14 @@ void spriteViewerDialog_t::periodicUpdate(void)
 	bgPrioBox->setChecked( oamPattern.sprite[idx].pri  );
 
 	tileView->setIndex(idx);
-	tileView->setIndex(idx);
 	palView->setIndex(idx);
 	preView->setIndex(idx);
 
-	oamView->update();
-	tileView->update();
-	palView->update();
-	preView->update();
+	// Each view repaints only when what it shows has changed
+	oamView->refresh();
+	tileView->refresh();
+	palView->refresh();
+	preView->refresh();
 }
 //----------------------------------------------------
 //-- OAM Pattern Viewer
@@ -3291,6 +3300,8 @@ oamPatternView_t::oamPatternView_t( QWidget *parent )
 
 	g_config->getOption("SDL.OAM_TileShowGrid", &showGrid);
 	g_config->getOption("SDL.OAM_TileFocusPolicy", &hover2Focus );
+
+	setAttribute( Qt::WA_OpaquePaintEvent );
 }
 //----------------------------------------------------
 oamPatternView_t::~oamPatternView_t(void)
@@ -3507,18 +3518,49 @@ static void blitOamTile( QImage &image, int dx, int dy, const oamSpriteData_t &s
 	}
 }
 //----------------------------------------------------
+void oamPatternView_t::refresh(void)
+{
+	if ( image.size() != QSize(64, 128) )
+	{
+		image = QImage( 64, 128, QImage::Format_RGB32 );
+		drawn = false;
+	}
+	QImage next( image.size(), image.format() );
+
+	for (int i=0; i<64; i++)
+	{
+		for (int j=0; j<2; j++)
+		{
+			blitOamTile( next, (i % 8) * 8, (i / 8) * 16 + (j*8), oamPattern.sprite[i], j );
+		}
+	}
+	if ( drawn && (next == image) && (drawnIdx == spriteIdx) && (drawnGrid == showGrid) &&
+	     (drawnGridColor == gridColor.rgba()) && (drawnSelColor == selTileColor.rgba()) )
+	{
+		return;
+	}
+	image.swap( next );
+	drawn = true;
+	drawnIdx = spriteIdx;
+	drawnGrid = showGrid;
+	drawnGridColor = gridColor.rgba();
+	drawnSelColor = selTileColor.rgba();
+	update();
+}
+//----------------------------------------------------
 void oamPatternView_t::paintEvent(QPaintEvent *event)
 {
 	FCEU_PROFILE_FUNC("Sprite Viewer OAM paint");
-	int i,j,x,y,w,h,xx,yy,ii,jj;
+	int x,y,w,h,xx,yy;
 	QPainter painter(this);
 	QPen pen;
 	//char showSelector;
 
+	(void)event;
 	pen = painter.pen();
 
-	viewWidth  = event->rect().width();
-	viewHeight = event->rect().height();
+	viewWidth  = width();
+	viewHeight = height();
 
 	w = viewWidth  / 64;
   	h = viewHeight / 128;
@@ -3535,20 +3577,8 @@ void oamPatternView_t::paintEvent(QPaintEvent *event)
 	oamPattern.w = w;
 	oamPattern.h = h;
 
-	if ( image.size() != QSize(64, 128) )
-	{
-		image = QImage( 64, 128, QImage::Format_RGB32 );
-	}
-	for (i=0; i<64; i++)
-	{
-		ii = (i % 8) * 8;
-		jj = (i / 8) * 16;
-
-		for (j=0; j<2; j++)
-		{
-			blitOamTile( image, ii, jj + (j*8), oamPattern.sprite[i], j );
-		}
-	}
+	// Opaque widget: paint the margins that the image does not cover
+	painter.fillRect( rect(), palette().window() );
 	painter.drawImage( QRect(0, 0, 64*w, 128*h), image );
 
 	if ( showGrid )
@@ -3609,6 +3639,8 @@ oamTileView_t::oamTileView_t(QWidget *parent)
 	setMinimumHeight( viewHeight );
 
 	spriteIdx = 0;
+
+	setAttribute( Qt::WA_OpaquePaintEvent );
 }
 //----------------------------------------------------
 oamTileView_t::~oamTileView_t(void)
@@ -3647,18 +3679,35 @@ void oamTileView_t::resizeEvent(QResizeEvent *event)
 	viewHeight = event->size().height();
 }
 //----------------------------------------------------
+void oamTileView_t::refresh(void)
+{
+	QImage next( 8, 16, QImage::Format_RGB32 );
+
+	for (int j=0; j<2; j++)
+	{
+		blitOamTile( next, 0, j*8, oamPattern.sprite[ spriteIdx ], j );
+	}
+	if ( next == image )
+	{
+		return;
+	}
+	image.swap( next );
+	update();
+}
+//----------------------------------------------------
 void oamTileView_t::paintEvent(QPaintEvent *event)
 {
 	FCEU_PROFILE_FUNC("Sprite Viewer tile paint");
-	int j,w,h;
+	int w,h;
 	QPainter painter(this);
 	//QPen pen;
 	//char showSelector;
 
+	(void)event;
 	//pen = painter.pen();
 
-	viewWidth  = event->rect().width();
-	viewHeight = event->rect().height();
+	viewWidth  = width();
+	viewHeight = height();
 
 	w = viewWidth  / 8;
   	h = viewHeight / 16;
@@ -3672,14 +3721,8 @@ void oamTileView_t::paintEvent(QPaintEvent *event)
 		w = h;
 	}
 
-	if ( image.size() != QSize(8, 16) )
-	{
-		image = QImage( 8, 16, QImage::Format_RGB32 );
-	}
-	for (j=0; j<2; j++)
-	{
-		blitOamTile( image, 0, j*8, oamPattern.sprite[ spriteIdx ], j );
-	}
+	// Opaque widget: paint the margins that the image does not cover
+	painter.fillRect( rect(), palette().window() );
 	painter.drawImage( QRect(0, 0, 8*w, 16*h), image );
 }
 //----------------------------------------------------
@@ -3695,6 +3738,10 @@ oamPaletteView_t::oamPaletteView_t(QWidget *parent)
 	setMinimumHeight( viewHeight );
 
 	palIdx = 0;
+	palValue.fill( -1 );
+	palColor.fill( qRgb(0, 0, 0) );
+
+	setAttribute( Qt::WA_OpaquePaintEvent );
 }
 //----------------------------------------------------
 oamPaletteView_t::~oamPaletteView_t(void)
@@ -3733,10 +3780,38 @@ void oamPaletteView_t::resizeEvent(QResizeEvent *event)
 	viewHeight = event->size().height();
 }
 //----------------------------------------------------
+void oamPaletteView_t::refresh(void)
+{
+	std::array<int, 4> values;
+	std::array<QRgb, 4> colors;
+
+	for (int x=0; x < 4; x++)
+	{
+		values[x] = -1;
+		colors[x] = qRgb(0, 0, 0);
+
+		if ( palo != NULL )
+		{
+			int p = palcache[(palIdx * 4) | x];
+
+			values[x] = p;
+			colors[x] = qRgb( palo[p].r, palo[p].g, palo[p].b );
+		}
+	}
+	if ( drawn && (values == palValue) && (colors == palColor) )
+	{
+		return;
+	}
+	palValue = values;
+	palColor = colors;
+	drawn = true;
+	update();
+}
+//----------------------------------------------------
 void oamPaletteView_t::paintEvent(QPaintEvent *event)
 {
 	FCEU_PROFILE_FUNC("Sprite Viewer palette paint");
-	int x,w,h,xx,yy,p,p2,i,j;
+	int x,w,h,xx,yy,p,i,j;
 	QPainter painter(this);
 	QColor color( 0, 0, 0);
 	QColor  white(255,255,255), black(0,0,0);
@@ -3744,10 +3819,11 @@ void oamPaletteView_t::paintEvent(QPaintEvent *event)
 	//char showSelector;
 	char c[4]={0};
 
+	(void)event;
 	//pen = painter.pen();
 
-	viewWidth  = event->rect().width();
-	viewHeight = event->rect().height();
+	viewWidth  = width();
+	viewHeight = height();
 
 	w = viewWidth  / 4;
   	h = viewHeight;
@@ -3764,18 +3840,18 @@ void oamPaletteView_t::paintEvent(QPaintEvent *event)
 	i = w / 4;
 	j = h / 4;
 
-	p2 = palIdx * 4;
+	// Opaque widget: paint the margins that the swatches do not cover
+	painter.fillRect( rect(), palette().window() );
+
 	yy = 0;
 	xx = 0;
 	for (x=0; x < 4; x++)
 	{
-		if ( palo != NULL )
-		{
-			p = palcache[p2 | x];
-			color.setBlue( palo[p].b );
-			color.setGreen( palo[p].g );
-			color.setRed( palo[p].r );
+		p = palValue[x];
+		color = QColor( palColor[x] );
 
+		if ( p >= 0 )
+		{
 			c[0] = conv2hex( (p & 0xF0) >> 4 );
 			c[1] = conv2hex(  p & 0x0F);
 			c[2] =  0;
@@ -3814,8 +3890,11 @@ oamPreview_t::oamPreview_t(QWidget *parent)
 	cx = cy = 0;
 
 	boxColor.setRgb( 128, 128, 128 );
+	drawnBoxColor = boxColor.rgba();
 
 	fceuLoadConfigColor("SDL.OAM_LocatorColor", &boxColor  );
+
+	setAttribute( Qt::WA_OpaquePaintEvent );
 }
 //----------------------------------------------------
 oamPreview_t::~oamPreview_t(void)
@@ -3866,25 +3945,79 @@ void oamPreview_t::resizeEvent(QResizeEvent *event)
 	viewHeight = event->size().height();
 }
 //----------------------------------------------------
+void oamPreview_t::refresh(void)
+{
+	int i,j,nt;
+	QColor bgColor(0, 0, 0);
+	struct oamSpriteData_t *spr;
+	QRect box;
+
+	if ( palo != NULL )
+	{
+		int p = palcache[0];
+
+		bgColor.setRed( palo[p].r );
+		bgColor.setGreen( palo[p].g );
+		bgColor.setBlue( palo[p].b );
+	}
+	// Sprites can extend past the 256x240 screen, so the margins stay transparent.
+	QImage next( 264, 256, QImage::Format_ARGB32_Premultiplied );
+	next.fill( Qt::transparent );
+	{
+		QPainter imagePainter( &next );
+		imagePainter.fillRect( 0, 0, 256, 240, bgColor );
+	}
+
+	nt = ( oamPattern.mode8x16 ) ? 2 : 1;
+
+	for (i=63; i>=0; i--)
+	{
+		spr = &oamPattern.sprite[i];
+
+		//printf("Sprite: (%i,%i) -> (%02X,%02X) \n", spr->x, spr->y, spr->x, spr->y );
+
+		// Check if sprite is off screen
+		if ( spr->y >= 0xEF )
+		{
+			continue;
+		}
+
+		for (j=0; j<nt; j++)
+		{
+			blitOamTile( next, spr->x, spr->y + (j*8), *spr, j );
+		}
+		if ( i == selSprite )
+		{
+			box = QRect( spr->x, spr->y, 8, nt*8 );
+		}
+	}
+	if ( (next == image) && (box == drawnBox) && (boxColor.rgba() == drawnBoxColor) )
+	{
+		return;
+	}
+	image.swap( next );
+	drawnBox = box;
+	drawnBoxColor = boxColor.rgba();
+	update();
+}
+//----------------------------------------------------
 void oamPreview_t::paintEvent(QPaintEvent *event)
 {
 	FCEU_PROFILE_FUNC("Sprite Viewer preview paint");
-	int w,h,i,j,xx,yy,nt;
+	int w,h;
 	QPainter painter(this);
-	QColor bgColor(0, 0, 0);
 	QPen pen;
-	char spriteRendered[64];
-	struct oamSpriteData_t *spr;
 
+	(void)event;
 	pen = painter.pen();
 
-	viewWidth  = event->rect().width();
-	viewHeight = event->rect().height();
+	viewWidth  = width();
+	viewHeight = height();
 
 	//printf("Draw: %i,%i\n", viewWidth, viewHeight );
 
 	w = viewWidth  / 256;
-  	h = viewHeight / 240;
+	h = viewHeight / 240;
 
 	if ( w < h )
 	{
@@ -3898,60 +4031,18 @@ void oamPreview_t::paintEvent(QPaintEvent *event)
 	cx = (viewWidth  - (256*w)) / 2;
 	cy = (viewHeight - (240*h)) / 2;
 
-	if ( palo != NULL )
-	{
-		int p = palcache[0];
-
-		bgColor.setRed( palo[p].r );
-		bgColor.setGreen( palo[p].g );
-		bgColor.setBlue( palo[p].b );
-	}
-	// Sprites can extend past the 256x240 screen, so the margins stay transparent.
-	if ( image.size() != QSize(264, 256) )
-	{
-		image = QImage( 264, 256, QImage::Format_ARGB32_Premultiplied );
-	}
-	image.fill( Qt::transparent );
-	{
-		QPainter imagePainter( &image );
-		imagePainter.fillRect( 0, 0, 256, 240, bgColor );
-	}
-
-	nt = ( oamPattern.mode8x16 ) ? 2 : 1;
-
-	for (i=63; i>=0; i--)
-	{
-		spr = &oamPattern.sprite[i];
-
-		spriteRendered[i] = 0;
-		//printf("Sprite: (%i,%i) -> (%02X,%02X) \n", spr->x, spr->y, spr->x, spr->y );
-
-		// Check if sprite is off screen
-		if ( spr->y >= 0xEF )
-		{
-			continue;
-		}
-
-		for (j=0; j<nt; j++)
-		{
-			blitOamTile( image, spr->x, spr->y + (j*8), *spr, j );
-		}
-		spriteRendered[i] = 1;
-	}
+	// Opaque widget: paint the margins, which show through the image's transparent border
+	painter.fillRect( rect(), palette().window() );
 	painter.drawImage( QRect(cx, cy, 264*w, 256*h), image );
 
-	if ( spriteRendered[ selSprite ] )
+	if ( !drawnBox.isNull() )
 	{
-		spr = &oamPattern.sprite[selSprite];
-
 		pen.setWidth( 1 );
-		pen.setColor( boxColor );
+		pen.setColor( QColor::fromRgba( drawnBoxColor ) );
 		painter.setPen( pen );
 
-		yy = (spr->y * h) + cy;
-		xx = (spr->x * w) + cx;
-
-		painter.drawRect( xx, yy, w*8, h*nt*8 );
+		painter.drawRect( (drawnBox.x() * w) + cx, (drawnBox.y() * h) + cy,
+		                  drawnBox.width() * w, drawnBox.height() * h );
 	}
 }
 //----------------------------------------------------

@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <array>
+
 #include <QWidget>
 #include <QImage>
 #include <QDialog>
@@ -346,6 +348,7 @@ class oamPatternView_t : public QWidget
 		bool getHoverFocus(void){ return hover2Focus; };
 		void setGridVisibility(bool val);
 		bool getGridVisibility(void){ return showGrid; };
+		void refresh(void);
 
 		QColor gridColor;
 		QColor selTileColor;
@@ -371,6 +374,11 @@ class oamPatternView_t : public QWidget
 		int    spriteIdx;
 	private:
 		QImage image;
+		bool   drawn = false;
+		int    drawnIdx = -1;
+		bool   drawnGrid = false;
+		QRgb   drawnGridColor = 0;
+		QRgb   drawnSelColor = 0;
 
 	private slots:
 		void openTilePpuViewer(void);
@@ -386,6 +394,7 @@ class oamTileView_t : public QWidget
 		~oamTileView_t(void);
 
 		void setIndex( int val );
+		void refresh(void);
 	protected:
 		void paintEvent(QPaintEvent *event) override;
 		void resizeEvent(QResizeEvent *event) override;
@@ -410,6 +419,7 @@ class oamPaletteView_t : public QWidget
 		~oamPaletteView_t(void);
 
 		void setIndex( int val );
+		void refresh(void);
 	protected:
 		void paintEvent(QPaintEvent *event) override;
 		void resizeEvent(QResizeEvent *event) override;
@@ -422,6 +432,9 @@ class oamPaletteView_t : public QWidget
 		int  viewWidth;
 		int  viewHeight;
 		int  palIdx;
+		bool drawn = false;
+		std::array<int, 4>  palValue;
+		std::array<QRgb, 4> palColor;
 };
 
 class oamPreview_t : public QWidget
@@ -434,6 +447,7 @@ class oamPreview_t : public QWidget
 
 		void setIndex(int val);
 		void setMinScale(int val);
+		void refresh(void);
 
 		QColor  boxColor;
 	protected:
@@ -451,6 +465,8 @@ class oamPreview_t : public QWidget
 		int  cx;
 		int  cy;
 		QImage image;
+		QRect  drawnBox;
+		QRgb   drawnBoxColor;
 };
 
 class spriteViewerDialog_t : public QDialog
