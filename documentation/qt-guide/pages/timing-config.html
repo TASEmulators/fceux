@@ -67,7 +67,14 @@ not saved in the configuration.</p>
 	If no swap arrives for 50 ms (window hidden or vsync disabled) frames are paced by the sleep
 	function until swaps resume. While locked to the display, the emulation rate can differ slightly from the rate
 	the sound is generated for. The sound buffer is kept in range by repeating or dropping an occasional single sample, so the
-	sound stays in step without changing the sound generator.</li>
+	sound stays in step without changing the sound generator.
+	On Windows a separate high priority thread waits for the vertical blank of the display that shows the main
+	window and wakes the emulation thread on each one, instead of using the buffer swaps, because the swap timing
+	is not display paced under the desktop compositor. There the choice is available with every video driver and
+	does not need <em>Enable Vertical Sync</em> for emulation pacing. With the OpenGL or Vulkan driver, the GUI
+	schedules drawing about 4&nbsp;ms before the predicted next vertical blank, leaving time for other events
+	before the draw. Drawing, presentation, or waiting for vertical blank can still block the GUI. The refresh
+	is measured again when the window moves to another display.</li>
 </ul>
 
 <h2 id="overclocking">Overclocking (Old PPU Only)</h2>

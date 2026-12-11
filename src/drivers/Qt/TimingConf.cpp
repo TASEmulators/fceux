@@ -44,6 +44,7 @@
 #include "Qt/config.h"
 #include "Qt/keyscan.h"
 #include "Qt/throttle.h"
+#include "Qt/VsyncMonitor.h"
 #include "Qt/fceuWrapper.h"
 #include "Qt/ConsoleWindow.h"
 #include "Qt/TimingConf.h"
@@ -190,7 +191,7 @@ TimingConfDialog_t::TimingConfDialog_t(QWidget *parent)
 
 	hbox = new QHBoxLayout();
 	timingDevSelBox = new QComboBox();
-	timingDevSelBox->setToolTip(tr("Select how the emulator waits between frame timing deadlines. Timer FD is available only on Linux. Video VSync follows the display refresh of the OpenGL or Vulkan viewer."));
+	timingDevSelBox->setToolTip(tr("Select how the emulator waits between frame timing deadlines. Timer FD is available only on Linux. Video VSync follows the display refresh of the OpenGL or Vulkan viewer; on Windows it follows the display refresh directly with any video driver."));
 	timingDevSelBox->setWhatsThis(tr("This selects the timer mechanism used to wait between frames. Available choices depend on the operating system; Timer FD is Linux-specific."));
 #ifdef WIN32
 	timingDevSelBox->addItem(tr("SDL_Delay"), 0);
@@ -203,7 +204,7 @@ TimingConfDialog_t::TimingConfDialog_t(QWidget *parent)
 #endif
 	timingDevSelBox->addItem(tr("Video VSync"), TIMING_MECH_VSYNC);
 	timingDevSelBox->setItemData(timingDevSelBox->count() - 1,
-		tr("Wait for the video buffer swap of the main window instead of a timer. Requires the OpenGL or Vulkan video driver with Enable Vertical Sync turned on in the video settings; otherwise frames are paced by the sleep timer."),
+		tr("Pace emulation from the display refresh. On Windows this uses a display vblank monitor with any video driver. Elsewhere it requires the OpenGL or Vulkan driver with Enable Vertical Sync turned on. If refresh notifications stop, frames fall back to timer pacing."),
 		Qt::ToolTipRole);
 	timingMechNote = new QLabel();
 	timingMechNote->setWordWrap(true);
@@ -406,7 +407,8 @@ void TimingConfDialog_t::updateVsyncAvailability(void)
 	}
 	g_config->getOption("SDL.VideoVsync", &vsyncOn);
 
-	bool available = driverOk && vsyncOn;
+	// The vblank monitor thread paces frames without the video swaps
+	bool available = vsyncMonitorSupported() || (driverOk && vsyncOn);
 	int idx = timingDevSelBox->findData(TIMING_MECH_VSYNC);
 	auto *model = qobject_cast<QStandardItemModel*>(timingDevSelBox->model());
 

@@ -40,6 +40,7 @@
 #include <QStyleFactory>
 #include "Qt/main.h"
 #include "Qt/throttle.h"
+#include "Qt/VsyncMonitor.h"
 #include "Qt/config.h"
 #include "Qt/dface.h"
 #include "Qt/fceuWrapper.h"
@@ -1368,6 +1369,8 @@ int  fceuWrapperInit( int argc, char *argv[] )
 
 int  fceuWrapperClose( void )
 {
+	vsyncMonitorStop();
+
 	CloseGame();
 
 #ifdef FCEUX_HAS_RETRO_ACHIEVEMENTS

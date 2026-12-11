@@ -41,6 +41,7 @@
 
 #include "Qt/nes_shm.h"
 #include "Qt/throttle.h"
+#include "Qt/VsyncMonitor.h"
 #include "Qt/fceuWrapper.h"
 #include "Qt/ConsoleViewerGL.h"
 #include "Qt/ConsoleTextOverlay.h"
@@ -608,8 +609,26 @@ void  ConsoleViewGL_t::getNormalizedCursorPos( double &x, double &y )
 	//printf("Normalized Cursor (%f,%f) \n", x, y );
 }
 
+bool ConsoleViewGL_t::vblankMonitorPaced(void) const
+{
+	return (getTimingMode() == TIMING_MECH_VSYNC) && vsyncMonitorActive();
+}
+
 void ConsoleViewGL_t::renderFinished(void)
 {
+	if ( vblankMonitorPaced() )
+	{
+		// The vblank monitor thread paces the emulation and the draw was started shortly
+		// before the vblank. Under the desktop compositor the swap can return before the
+		// frame is shown, so wait for that vblank to keep the swap timing on the display.
+		if ( vsyncEnabled )
+		{
+			FCEU_PROFILE_FUNC("Viewer GL wait vblank");
+			vsyncMonitorWaitPresent();
+		}
+		videoBufferSwapMark();
+		return;
+	}
 	videoBufferSwapMark();
 
 	int interval = 14;
@@ -645,14 +664,50 @@ void ConsoleViewGL_t::renderFinished(void)
 
 void ConsoleViewGL_t::queueRedraw(void)
 {
+	FCEU_PROFILE_FUNC("Viewer GL queueRedraw");
+	if ( vblankMonitorPaced() && isVisible() )
+	{
+		// A draw already scheduled for this vblank shows the newest frame
+		if ( drawTimer->isActive() )
+		{
+			return;
+		}
+		// Leave the GUI thread free for other events until shortly before the vblank
+		int delay = vsyncMonitorDrawDelayMs();
+
+		if ( delay > 0 )
+		{
+			drawTimer->start(delay);
+		}
+		else
+		{
+			drawNow();
+		}
+		return;
+	}
 	if (!drawTimer->isActive())
 	{
 		update();
 	}
 }
 
+// update() is delivered by a 5 ms timer on Windows, which adds jitter; paint now
+void ConsoleViewGL_t::drawNow(void)
+{
+	FCEU_PROFILE_FUNC("Viewer GL draw now");
+	injectDrawLoad();
+	vsyncMonitorDrawBegin();
+	repaint();
+}
+
 void ConsoleViewGL_t::onDrawSignal(void)
 {
+	FCEU_PROFILE_FUNC("Viewer GL draw timer");
+	if ( vblankMonitorPaced() && isVisible() )
+	{
+		drawNow();
+		return;
+	}
 	injectDrawLoad();
 	update();
 }

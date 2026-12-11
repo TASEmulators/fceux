@@ -45,6 +45,7 @@
 #include "../../ppu.h"
 #include "../../debug.h"
 #include "../../palette.h"
+#include "../../profiler.h"
 
 #include "Qt/ppuViewer.h"
 #include "Qt/main.h"
@@ -3161,6 +3162,16 @@ spriteViewerDialog_t::~spriteViewerDialog_t(void)
 	g_config->setOption("SDL.OAM_ShowPosHex", showPosHex->isChecked() );
 }
 //----------------------------------------------------
+bool spriteViewerDialog_t::event(QEvent *event)
+{
+	if (event->type() == QEvent::UpdateRequest)
+	{
+		FCEU_PROFILE_FUNC("Sprite Viewer flush");
+		return QDialog::event(event);
+	}
+	return QDialog::event(event);
+}
+//----------------------------------------------------
 void spriteViewerDialog_t::closeEvent(QCloseEvent *event)
 {
 	QSettings settings;
@@ -3204,6 +3215,7 @@ void spriteViewerDialog_t::scanLineChanged(int value)
 //----------------------------------------------------
 void spriteViewerDialog_t::periodicUpdate(void)
 {
+	FCEU_PROFILE_FUNC("Sprite Viewer update");
 	int idx;
 	char stmp[32];
 
@@ -3483,6 +3495,7 @@ void oamPatternView_t::contextMenuEvent(QContextMenuEvent *event)
 //----------------------------------------------------
 void oamPatternView_t::paintEvent(QPaintEvent *event)
 {
+	FCEU_PROFILE_FUNC("Sprite Viewer OAM paint");
 	int i,j,x,y,w,h,xx,yy,ii,jj;
 	QPainter painter(this);
 	QPen pen;
@@ -3629,6 +3642,7 @@ void oamTileView_t::resizeEvent(QResizeEvent *event)
 //----------------------------------------------------
 void oamTileView_t::paintEvent(QPaintEvent *event)
 {
+	FCEU_PROFILE_FUNC("Sprite Viewer tile paint");
 	int j,x,y,w,h,xx,yy;
 	QPainter painter(this);
 	//QPen pen;
@@ -3720,6 +3734,7 @@ void oamPaletteView_t::resizeEvent(QResizeEvent *event)
 //----------------------------------------------------
 void oamPaletteView_t::paintEvent(QPaintEvent *event)
 {
+	FCEU_PROFILE_FUNC("Sprite Viewer palette paint");
 	int x,w,h,xx,yy,p,p2,i,j;
 	QPainter painter(this);
 	QColor color( 0, 0, 0);
@@ -3852,6 +3867,7 @@ void oamPreview_t::resizeEvent(QResizeEvent *event)
 //----------------------------------------------------
 void oamPreview_t::paintEvent(QPaintEvent *event)
 {
+	FCEU_PROFILE_FUNC("Sprite Viewer preview paint");
 	int w,h,i,j,x,y,xx,yy,nt;
 	QPainter painter(this);
 	QColor bgColor(0, 0, 0);

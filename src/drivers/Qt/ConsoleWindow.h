@@ -336,6 +336,7 @@ class  consoleWin_t : public QMainWindow
 		double       refreshRate;
 		unsigned int updateCounter;
 	protected:
+		bool event(QEvent *event) override;
 		void resizeEvent(QResizeEvent *event) override;
 		void closeEvent(QCloseEvent *event) override;
 		void keyPressEvent(QKeyEvent *event) override;

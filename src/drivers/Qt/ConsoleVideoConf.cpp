@@ -695,7 +695,7 @@ void ConsoleVideoConfDialog_t::setupToolTips(void)
 
 	vsync_ena->setToolTip( tr("Wait for the screen refresh before showing each frame, which prevents tearing. "
 		"It can add a little input delay. The OpenGL driver restarts when this changes.\n"
-		"This is required for the Video VSync timing mechanism in the Timing Config; without it that mechanism "
+		"This is required for the Video VSync timing mechanism in the Timing Config, except on Windows; without it that mechanism "
 		"falls back to the sleep timer.") );
 
 	intFrameRateCbx->setToolTip( tr("Run at the nearest whole frame rate, for example 60 Hz instead of 60.0988 Hz. "

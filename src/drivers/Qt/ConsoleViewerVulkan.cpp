@@ -27,6 +27,7 @@
 #include "Qt/fceuWrapper.h"
 #include "Qt/nes_shm.h"
 #include "Qt/throttle.h"
+#include "Qt/VsyncMonitor.h"
 
 extern unsigned int gui_draw_area_width;
 extern unsigned int gui_draw_area_height;
@@ -109,6 +110,7 @@ public:
 
 	void render()
 	{
+		FCEU_PROFILE_FUNC("Viewer Vulkan render");
 		if (!dev || !isExposed() || !pixels || frameWidth <= 0 || frameHeight <= 0 ||
 		    frameWidth > (int)MAX_FRAME_WIDTH || frameHeight > (int)MAX_FRAME_HEIGHT)
 			return;
@@ -117,7 +119,10 @@ public:
 
 		FrameSlot &fs = frames[frameIndex];
 		// Only blocks if the GPU is more than FRAMES_IN_FLIGHT frames behind
-		df->vkWaitForFences(dev, 1, &fs.fence, VK_TRUE, UINT64_MAX);
+		{
+			FCEU_PROFILE_FUNC("Viewer Vulkan wait fence");
+			df->vkWaitForFences(dev, 1, &fs.fence, VK_TRUE, UINT64_MAX);
+		}
 
 		acquireBusy = false;
 		uint32_t index = 0;
@@ -204,13 +209,22 @@ public:
 		present.swapchainCount = 1;
 		present.pSwapchains = &swapchain;
 		present.pImageIndices = &index;
-		res = vkQueuePresentKHR(queue, &present);
+		{
+			FCEU_PROFILE_FUNC("Viewer Vulkan queue present");
+			res = vkQueuePresentKHR(queue, &present);
+		}
 
 		if (res == VK_SUCCESS || res == VK_SUBOPTIMAL_KHR)
 		{
+			// Same as the OpenGL viewer: wait until the compositor shows the frame
+			if (vsync && getTimingMode() == TIMING_MECH_VSYNC && vsyncMonitorActive())
+			{
+				FCEU_PROFILE_FUNC("Viewer Vulkan wait vblank");
+				vsyncMonitorWaitPresent();
+			}
 			videoBufferSwapMark();
 			presented = true;
-			if (vsync)
+			if (vsync && !vsyncMonitorActive())
 				videoVsyncSignalPost();
 			if (nes_shm)
 				nes_shm->render_count++;
@@ -656,6 +670,10 @@ ConsoleViewVulkan_t::ConsoleViewVulkan_t(QWidget *parent)
 	}
 	QWidget::setMinimumSize(256, 224);
 	setFocusPolicy(Qt::StrongFocus);
+	drawTimer = new QTimer(this);
+	drawTimer->setSingleShot(true);
+	drawTimer->setTimerType(Qt::PreciseTimer);
+	connect(drawTimer, &QTimer::timeout, this, &ConsoleViewVulkan_t::renderNow);
 	localBufSize = MAX_FRAME_WIDTH * MAX_FRAME_HEIGHT * sizeof(uint32_t);
 	localBuf = (uint32_t *)malloc(localBufSize);
 	if (localBuf)
@@ -704,6 +722,8 @@ ConsoleViewVulkan_t::~ConsoleViewVulkan_t()
 void ConsoleViewVulkan_t::shutdown(void)
 {
 	shuttingDown = true;
+	if (drawTimer)
+		drawTimer->stop();
 	// Late expose events must not call back into this view or read localBuf
 	if (vulkanWindow)
 	{
@@ -735,6 +755,28 @@ void ConsoleViewVulkan_t::reset(void)
 
 void ConsoleViewVulkan_t::queueRedraw(void)
 {
+	FCEU_PROFILE_FUNC("Viewer Vulkan queue redraw");
+	if (shuttingDown || !vulkanWindow || !localBuf)
+		return;
+	if (getTimingMode() == TIMING_MECH_VSYNC && vsyncMonitorActive())
+	{
+		// A draw already scheduled for this vblank shows the newest frame
+		if (drawTimer->isActive())
+			return;
+		// Leave the GUI thread free for other events until shortly before the vblank
+		int delay = vsyncMonitorDrawDelayMs();
+		if (delay > 0)
+		{
+			drawTimer->start(delay);
+			return;
+		}
+	}
+	renderNow();
+}
+
+void ConsoleViewVulkan_t::renderNow(void)
+{
+	FCEU_PROFILE_FUNC("Viewer Vulkan render now");
 	if (shuttingDown || !vulkanWindow || !localBuf)
 		return;
 	// Apply the test load once per presented frame, not on every acquire retry
@@ -759,19 +801,22 @@ void ConsoleViewVulkan_t::queueRedraw(void)
 	vulkanWindow->aspectY = aspectY;
 	vulkanWindow->linearFilter = linearFilter;
 	vulkanWindow->presented = false;
+	vsyncMonitorDrawBegin();
 	vulkanWindow->render();
 	if (vulkanWindow->acquireBusy && !retryQueued)
 	{
 		retryQueued = true;
-		QTimer::singleShot(1, this, [this]() { retryQueued = false; queueRedraw(); });
+		QTimer::singleShot(1, this, [this]() { retryQueued = false; renderNow(); });
 	}
 	if (vulkanWindow->presented)
 	{
 		drawLoadPending = true;
 	}
 	// The emulation thread may skip swaps to hold the frame rate, so in this mode
-	// keep presenting at the display rate even when no new frame arrived.
-	if (vulkanWindow->presented && vsyncEnabled && getTimingMode() == TIMING_MECH_VSYNC && !presentLoopQueued)
+	// keep presenting at the display rate even when no new frame arrived. Not needed when
+	// the vblank monitor thread paces the emulation.
+	if (vulkanWindow->presented && vsyncEnabled && getTimingMode() == TIMING_MECH_VSYNC &&
+		!vsyncMonitorActive() && !presentLoopQueued)
 	{
 		presentLoopQueued = true;
 		QTimer::singleShot(0, this, [this]() { presentLoopQueued = false; queueRedraw(); });

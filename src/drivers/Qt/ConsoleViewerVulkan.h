@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QColor>
+#include <QTimer>
 #include <QWidget>
 
 #include "Qt/ConsoleViewerInterface.h"
@@ -50,9 +51,11 @@ protected:
 
 private:
 	void calculateViewport(int frameWidth, int frameHeight, int &x, int &y, int &w, int &h);
+	void renderNow(void);
 
 	ConsoleVulkanWindow_t *vulkanWindow;
 	QWidget *windowContainer;
+	QTimer *drawTimer = nullptr;
 	QColor *bgColor;
 	uint32_t *localBuf;
 	uint32_t localBufSize;

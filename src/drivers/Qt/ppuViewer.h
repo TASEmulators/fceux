@@ -464,6 +464,7 @@ class spriteViewerDialog_t : public QDialog
 
 	protected:
 
+		bool event(QEvent *event) override;
 		void closeEvent(QCloseEvent *bar) override;
 	private:
 		QTimer *updateTimer;

@@ -103,6 +103,9 @@ class ConsoleViewGL_t : public QOpenGLWidget, protected QOpenGLFunctions, public
 	uint32_t  *localBuf;
 	uint32_t   localBufSize;
 
+	bool vblankMonitorPaced(void) const;
+	void drawNow(void);
+
 	private slots:
 		void cleanupGL(void);
 		void renderFinished(void);

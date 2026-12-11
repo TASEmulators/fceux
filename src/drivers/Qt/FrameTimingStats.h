@@ -28,6 +28,7 @@ public:
 	~FrameTimingDialog_t(void);
 
 protected:
+	bool event(QEvent *event) override;
 	void closeEvent(QCloseEvent *event) override;
 
 	QTimer *updateTimer;

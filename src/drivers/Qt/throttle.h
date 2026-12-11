@@ -9,7 +9,7 @@ enum
 {
 	TIMING_MECH_SLEEP = 0,   // nanosleep / SDL_Delay
 	TIMING_MECH_TIMERFD = 1, // Linux timerfd
-	TIMING_MECH_VSYNC = 2    // Paced by video buffer swaps in the GUI thread
+	TIMING_MECH_VSYNC = 2    // Paced by video buffer swaps in the GUI thread, or the vblank monitor thread on Windows
 };
 
 // Called from the GUI thread after each vsync paced buffer swap

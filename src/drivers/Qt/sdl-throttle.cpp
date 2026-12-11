@@ -23,6 +23,7 @@
 #include "Qt/sdl.h"
 #include "Qt/NetPlay.h"
 #include "Qt/throttle.h"
+#include "Qt/VsyncMonitor.h"
 #include "utils/timeStamp.h"
 
 #if defined(__linux__) || defined(__APPLE__) || defined(__unix__)
@@ -327,6 +328,15 @@ int setTimingMode( int mode )
 	useVsyncSync = (mode == TIMING_MECH_VSYNC);
 	resetVsyncState();
 	videoVsyncResetRefresh();
+
+	if ( useVsyncSync )
+	{
+		vsyncMonitorStart();
+	}
+	else
+	{
+		vsyncMonitorStop();
+	}
 	return 0;
 }
 

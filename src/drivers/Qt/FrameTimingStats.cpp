@@ -35,9 +35,11 @@
 #include "Qt/config.h"
 #include "Qt/keyscan.h"
 #include "Qt/throttle.h"
+#include "Qt/VsyncMonitor.h"
 #include "Qt/fceuWrapper.h"
 #include "Qt/FrameTimingStats.h"
 #include "Qt/WindowLayoutManager.h"
+#include "../../profiler.h"
 
 //----------------------------------------------------------------------------
 static FrameTimingDialog_t *frameTimingWin = nullptr;
@@ -239,6 +241,21 @@ FrameTimingDialog_t::~FrameTimingDialog_t(void)
 	settings.setValue("frameTimingWindow/geometry", saveGeometry());
 }
 //----------------------------------------------------------------------------
+bool FrameTimingDialog_t::event(QEvent *event)
+{
+	if (event->type() == QEvent::UpdateRequest)
+	{
+		FCEU_PROFILE_FUNC("Frame Timing Dialog Flush");
+		return QDialog::event(event);
+	}
+	if (event->type() == QEvent::LayoutRequest)
+	{
+		FCEU_PROFILE_FUNC("Frame Timing Dialog Layout");
+		return QDialog::event(event);
+	}
+	return QDialog::event(event);
+}
+//----------------------------------------------------------------------------
 void FrameTimingDialog_t::closeEvent(QCloseEvent *event)
 {
 	//printf("Frame Timing Close Window Event\n");
@@ -386,6 +403,7 @@ void FrameTimingDialog_t::updateTimingStats(void)
 //----------------------------------------------------------------------------
 void FrameTimingDialog_t::updatePeriodic(void)
 {
+	FCEU_PROFILE_FUNC("Frame Timing Dialog update");
 	updateTimingStats();
 	updatePacingLabel();
 }
@@ -399,6 +417,10 @@ void FrameTimingDialog_t::updatePacingLabel(void)
 	{
 		case PACING_VSYNC_LOCKED:
 			text = tr("Frame pacing: Video VSync, locked to the display");
+			if ( vsyncMonitorActive() )
+			{
+				text += tr(" vblank");
+			}
 			if ( period > 0.0 )
 			{
 				text += tr(" (%1 Hz)").arg( 1.0 / period, 0, 'f', 3 );
@@ -408,6 +430,12 @@ void FrameTimingDialog_t::updatePacingLabel(void)
 			text = tr("Frame pacing: Video VSync, measuring the display refresh (sleep timer paced)");
 			break;
 		case PACING_VSYNC_NO_SWAPS:
+			if ( vsyncMonitorSupported() )
+			{
+				text = tr("Frame pacing: sleep timer fallback. Video VSync is selected but no display vblanks arrive; "
+					"the display may be asleep or disconnected.");
+				break;
+			}
 			text = tr("Frame pacing: sleep timer fallback. Video VSync is selected but no video swaps arrive; "
 				"it needs the OpenGL or Vulkan driver with Enable Vertical Sync turned on.");
 			break;

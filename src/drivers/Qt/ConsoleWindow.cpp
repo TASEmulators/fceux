@@ -73,6 +73,7 @@
 #include "Qt/dface.h"
 #include "Qt/input.h"
 #include "Qt/throttle.h"
+#include "Qt/VsyncMonitor.h"
 #include "Qt/ColorMenu.h"
 #include "Qt/ConsoleWindow.h"
 #include "Qt/InputConf.h"
@@ -584,6 +585,8 @@ void consoleWin_t::initScreenHandler(void)
 				connect( hdl, SIGNAL(screenChanged(QScreen*)), this, SLOT(winScreenChanged(QScreen*)) );
 				scrHandlerConnected = true;
 
+				vsyncMonitorSetWindow( (void*)hdl->winId() );
+
 				winScreenChanged( hdl->screen() );
 
 				connect( hdl, SIGNAL(activeChanged(void)), this, SLOT(winActiveChanged(void)) );
@@ -883,6 +886,18 @@ void consoleWin_t::QueueErrorMsgWindow( const char *msg )
 	errorMsg.append( msg );
 	errorMsg.append("\n");
 	errorMsgValid = true;
+}
+
+bool consoleWin_t::event(QEvent *event)
+{
+	if (event->type() == QEvent::UpdateRequest)
+	{
+		// Repaints and flushes the window's backing store, which composites the
+		// viewport and presents (swaps) the whole window
+		FCEU_PROFILE_FUNC("Window Backing Store Flush");
+		return QMainWindow::event(event);
+	}
+	return QMainWindow::event(event);
 }
 
 void consoleWin_t::closeEvent(QCloseEvent *event)
@@ -5817,6 +5832,7 @@ void consoleWin_t::updatePeriodic(void)
 	// Prevent recursion as processEvents function can double back on us
 	if ( !eventProcessingInProg )
 	{
+		FCEU_PROFILE_FUNC("updatePeriodic processEvents");
 		eventProcessingInProg = true;
 		// Process all events before attempting to render viewport
 		QCoreApplication::processEvents();
@@ -5824,7 +5840,10 @@ void consoleWin_t::updatePeriodic(void)
 	}
 
 	// Update Input Devices
-	FCEUD_UpdateInput();
+	{
+		FCEU_PROFILE_FUNC("updatePeriodic UpdateInput");
+		FCEUD_UpdateInput();
+	}
 	
 	// RePaint Game Viewport
 	transferVideoBuffer(true);
