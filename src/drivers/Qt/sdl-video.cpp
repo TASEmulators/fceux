@@ -404,14 +404,14 @@ void LockConsole(){}
 ///Currently unimplemented.
 void UnlockConsole(){}
 
-static void vsync_test(void)
+// The core calls the blit twice per emulated frame, once for the AVI buffer and
+// once for the display buffer. Pattern state only advances for the display buffer
+// so both buffers show the same frame and the patterns move once per frame.
+static void vsync_test(uint32_t *pixbuf, bool advance, int step)
 {
 	int i, j, k, l;
 	int cycleLen, halfCycleLen;
 	static int ofs = 0;
-	uint32_t *pixbuf;
-
-	pixbuf = nes_shm->pixbuf[nes_shm->pixBufIdx];
 
 	cycleLen = nes_shm->video.ncol / 4;
 
@@ -434,7 +434,54 @@ static void vsync_test(void)
 			}
 		}
 	}
-	ofs = (ofs + 1) % nes_shm->video.ncol;
+	if ( advance )
+	{
+		ofs = (ofs + step) % nes_shm->video.ncol;
+	}
+}
+
+// Horizontal bands moving down, for judder in vertical motion
+static void vsync_test_horizontal(uint32_t *pixbuf, bool advance, int step)
+{
+	int i, j, k, l;
+	int cycleLen, halfCycleLen;
+	static int ofs = 0;
+
+	cycleLen = nes_shm->video.nrow / 4;
+
+	halfCycleLen = cycleLen / 2;
+
+	k=0;
+	for (j=0; j<nes_shm->video.nrow; j++)
+	{
+		l = ((j+ofs) % cycleLen);
+
+		for (i=0; i<nes_shm->video.ncol; i++)
+		{
+			pixbuf[k] = (l < halfCycleLen) ? 0xFFFFFFFF : 0x00000000; k++;
+		}
+	}
+	if ( advance )
+	{
+		ofs = (ofs + step) % nes_shm->video.nrow;
+	}
+}
+
+// Whole screen alternates black and white every emulated frame. A repeated
+// or dropped frame breaks the alternation and shows as a visible flash or hold.
+static void vsync_test_flicker(uint32_t *pixbuf, bool advance)
+{
+	static bool white = false;
+	size_t numPixels = (size_t)nes_shm->video.ncol * nes_shm->video.nrow;
+
+	for (size_t i=0; i<numPixels; i++)
+	{
+		pixbuf[i] = white ? 0xFFFFFFFF : 0xFF000000;
+	}
+	if ( advance )
+	{
+		white = !white;
+	}
 }
 
 static void
@@ -485,10 +532,22 @@ doBlitScreen(uint8_t *XBuf, uint8_t *dest)
 
 	if ( nes_shm->video.test )
 	{
+		bool advance = (dest != (uint8_t*)nes_shm->avibuf);
+		uint32_t *pixbuf = (uint32_t*)dest;
+
 		switch ( nes_shm->video.test )
 		{
 			case 1:
-				vsync_test();
+				vsync_test(pixbuf, advance, 1);
+			break;
+			case 2:
+				vsync_test(pixbuf, advance, 4);
+			break;
+			case 3:
+				vsync_test_horizontal(pixbuf, advance, 4);
+			break;
+			case 4:
+				vsync_test_flicker(pixbuf, advance);
 			break;
 			default:
 				// Unknown Test Pattern

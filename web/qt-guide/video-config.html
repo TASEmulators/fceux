@@ -244,8 +244,19 @@ half second.</p>
 </table>
 
 <h2 id="test-pattern">Test Pattern</h2>
-<p><strong>Test Pattern</strong> replaces the game image with <strong>Tearing Test</strong>, a pattern for
-checking screen tearing, or shows the game (<strong>None</strong>). It does not change vertical sync.</p>
+<p><strong>Test Pattern</strong> replaces the game image with a pattern for checking screen tearing and frame
+pacing, or shows the game (<strong>None</strong>). It does not change vertical sync. The patterns advance once
+per emulated frame:</p>
+<ul>
+	<li><strong>Tearing Test</strong>: vertical bars moving sideways by 1 pixel per frame. Tearing shows as a
+	split in the bars and uneven frame pacing as judder.</li>
+	<li><strong>Tearing Test (4 px per frame)</strong>: the same pattern moving faster, which makes judder easier to see.</li>
+	<li><strong>Horizontal Bars (4 px per frame)</strong>: bands moving down, for judder in vertical motion.</li>
+	<li><strong>Frame Flicker</strong>: the whole screen alternates between black and white every frame. With steady
+	pacing it looks solid gray. A repeated or dropped frame shows as a flash or a hold. Do not use it if flashing
+	images are a problem for you.</li>
+</ul>
+<p>The <a href="frame-timing.html">Frame Timing</a> window counts repeated and dropped frames for the same purpose.</p>
 
 		<div class="pager">
 <a rel="prev" href="sound-config.html">&larr; Sound Config</a>

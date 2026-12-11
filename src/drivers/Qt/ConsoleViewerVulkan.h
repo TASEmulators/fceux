@@ -72,4 +72,6 @@ private:
 	unsigned int mouseButtonMask;
 	bool shuttingDown;
 	bool retryQueued = false;
+	bool presentLoopQueued = false;
+	bool drawLoadPending = true;
 };

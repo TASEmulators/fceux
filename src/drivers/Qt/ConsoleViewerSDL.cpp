@@ -828,4 +828,5 @@ void ConsoleViewSDL_t::render(void)
 	drawTimer->start();
 
 	nes_shm->render_count++;
+	videoFramePresentMark();
 }

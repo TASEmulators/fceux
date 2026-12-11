@@ -106,6 +106,8 @@ FrameTimingDialog_t::FrameTimingDialog_t(QWidget *parent)
 	frameTimeWorkPct = new QTreeWidgetItem();
 	frameTimeIdlePct = new QTreeWidgetItem();
 	frameLateCount = new QTreeWidgetItem();
+	frameRepeatCount = new QTreeWidgetItem();
+	frameDropCount = new QTreeWidgetItem();
 	videoTimeAbs = new QTreeWidgetItem();
 	emuSignalDelay = new QTreeWidgetItem();
 
@@ -118,6 +120,8 @@ FrameTimingDialog_t::FrameTimingDialog_t(QWidget *parent)
 	tree->addTopLevelItem(videoTimeAbs);
 	tree->addTopLevelItem(emuSignalDelay);
 	tree->addTopLevelItem(frameLateCount);
+	tree->addTopLevelItem(frameRepeatCount);
+	tree->addTopLevelItem(frameDropCount);
 
 	frameTimeAbs->setFlags(Qt::ItemIsEnabled | Qt::ItemNeverHasChildren);
 	frameTimeDel->setFlags(Qt::ItemIsEnabled | Qt::ItemNeverHasChildren);
@@ -129,6 +133,8 @@ FrameTimingDialog_t::FrameTimingDialog_t(QWidget *parent)
 	frameTimeWorkPct->setText(0, tr("Frame Work %"));
 	frameTimeIdlePct->setText(0, tr("Frame Idle %"));
 	frameLateCount->setText(0, tr("Frame Late Count"));
+	frameRepeatCount->setText(0, tr("Frames Repeated"));
+	frameDropCount->setText(0, tr("Frames Dropped"));
 	emuSignalDelay->setText(0, tr("EMU Signal Delay ms"));
 	videoTimeAbs->setText(0, tr("Video Period ms"));
 
@@ -139,6 +145,8 @@ FrameTimingDialog_t::FrameTimingDialog_t(QWidget *parent)
 	frameTimeWorkPct->setTextAlignment(0, Qt::AlignLeft);
 	frameTimeIdlePct->setTextAlignment(0, Qt::AlignLeft);
 	frameLateCount->setTextAlignment(0, Qt::AlignLeft);
+	frameRepeatCount->setTextAlignment(0, Qt::AlignLeft);
+	frameDropCount->setTextAlignment(0, Qt::AlignLeft);
 	videoTimeAbs->setTextAlignment(0, Qt::AlignLeft);
 	emuSignalDelay->setTextAlignment(0, Qt::AlignLeft);
 
@@ -151,6 +159,8 @@ FrameTimingDialog_t::FrameTimingDialog_t(QWidget *parent)
 		frameTimeWorkPct->setTextAlignment(i + 1, Qt::AlignCenter);
 		frameTimeIdlePct->setTextAlignment(i + 1, Qt::AlignCenter);
 		frameLateCount->setTextAlignment(i + 1, Qt::AlignCenter);
+		frameRepeatCount->setTextAlignment(i + 1, Qt::AlignCenter);
+		frameDropCount->setTextAlignment(i + 1, Qt::AlignCenter);
 		videoTimeAbs->setTextAlignment(i + 1, Qt::AlignCenter);
 		emuSignalDelay->setTextAlignment(i + 1, Qt::AlignCenter);
 	}
@@ -170,6 +180,14 @@ FrameTimingDialog_t::FrameTimingDialog_t(QWidget *parent)
 	connect(resetBtn, SIGNAL(clicked(void)), this, SLOT(resetTimingClicked(void)));
 
 	mainLayout->addLayout(hbox);
+
+	pacingLabel = new QLabel();
+	pacingLabel->setWordWrap(true);
+	mainLayout->addWidget(pacingLabel);
+	patternLabel = new QLabel();
+	patternLabel->setWordWrap(true);
+	patternLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+	mainLayout->addWidget(patternLabel);
 	mainLayout->addWidget(statFrame);
 
 	closeButton = new QPushButton( tr("Close") );
@@ -184,6 +202,7 @@ FrameTimingDialog_t::FrameTimingDialog_t(QWidget *parent)
 	setLayout(mainLayout);
 
 	updateTimingStats();
+	updatePacingLabel();
 
 	updateTimer = new QTimer(this);
 
@@ -351,6 +370,15 @@ void FrameTimingDialog_t::updateTimingStats(void)
 	frameLateCount->setText(1, QStringLiteral("0"));
 	frameLateCount->setText(2, tr(stmp));
 
+	// Presentation counts, only the Current column is used
+	snprintf(stmp, sizeof(stmp), "%u", stats.repeatCount);
+	frameRepeatCount->setText(1, QStringLiteral("-"));
+	frameRepeatCount->setText(2, tr(stmp));
+
+	snprintf(stmp, sizeof(stmp), "%u", stats.dropCount);
+	frameDropCount->setText(1, QStringLiteral("0"));
+	frameDropCount->setText(2, tr(stmp));
+
 	statFrame->setEnabled(stats.enabled);
 
 	tree->viewport()->update();
@@ -359,6 +387,40 @@ void FrameTimingDialog_t::updateTimingStats(void)
 void FrameTimingDialog_t::updatePeriodic(void)
 {
 	updateTimingStats();
+	updatePacingLabel();
+}
+//----------------------------------------------------------------------------
+void FrameTimingDialog_t::updatePacingLabel(void)
+{
+	QString text;
+	double period = videoVsyncRefreshPeriod();
+
+	switch ( getFramePacingState() )
+	{
+		case PACING_VSYNC_LOCKED:
+			text = tr("Frame pacing: Video VSync, locked to the display");
+			if ( period > 0.0 )
+			{
+				text += tr(" (%1 Hz)").arg( 1.0 / period, 0, 'f', 3 );
+			}
+			break;
+		case PACING_VSYNC_MEASURING:
+			text = tr("Frame pacing: Video VSync, measuring the display refresh (sleep timer paced)");
+			break;
+		case PACING_VSYNC_NO_SWAPS:
+			text = tr("Frame pacing: sleep timer fallback. Video VSync is selected but no video swaps arrive; "
+				"it needs the OpenGL or Vulkan driver with Enable Vertical Sync turned on.");
+			break;
+		default:
+			text = tr("Frame pacing: sleep timer");
+			break;
+	}
+	pacingLabel->setText(text);
+
+	char pattern[64];
+
+	getFramePresentPattern(pattern, sizeof(pattern));
+	patternLabel->setText(tr("Presented frames, newest last (N new, R repeated, D after dropped): %1").arg(pattern));
 }
 //----------------------------------------------------------------------------
 void FrameTimingDialog_t::timingEnableChanged(bool state)

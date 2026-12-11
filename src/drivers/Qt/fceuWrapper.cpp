@@ -1801,6 +1801,7 @@ int  fceuWrapperUpdate( void )
 		const unsigned int cycleCountBefore = emulatorCycleCount;
 #endif
 		DoFun(frameskip, periodic_saves);
+		injectEmuLoad();
 #ifdef __FCEU_TEST_SERVER_ENABLE__
 		// DoFun increments emulatorCycleCount only when it emulates a frame.
 		if (testMode && emulatorCycleCount != cycleCountBefore)

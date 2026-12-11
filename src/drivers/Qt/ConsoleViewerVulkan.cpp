@@ -75,6 +75,7 @@ public:
 	bool linearFilter = false;
 	bool vsync = true;
 	bool acquireBusy = false;
+	bool presented = false;
 	unsigned int mouseButtonMask = 0;
 	std::function<void()> exposedCallback;
 
@@ -208,8 +209,12 @@ public:
 		if (res == VK_SUCCESS || res == VK_SUBOPTIMAL_KHR)
 		{
 			videoBufferSwapMark();
+			presented = true;
+			if (vsync)
+				videoVsyncSignalPost();
 			if (nes_shm)
 				nes_shm->render_count++;
+			videoFramePresentMark();
 		}
 		if (res == VK_ERROR_OUT_OF_DATE_KHR || res == VK_SUBOPTIMAL_KHR)
 			swapchainDirty = true;
@@ -732,6 +737,12 @@ void ConsoleViewVulkan_t::queueRedraw(void)
 {
 	if (shuttingDown || !vulkanWindow || !localBuf)
 		return;
+	// Apply the test load once per presented frame, not on every acquire retry
+	if (drawLoadPending)
+	{
+		drawLoadPending = false;
+		injectDrawLoad();
+	}
 	int frameWidth = GL_NES_WIDTH;
 	int frameHeight = GL_NES_HEIGHT;
 	if (nes_shm && nes_shm->video.ncol > 0 && nes_shm->video.nrow > 0)
@@ -747,11 +758,23 @@ void ConsoleViewVulkan_t::queueRedraw(void)
 	vulkanWindow->aspectX = aspectX;
 	vulkanWindow->aspectY = aspectY;
 	vulkanWindow->linearFilter = linearFilter;
+	vulkanWindow->presented = false;
 	vulkanWindow->render();
 	if (vulkanWindow->acquireBusy && !retryQueued)
 	{
 		retryQueued = true;
 		QTimer::singleShot(1, this, [this]() { retryQueued = false; queueRedraw(); });
+	}
+	if (vulkanWindow->presented)
+	{
+		drawLoadPending = true;
+	}
+	// The emulation thread may skip swaps to hold the frame rate, so in this mode
+	// keep presenting at the display rate even when no new frame arrived.
+	if (vulkanWindow->presented && vsyncEnabled && getTimingMode() == TIMING_MECH_VSYNC && !presentLoopQueued)
+	{
+		presentLoopQueued = true;
+		QTimer::singleShot(0, this, [this]() { presentLoopQueued = false; queueRedraw(); });
 	}
 }
 

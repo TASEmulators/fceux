@@ -39,14 +39,19 @@ protected:
 	QTreeWidgetItem *frameTimeIdle;
 	QTreeWidgetItem *frameTimeIdlePct;
 	QTreeWidgetItem *frameLateCount;
+	QTreeWidgetItem *frameRepeatCount;
+	QTreeWidgetItem *frameDropCount;
 	QTreeWidgetItem *videoTimeAbs;
 	QTreeWidgetItem *emuSignalDelay;
 	QGroupBox *statFrame;
+	QLabel *pacingLabel;
+	QLabel *patternLabel;
 
 	QTreeWidget *tree;
 
 private:
 	void updateTimingStats(void);
+	void updatePacingLabel(void);
 
 public slots:
 	void closeWindow(void);

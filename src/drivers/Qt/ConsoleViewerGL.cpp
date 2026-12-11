@@ -175,7 +175,9 @@ void ConsoleViewGL_t::screenChanged( QScreen *screen )
 
 	buildTextures();
 
-	//printf("GL Ratio: %f  %ix%i\n", screen->devicePixelRatio(), w, h );
+	// The refresh period is measured per screen
+	videoVsyncResetRefresh();
+
 }
 
 int ConsoleViewGL_t::init( void )
@@ -413,6 +415,9 @@ void ConsoleViewGL_t::cleanupGL(void)
 void ConsoleViewGL_t::resizeGL(int w, int h)
 {
 	FCEU_PROFILE_FUNC("Viewer GL resizeGL");
+	// The framebuffer is sized with the widget's own ratio, which can be set before
+	// the screen change notification arrives
+	devPixRatio = (float)devicePixelRatioF();
 	w = (int)( devPixRatio * w );
 	h = (int)( devPixRatio * h );
 	//printf("GL Resize: %i x %i \n", w, h );
@@ -607,8 +612,35 @@ void ConsoleViewGL_t::renderFinished(void)
 {
 	videoBufferSwapMark();
 
+	int interval = 14;
+
+	// Swaps are only display paced when vsync is enabled
+	if ( vsyncEnabled )
+	{
+		videoVsyncSignalPost();
+
+		if ( getTimingMode() == TIMING_MECH_VSYNC )
+		{
+			// Start the next draw shortly before the predicted vblank so the swap
+			// blocks the GUI thread only briefly. Draw immediately while the
+			// refresh period is unknown so every swap lands on its own vblank.
+			double period = videoVsyncRefreshPeriod();
+
+			if ( period > 0.0 )
+			{
+				double margin = (period * 0.5 < 0.004) ? (period * 0.5) : 0.004;
+
+				interval = (int)( (period - margin) * 1000.0 );
+			}
+			else
+			{
+				interval = 0;
+			}
+		}
+	}
+
 	// Schedule draw timing inline with vsync
-	drawTimer->start();
+	drawTimer->start(interval);
 }
 
 void ConsoleViewGL_t::queueRedraw(void)
@@ -621,6 +653,7 @@ void ConsoleViewGL_t::queueRedraw(void)
 
 void ConsoleViewGL_t::onDrawSignal(void)
 {
+	injectDrawLoad();
 	update();
 }
 
@@ -731,6 +764,14 @@ void ConsoleViewGL_t::drawTextOverlay(void)
 void ConsoleViewGL_t::paintGL(void)
 {
 	FCEU_PROFILE_FUNC("Viewer GL paintGL");
+
+	// The pixel ratio can change after the last resize (window placed on a screen, scale change),
+	// so size the view from the widget as it is now so that the picture is centered in the framebuffer.
+	devPixRatio = (float)devicePixelRatioF();
+	view_width  = (int)( devPixRatio * width()  );
+	view_height = (int)( devPixRatio * height() );
+	gui_draw_area_width  = view_width;
+	gui_draw_area_height = view_height;
 	int texture_width  = nes_shm->video.ncol;
 	int texture_height = nes_shm->video.nrow;
 	int l=0, r=texture_width;
@@ -756,20 +797,26 @@ void ConsoleViewGL_t::paintGL(void)
 		}
 	}
 
+	// xscale and yscale are in device independent pixels, like the widget and window
+	// sizes that the window sizing code and the config derive from them. The
+	// viewport and view size are in device pixels.
 	if ( autoScaleEna )
 	{
-		xscale = xscaleTmp;
-		yscale = yscaleTmp;
+		xscale = xscaleTmp / devPixRatio;
+		yscale = yscaleTmp / devPixRatio;
 	}
 	else
 	{
-		if ( xscaleTmp > xscale )
+		const float xscaleMax = (float)(xscale * devPixRatio);
+		const float yscaleMax = (float)(yscale * devPixRatio);
+
+		if ( xscaleTmp > xscaleMax )
 		{
-			xscaleTmp = xscale;
+			xscaleTmp = xscaleMax;
 		}
-		if ( yscaleTmp > yscale )
+		if ( yscaleTmp > yscaleMax )
 		{
-			yscaleTmp = yscale;
+			yscaleTmp = yscaleMax;
 		}
 	}
 
@@ -899,5 +946,6 @@ void ConsoleViewGL_t::paintGL(void)
 	drawTextOverlay();
 
 	nes_shm->render_count++;
+	videoFramePresentMark();
 	 //printf("Paint GL!\n");
 }

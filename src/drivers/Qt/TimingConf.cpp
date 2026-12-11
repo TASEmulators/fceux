@@ -35,6 +35,7 @@
 #include <SDL.h>
 #include <QHeaderView>
 #include <QCloseEvent>
+#include <QStandardItemModel>
 
 #include "fceu.h"
 #include "Qt/main.h"
@@ -189,7 +190,7 @@ TimingConfDialog_t::TimingConfDialog_t(QWidget *parent)
 
 	hbox = new QHBoxLayout();
 	timingDevSelBox = new QComboBox();
-	timingDevSelBox->setToolTip(tr("Select how the emulator waits between frame timing deadlines. Timer FD is available only on Linux."));
+	timingDevSelBox->setToolTip(tr("Select how the emulator waits between frame timing deadlines. Timer FD is available only on Linux. Video VSync follows the display refresh of the OpenGL or Vulkan viewer."));
 	timingDevSelBox->setWhatsThis(tr("This selects the timer mechanism used to wait between frames. Available choices depend on the operating system; Timer FD is Linux-specific."));
 #ifdef WIN32
 	timingDevSelBox->addItem(tr("SDL_Delay"), 0);
@@ -198,12 +199,20 @@ TimingConfDialog_t::TimingConfDialog_t(QWidget *parent)
 #endif
 
 #ifdef __linux__
-	timingDevSelBox->addItem(tr("Timer FD"), 1);
+	timingDevSelBox->addItem(tr("Timer FD"), TIMING_MECH_TIMERFD);
 #endif
+	timingDevSelBox->addItem(tr("Video VSync"), TIMING_MECH_VSYNC);
+	timingDevSelBox->setItemData(timingDevSelBox->count() - 1,
+		tr("Wait for the video buffer swap of the main window instead of a timer. Requires the OpenGL or Vulkan video driver with Enable Vertical Sync turned on in the video settings; otherwise frames are paced by the sleep timer."),
+		Qt::ToolTipRole);
+	timingMechNote = new QLabel();
+	timingMechNote->setWordWrap(true);
+	timingMechNote->setVisible(false);
 	hbox->addWidget(new QLabel(tr("Timing Mechanism:")));
 	hbox->addWidget(timingDevSelBox);
 	mainLayout->addLayout(hbox);
-
+	mainLayout->addWidget(timingMechNote);
+	updateVsyncAvailability();
 	vbox = new QVBoxLayout();
 	grid = new QGridLayout();
 	ppuOverClockBox = new QGroupBox( tr("Overclocking (Old PPU Only)") );
@@ -238,6 +247,55 @@ TimingConfDialog_t::TimingConfDialog_t(QWidget *parent)
 	grid->addWidget( vblankScanlinesBox, 1, 1 );
 	vbox->addWidget( no7bitSamples );
 
+	vbox = new QVBoxLayout();
+	grid = new QGridLayout();
+	loadInjectBox = new QGroupBox( tr("Load Injection (Testing)") );
+	loadInjectBox->setToolTip(tr("Add an artificial delay to test how the timing mechanism handles late frames. Not saved; load injection is off when FCEUX starts."));
+	loadInjectBox->setCheckable(true);
+	loadInjectBox->setChecked(false);
+	loadInjectBox->setLayout(vbox);
+	vbox->addLayout(grid);
+	mainLayout->addWidget( loadInjectBox );
+
+	emuLoadMsBox    = new QDoubleSpinBox();
+	emuLoadEveryBox = new QSpinBox();
+	drawLoadMsBox    = new QDoubleSpinBox();
+	drawLoadEveryBox = new QSpinBox();
+
+	emuLoadMsBox->setRange(0.0, 50.0);
+	drawLoadMsBox->setRange(0.0, 50.0);
+	emuLoadMsBox->setSingleStep(0.5);
+	drawLoadMsBox->setSingleStep(0.5);
+	emuLoadMsBox->setSuffix(tr(" ms"));
+	drawLoadMsBox->setSuffix(tr(" ms"));
+	emuLoadEveryBox->setRange(1, 600);
+	drawLoadEveryBox->setRange(1, 600);
+
+	emuLoadMsBox->setToolTip(tr("Busy wait added to the emulation thread after emulating a frame, as if the frame took longer to emulate."));
+	emuLoadEveryBox->setToolTip(tr("Apply the emulation delay on every Nth frame. 1 applies it to every frame."));
+	drawLoadMsBox->setToolTip(tr("Busy wait added to the GUI thread when it starts drawing a frame. Delays beyond the margin before the next vertical blank miss a refresh."));
+	drawLoadEveryBox->setToolTip(tr("Apply the draw delay on every Nth draw. 1 applies it to every draw."));
+
+	{
+		loadInjection_t load;
+
+		getLoadInjection(load);
+
+		loadInjectBox->setChecked(load.enabled);
+		emuLoadMsBox->setValue(load.emuDelayMs);
+		emuLoadEveryBox->setValue(load.emuEveryN);
+		drawLoadMsBox->setValue(load.drawDelayMs);
+		drawLoadEveryBox->setValue(load.drawEveryN);
+	}
+
+	grid->addWidget( new QLabel( tr("Emulation delay") ), 0, 0 );
+	grid->addWidget( emuLoadMsBox, 0, 1 );
+	grid->addWidget( new QLabel( tr("every N frames") ), 0, 2 );
+	grid->addWidget( emuLoadEveryBox, 0, 3 );
+	grid->addWidget( new QLabel( tr("Draw delay") ), 1, 0 );
+	grid->addWidget( drawLoadMsBox, 1, 1 );
+	grid->addWidget( new QLabel( tr("every N draws") ), 1, 2 );
+	grid->addWidget( drawLoadEveryBox, 1, 3 );
 	closeButton = new QPushButton( tr("Close") );
 	closeButton->setIcon(style()->standardIcon(QStyle::SP_DialogCloseButton));
 	connect(closeButton, SIGNAL(clicked(void)), this, SLOT(closeWindow(void)));
@@ -278,6 +336,11 @@ TimingConfDialog_t::TimingConfDialog_t(QWidget *parent)
 	connect( postRenderBox     , SIGNAL(valueChanged(int)), this, SLOT(postRenderChanged(int)));
 	connect( vblankScanlinesBox, SIGNAL(valueChanged(int)), this, SLOT(vblankScanlinesChanged(int)));
 	connect( no7bitSamples     , SIGNAL(toggled(bool)), this, SLOT(no7bitChanged(bool)));
+	connect( loadInjectBox     , SIGNAL(toggled(bool))       , this, SLOT(loadInjectionChanged()));
+	connect( emuLoadMsBox      , SIGNAL(valueChanged(double)), this, SLOT(loadInjectionChanged()));
+	connect( emuLoadEveryBox   , SIGNAL(valueChanged(int))   , this, SLOT(loadInjectionChanged()));
+	connect( drawLoadMsBox     , SIGNAL(valueChanged(double)), this, SLOT(loadInjectionChanged()));
+	connect( drawLoadEveryBox  , SIGNAL(valueChanged(int))   , this, SLOT(loadInjectionChanged()));
 
 	updateTimer  = new QTimer( this );
 
@@ -308,10 +371,69 @@ void TimingConfDialog_t::closeWindow(void)
 	deleteLater();
 }
 //----------------------------------------------------------------------------
+void TimingConfDialog_t::loadInjectionChanged(void)
+{
+	loadInjection_t load;
+
+	load.enabled     = loadInjectBox->isChecked();
+	load.emuDelayMs  = emuLoadMsBox->value();
+	load.emuEveryN   = emuLoadEveryBox->value();
+	load.drawDelayMs = drawLoadMsBox->value();
+	load.drawEveryN  = drawLoadEveryBox->value();
+
+	FCEU_WRAPPER_SCOPED_LOCK();
+
+	setLoadInjection(load);
+}
+//----------------------------------------------------------------------------
 void TimingConfDialog_t::periodicUpdate(void)
 {
 	updateOverclocking();
+	updateVsyncAvailability();
+}
+//----------------------------------------------------------------------------
+void TimingConfDialog_t::updateVsyncAvailability(void)
+{
+	bool driverOk = false;
+	bool vsyncOn = false;
 
+	if (consoleWindow && consoleWindow->viewport_Interface)
+	{
+		int driver = consoleWindow->viewport_Interface->driver();
+
+		driverOk = (driver == ConsoleViewerBase::VIDEO_DRIVER_OPENGL) ||
+			(driver == ConsoleViewerBase::VIDEO_DRIVER_VULKAN);
+	}
+	g_config->getOption("SDL.VideoVsync", &vsyncOn);
+
+	bool available = driverOk && vsyncOn;
+	int idx = timingDevSelBox->findData(TIMING_MECH_VSYNC);
+	auto *model = qobject_cast<QStandardItemModel*>(timingDevSelBox->model());
+
+	if (idx >= 0 && model)
+	{
+		model->item(idx)->setEnabled(available);
+	}
+
+	// The mode can stay selected from a saved configuration; explain why it is not in effect
+	if (getTimingMode() == TIMING_MECH_VSYNC && !available)
+	{
+		if (!driverOk)
+		{
+			timingMechNote->setText(tr("Video VSync is not in effect: it requires the OpenGL or Vulkan video driver. "
+				"Frames are paced by the sleep timer instead."));
+		}
+		else
+		{
+			timingMechNote->setText(tr("Video VSync is not in effect: it requires Enable Vertical Sync in the video settings. "
+				"Frames are paced by the sleep timer instead."));
+		}
+		timingMechNote->setVisible(true);
+	}
+	else
+	{
+		timingMechNote->setVisible(false);
+	}
 }
 //----------------------------------------------------------------------------
 void TimingConfDialog_t::emuSchedCtlChange(bool state)

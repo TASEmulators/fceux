@@ -285,6 +285,9 @@ ConsoleVideoConfDialog_t::ConsoleVideoConfDialog_t(QWidget *parent)
 
 	videoTest->addItem( tr("None")         , 0 );
 	videoTest->addItem( tr("Tearing Test"), 1 );
+	videoTest->addItem( tr("Tearing Test (4 px per frame)"), 2 );
+	videoTest->addItem( tr("Horizontal Bars (4 px per frame)"), 3 );
+	videoTest->addItem( tr("Frame Flicker"), 4 );
 
 	videoTest->setCurrentIndex( nes_shm->video.test );
 
@@ -691,7 +694,9 @@ void ConsoleVideoConfDialog_t::setupToolTips(void)
 		"Note: frame skipping is not compiled into this build, so this option currently has no effect.") );
 
 	vsync_ena->setToolTip( tr("Wait for the screen refresh before showing each frame, which prevents tearing. "
-		"It can add a little input delay. The OpenGL driver restarts when this changes.") );
+		"It can add a little input delay. The OpenGL driver restarts when this changes.\n"
+		"This is required for the Video VSync timing mechanism in the Timing Config; without it that mechanism "
+		"falls back to the sleep timer.") );
 
 	intFrameRateCbx->setToolTip( tr("Run at the nearest whole frame rate, for example 60 Hz instead of 60.0988 Hz. "
 		"This can match a 60 Hz screen more smoothly with vertical sync. The sound is restarted when this changes.") );
@@ -739,7 +744,11 @@ void ConsoleVideoConfDialog_t::setupToolTips(void)
 
 	inputDisplaySel->setToolTip( tr("Which controllers to show the pressed buttons of, drawn near the bottom of the game image.") );
 
-	videoTest->setToolTip(tr("Show the game or a test pattern for checking screen tearing. This does not enable or disable vertical sync."));
+	videoTest->setToolTip(tr("Show the game or a test pattern for checking screen tearing and frame pacing. This does not enable or disable vertical sync.\n"
+		"Tearing Test: vertical bars moving sideways, shows tearing and judder.\n"
+		"Horizontal Bars: bands moving down, shows judder in vertical motion.\n"
+		"Frame Flicker: the screen alternates black and white every frame. At steady pacing it looks solid gray; "
+		"a repeated or dropped frame shows as a flash or hold."));
 
 	// Drawing area
 	ntsc_start->setToolTip( tr("The first scanline of the picture that is shown for NTSC. The picture has 240 lines, numbered 0 to 239.") );

@@ -15,6 +15,7 @@
 #include <QFrame>
 #include <QGroupBox>
 #include <QSpinBox>
+#include <QDoubleSpinBox>
 #include <QTreeView>
 #include <QTreeWidget>
 
@@ -48,10 +49,16 @@ protected:
 	QLabel *guiSchedNiceLabel;
 #endif
 	QComboBox *timingDevSelBox;
+	QLabel *timingMechNote;
 
 	QGroupBox *ppuOverClockBox;
 	QSpinBox  *postRenderBox;
 	QSpinBox  *vblankScanlinesBox;
+	QGroupBox *loadInjectBox;
+	QDoubleSpinBox *emuLoadMsBox;
+	QSpinBox  *emuLoadEveryBox;
+	QDoubleSpinBox *drawLoadMsBox;
+	QSpinBox  *drawLoadEveryBox;
 	QCheckBox *no7bitSamples;
 
 	QTimer    *updateTimer;
@@ -61,6 +68,7 @@ private:
 	void updateSliderLimits(void);
 	void updateSliderValues(void);
 	void updateTimingMech(void);
+	void updateVsyncAvailability(void);
 	void updateOverclocking(void);
 	void saveValues(void);
 	QString getSchedPrioErrorMsg(const char* funcName, int errorCode);
@@ -81,4 +89,5 @@ private slots:
 	void postRenderChanged(int value);
 	void vblankScanlinesChanged(int value);
 	void no7bitChanged(bool value);
+	void loadInjectionChanged(void);
 };

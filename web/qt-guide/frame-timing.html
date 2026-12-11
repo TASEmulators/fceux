@@ -105,6 +105,15 @@ The window position and size are saved, and the window can be part of a
 	</tbody>
 </table>
 
+<p>Above the table a line shows how frames are paced: the sleep timer, Video VSync locked to the display (with the
+measured refresh rate), Video VSync still measuring the refresh, or a sleep timer fallback when Video VSync is
+selected in <a href="timing-config.html">Timing Config</a> but no video swaps arrive, for example because
+<em>Enable Vertical Sync</em> is off. This line is shown even when the statistics are turned off.</p>
+<p>A second line lists the most recent display refreshes, newest last: <strong>N</strong> for a new frame,
+<strong>R</strong> for a repeated frame and <strong>D</strong> for a new frame that followed dropped frames. For
+example a 50&nbsp;Hz game on a 60&nbsp;Hz display with Video VSync shows <code>NNNNNR</code> repeating. Reset clears
+the counts and the list.</p>
+
 <h2 id="statistics">Timing Statistics</h2>
 <p>The table is refreshed five times per second. Its columns are <strong>Parameter</strong>,
 <strong>Target</strong>, <strong>Current</strong> (last measured value), <strong>Minimum</strong> and
@@ -130,6 +139,11 @@ The window position and size are saved, and the window can be part of a
 		frame and the GUI thread receiving it.</td></tr>
 		<tr><td><strong>Frame Late Count</strong></td><td>Number of frames that started more than half a frame
 		later than scheduled. Only the Current column is used.</td></tr>
+		<tr><td><strong>Frames Repeated</strong></td><td>Number of times the display was refreshed with the previous
+		frame again because no new frame was ready. Only the Current column is used. Normal when the display
+		refresh is faster than the frame rate, for example a 50&nbsp;Hz game on a 60&nbsp;Hz display.</td></tr>
+		<tr><td><strong>Frames Dropped</strong></td><td>Number of emulated frames that were never shown, because a
+		newer frame replaced them first. Target is 0. Only the Current column is used.</td></tr>
 	</tbody>
 </table>
 

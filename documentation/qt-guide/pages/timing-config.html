@@ -56,6 +56,16 @@ not saved in the configuration.</p>
 	<li><strong>SDL_Delay</strong> (Windows) or <strong>NanoSleep</strong> (other systems): the default sleep
 	function.</li>
 	<li><strong>Timer FD</strong>: Linux only. Uses a Linux timer file descriptor (<code>timerfd</code>).</li>
+	<li><strong>Video VSync</strong>: the emulation thread waits for the video buffer swap of the main window
+	instead of a timer, so frame pacing follows the display refresh. Available with the OpenGL and Vulkan video
+	drivers and only while <em>Enable Vertical Sync</em> is turned on in the video settings; the choice is
+	disabled otherwise, and a saved selection that is not in effect shows a note under the combo box. The refresh
+	rate is measured from the swaps (about the first half second is paced by the sleep function), and the emulator runs one frame per
+	swap, or skips swaps on faster displays, so the emulation rate stays at the frame rate. A display within 1%
+	of a whole multiple or divisor of the frame rate, such as 60 Hz or 120 Hz for 60 fps, gets an exact ratio.
+	Other rates, such as 144 Hz, skip swaps unevenly, which makes frame pacing uneven. Turbo and fast forward skip the wait.
+	If no swap arrives for 50 ms (window hidden or vsync disabled) frames are paced by the sleep
+	function until swaps resume.</li>
 </ul>
 
 <h2 id="overclocking">Overclocking (Old PPU Only)</h2>
@@ -85,6 +95,18 @@ question.</p>
 them to the sound hardware at their own rate. Extra CPU time would make them generate more samples and play them
 faster. With <strong>Don't Overclock 7-bit Samples</strong>, the dummy scanlines are skipped once such a sample
 starts. This rarely affects gameplay, because games usually lag heavily while playing these samples anyway.</p>
+
+<h2 id="load-injection">Load Injection (Testing)</h2>
+<p>These controls add an artificial delay to test how the timing mechanism copes with late frames. Turn on the
+<strong>Load Injection (Testing)</strong> check box to use them; while it is off the controls are disabled and no
+delay is applied. The settings are not saved and load injection is off when FCEUX starts. A delay of 0&nbsp;ms is off.</p>
+<ul>
+	<li><strong>Emulation delay</strong>: busy wait added to the emulation thread after a frame is emulated, on every
+	Nth frame. It shows up as Frame Work time in <a href="frame-timing.html">Frame Timing</a>.</li>
+	<li><strong>Draw delay</strong>: busy wait added to the GUI thread when it starts drawing a frame, on every Nth
+	draw. With Video VSync, a delay larger than the margin before the next vertical blank (about 4&nbsp;ms) makes
+	the display miss a refresh.</li>
+</ul>
 
 <h2 id="other-controls">Other controls</h2>
 <ul>

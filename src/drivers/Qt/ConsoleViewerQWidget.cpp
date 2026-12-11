@@ -591,4 +591,5 @@ void ConsoleViewQWidget_t::paintEvent(QPaintEvent *event)
 	videoBufferSwapMark();
 
 	nes_shm->render_count++;
+	videoFramePresentMark();
 }

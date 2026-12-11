@@ -5756,6 +5756,8 @@ void consoleWin_t::transferVideoBuffer(bool allowRedraw)
 		{
 			nes_shm->blitUpdated = 0;
 
+			videoFrameTransferMark( nes_shm->blit_count );
+
 			if (viewport_Interface != nullptr)
 			{
 				viewport_Interface->transfer2LocalBuffer();
