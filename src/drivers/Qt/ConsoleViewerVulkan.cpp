@@ -216,12 +216,8 @@ public:
 
 		if (res == VK_SUCCESS || res == VK_SUBOPTIMAL_KHR)
 		{
-			// Same as the OpenGL viewer: wait until the compositor shows the frame
-			if (vsync && getTimingMode() == TIMING_MECH_VSYNC && vsyncMonitorActive())
-			{
-				FCEU_PROFILE_FUNC("Viewer Vulkan wait vblank");
-				vsyncMonitorWaitPresent();
-			}
+			// No wait for the vblank here: the draw is already scheduled just before it, and
+			// blocking the GUI thread until it passes delays the other windows' events.
 			videoBufferSwapMark();
 			presented = true;
 			if (vsync && !vsyncMonitorActive())
@@ -801,7 +797,6 @@ void ConsoleViewVulkan_t::renderNow(void)
 	vulkanWindow->aspectY = aspectY;
 	vulkanWindow->linearFilter = linearFilter;
 	vulkanWindow->presented = false;
-	vsyncMonitorDrawBegin();
 	vulkanWindow->render();
 	if (vulkanWindow->acquireBusy && !retryQueued)
 	{

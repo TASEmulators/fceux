@@ -23,16 +23,17 @@ bool vsyncMonitorActive(void);
 // Native handle of the main window (HWND on Windows); its display is monitored
 void vsyncMonitorSetWindow(void *nativeWindow);
 
-// Called by the GUI thread when it starts drawing a frame, and after the vsynced swap
+// Called by the OpenGL viewer when it starts drawing a frame, and after the vsynced swap
 // while the monitor is active. Under the desktop compositor the swap can return before
 // the frame is shown; the wait blocks until the first display vblank after the draw
 // began (at most 1.5 refresh periods), which is when the compositor shows the frame,
 // so swap timing follows the display. It returns at once if that vblank already passed.
+// The Vulkan viewer does not wait, so its GUI thread stays free for other windows.
 void vsyncMonitorDrawBegin(void);
 void vsyncMonitorWaitPresent(void);
 
 // Milliseconds the GUI thread should wait before starting a draw, so the draw begins
 // shortly (about 4 ms) before the predicted next vblank and any blocking in the swap
-// and vsyncMonitorWaitPresent() is short. Until then the GUI thread services other
-// events. Returns 0 to draw now, or when the monitor is not active.
+// is short. Until then the GUI thread services other events. Returns 0 to draw now,
+// or when the monitor is not active.
 int vsyncMonitorDrawDelayMs(void);
