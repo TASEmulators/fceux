@@ -3493,6 +3493,20 @@ void oamPatternView_t::contextMenuEvent(QContextMenuEvent *event)
 	menu.exec(event->globalPos());
 }
 //----------------------------------------------------
+// Copy one 8x8 sprite tile into an RGB32 image so a view can draw it with a single scaled blit.
+static void blitOamTile( QImage &image, int dx, int dy, const oamSpriteData_t &spr, int tile )
+{
+	for (int y=0; y<8; y++)
+	{
+		QRgb *line = reinterpret_cast<QRgb*>( image.scanLine(dy + y) ) + dx;
+
+		for (int x=0; x<8; x++)
+		{
+			line[x] = spr.tile[tile].pixel[y][x].color.rgb();
+		}
+	}
+}
+//----------------------------------------------------
 void oamPatternView_t::paintEvent(QPaintEvent *event)
 {
 	FCEU_PROFILE_FUNC("Sprite Viewer OAM paint");
@@ -3521,28 +3535,21 @@ void oamPatternView_t::paintEvent(QPaintEvent *event)
 	oamPattern.w = w;
 	oamPattern.h = h;
 
+	if ( image.size() != QSize(64, 128) )
+	{
+		image = QImage( 64, 128, QImage::Format_RGB32 );
+	}
 	for (i=0; i<64; i++)
 	{
-		ii = (i % 8) * (w*8);
-		jj = (i / 8) * (h*16);
+		ii = (i % 8) * 8;
+		jj = (i / 8) * 16;
 
 		for (j=0; j<2; j++)
 		{
-			xx = ii;
-
-			for (x=0; x<8; x++)
-			{
-				yy = jj + (j*h*8);
-
-				for (y=0; y < 8; y++)
-				{
-					painter.fillRect( xx, yy, w, h, oamPattern.sprite[i].tile[j].pixel[y][x].color );
-					yy += h;
-				}
-				xx += w;
-			}
+			blitOamTile( image, ii, jj + (j*8), oamPattern.sprite[i], j );
 		}
 	}
+	painter.drawImage( QRect(0, 0, 64*w, 128*h), image );
 
 	if ( showGrid )
 	{
@@ -3643,7 +3650,7 @@ void oamTileView_t::resizeEvent(QResizeEvent *event)
 void oamTileView_t::paintEvent(QPaintEvent *event)
 {
 	FCEU_PROFILE_FUNC("Sprite Viewer tile paint");
-	int j,x,y,w,h,xx,yy;
+	int j,w,h;
 	QPainter painter(this);
 	//QPen pen;
 	//char showSelector;
@@ -3665,21 +3672,15 @@ void oamTileView_t::paintEvent(QPaintEvent *event)
 		w = h;
 	}
 
-	yy = 0;
-
+	if ( image.size() != QSize(8, 16) )
+	{
+		image = QImage( 8, 16, QImage::Format_RGB32 );
+	}
 	for (j=0; j<2; j++)
 	{
-		for (y=0; y<8; y++)
-		{
-			xx = 0;
-			for (x=0; x < 8; x++)
-			{
-				painter.fillRect( xx, yy, w, h, oamPattern.sprite[ spriteIdx ].tile[j].pixel[y][x].color );
-				xx += w;
-			}
-			yy += h;
-		}
+		blitOamTile( image, 0, j*8, oamPattern.sprite[ spriteIdx ], j );
 	}
+	painter.drawImage( QRect(0, 0, 8*w, 16*h), image );
 }
 //----------------------------------------------------
 //-- OAM Palette View
@@ -3868,7 +3869,7 @@ void oamPreview_t::resizeEvent(QResizeEvent *event)
 void oamPreview_t::paintEvent(QPaintEvent *event)
 {
 	FCEU_PROFILE_FUNC("Sprite Viewer preview paint");
-	int w,h,i,j,x,y,xx,yy,nt;
+	int w,h,i,j,xx,yy,nt;
 	QPainter painter(this);
 	QColor bgColor(0, 0, 0);
 	QPen pen;
@@ -3905,7 +3906,16 @@ void oamPreview_t::paintEvent(QPaintEvent *event)
 		bgColor.setGreen( palo[p].g );
 		bgColor.setBlue( palo[p].b );
 	}
-	painter.fillRect( cx, cy, w*256, h*240, bgColor );
+	// Sprites can extend past the 256x240 screen, so the margins stay transparent.
+	if ( image.size() != QSize(264, 256) )
+	{
+		image = QImage( 264, 256, QImage::Format_ARGB32_Premultiplied );
+	}
+	image.fill( Qt::transparent );
+	{
+		QPainter imagePainter( &image );
+		imagePainter.fillRect( 0, 0, 256, 240, bgColor );
+	}
 
 	nt = ( oamPattern.mode8x16 ) ? 2 : 1;
 
@@ -3922,24 +3932,13 @@ void oamPreview_t::paintEvent(QPaintEvent *event)
 			continue;
 		}
 
-		yy = (spr->y * h) + cy;
-
 		for (j=0; j<nt; j++)
 		{
-			for (y=0; y<8; y++)
-			{
-				xx = (spr->x * w) + cx;
-
-				for (x=0; x < 8; x++)
-				{
-					painter.fillRect( xx, yy, w, h, spr->tile[j].pixel[y][x].color );
-					xx += w;
-				}
-				yy += h;
-			}
+			blitOamTile( image, spr->x, spr->y + (j*8), *spr, j );
 		}
 		spriteRendered[i] = 1;
 	}
+	painter.drawImage( QRect(cx, cy, 264*w, 256*h), image );
 
 	if ( spriteRendered[ selSprite ] )
 	{

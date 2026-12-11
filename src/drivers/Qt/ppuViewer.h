@@ -4,6 +4,7 @@
 #pragma once
 
 #include <QWidget>
+#include <QImage>
 #include <QDialog>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -369,6 +370,7 @@ class oamPatternView_t : public QWidget
 		QPoint selSprite;
 		int    spriteIdx;
 	private:
+		QImage image;
 
 	private slots:
 		void openTilePpuViewer(void);
@@ -396,6 +398,7 @@ class oamTileView_t : public QWidget
 		int  viewWidth;
 		int  viewHeight;
 		int  spriteIdx;
+		QImage image;
 };
 
 class oamPaletteView_t : public QWidget
@@ -447,6 +450,7 @@ class oamPreview_t : public QWidget
 		int  selSprite;
 		int  cx;
 		int  cy;
+		QImage image;
 };
 
 class spriteViewerDialog_t : public QDialog
