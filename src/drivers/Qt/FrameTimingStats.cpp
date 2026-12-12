@@ -21,12 +21,17 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdio>
 
 #include <QCloseEvent>
 #include <QCoreApplication>
 #include <QPainter>
+#include <QPaintEvent>
+#include <QRegion>
 #include <QScrollArea>
 #include <QSettings>
+#include <QLabel>
+#include <QSpinBox>
 #include <QStyle>
 #include <QStyleOptionHeader>
 
@@ -45,64 +50,98 @@ public:
 
 	void setStats(const frameTimingStat_t &value, const QString &pacing, const QString &pattern)
 	{
+		const Rows nextRows = formatRows(value);
+		ensureLayout();
+		QRegion dirty;
+		if (!haveStats || stats.enabled != value.enabled)
+		{
+			dirty = rect();
+		}
+		else
+		{
+			if (pacingText != pacing || patternText != pattern)
+				dirty += QRect(0, 0, width(), tableTop());
+
+			const int valueWidth = (width() - cachedParameterWidth) / 5;
+			for (int row = 0; row < static_cast<int>(nextRows.size()); ++row)
+			{
+				const int y = tableTop() + (row + 1) * rowHeight();
+				for (int col = 0; col < 5; ++col)
+				{
+					if (rows[row][col] != nextRows[row][col])
+						dirty += columnRect(col + 1, y, cachedParameterWidth, valueWidth, rowHeight());
+				}
+			}
+		}
 		stats = value;
+		rows = nextRows;
 		pacingText = pacing;
 		patternText = pattern;
-		update();
+		haveStats = true;
+		if (!dirty.isEmpty())
+			update(dirty);
 	}
 
 	QSize sizeHint() const override
 	{
-		const QFontMetrics fm(font());
-		int parameterWidth = fm.horizontalAdvance(label("Parameter"));
-		for (const char *name : rowNames)
-			parameterWidth = std::max(parameterWidth, fm.horizontalAdvance(label(name)));
-		int columnWidth = fm.horizontalAdvance(QStringLiteral("lt -0000.000"));
-		for (size_t col = 1; col < headerNames.size(); ++col)
-			columnWidth = std::max(columnWidth, fm.horizontalAdvance(label(headerNames[col])));
-		const int preferredWidth = parameterWidth + 16 + 4 * (columnWidth + 16);
-		return QSize(preferredWidth, statusHeight(preferredWidth) +
-		             rowHeight() * static_cast<int>(rowNames.size() + 2));
+		ensureLayout();
+		return cachedSizeHint;
 	}
 
 	QSize minimumSizeHint() const override { return sizeHint(); }
 
 protected:
-	void paintEvent(QPaintEvent *) override
+	void changeEvent(QEvent *event) override
+	{
+		QWidget::changeEvent(event);
+		if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange ||
+		    event->type() == QEvent::LanguageChange)
+		{
+			layoutValid = false;
+			updateGeometry();
+			update();
+		}
+	}
+
+	void paintEvent(QPaintEvent *event) override
 	{
 		FCEU_PROFILE_FUNC("Frame Timing Statistics paint");
+		ensureLayout();
 		QPainter painter(this);
-		painter.fillRect(rect(), palette().base());
+		painter.fillRect(event->rect(), palette().base());
 
 		const QFontMetrics fm(font());
 		const int margin = 8;
-		int y = margin;
 		const int textWidth = width() - 2 * margin;
-		const int textFlags = Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap;
-		painter.setPen(palette().color(QPalette::Text));
-		const int pacingHeight = fm.boundingRect(QRect(0, 0, textWidth, 10000), textFlags, pacingText).height();
-		painter.drawText(QRect(margin, y, textWidth, pacingHeight), textFlags, pacingText);
-		y += pacingHeight + margin;
-		paintPattern(painter, margin, y, textWidth);
-		y = statusHeight(sizeHint().width());
-		painter.drawText(QRect(margin, y, textWidth, rowHeight()), Qt::AlignLeft | Qt::AlignVCenter,
-		                 label("Timing Statistics"));
-		const int tableTop = y + rowHeight();
-		int parameterWidth = fm.horizontalAdvance(label("Parameter"));
-		for (const char *name : rowNames)
-			parameterWidth = std::max(parameterWidth, fm.horizontalAdvance(label(name)));
-		parameterWidth += 16;
-		const int valueWidth = (width() - parameterWidth) / 4;
-		const int height = rowHeight();
-		for (int col = 0; col < 5; ++col)
+		const QRegion &dirty = event->region();
+		if (dirty.intersects(QRect(0, 0, width(), tableTop())))
 		{
+			int y = margin;
+			const int textFlags = Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap;
+			painter.setPen(palette().color(QPalette::Text));
+			const int pacingHeight = fm.boundingRect(QRect(0, 0, textWidth, 10000), textFlags, pacingText).height();
+			painter.drawText(QRect(margin, y, textWidth, pacingHeight), textFlags, pacingText);
+			y += pacingHeight + margin;
+			paintPattern(painter, margin, y, textWidth);
+			y = cachedStatusHeight;
+			painter.drawText(QRect(margin, y, textWidth, rowHeight()), Qt::AlignLeft | Qt::AlignVCenter,
+			                 label("Timing Statistics"));
+		}
+		const int tableTop = this->tableTop();
+		const int parameterWidth = cachedParameterWidth;
+		const int valueWidth = (width() - parameterWidth) / 5;
+		const int height = rowHeight();
+		for (int col = 0; col < 6; ++col)
+		{
+			if (!dirty.intersects(columnRect(col, tableTop, parameterWidth, valueWidth, height)))
+				continue;
 			QStyleOptionHeader option;
 			option.initFrom(this);
 			option.rect = columnRect(col, tableTop, parameterWidth, valueWidth, height);
 			option.section = col;
 			option.position = col == 0 ? QStyleOptionHeader::Beginning :
-				(col == 4 ? QStyleOptionHeader::End : QStyleOptionHeader::Middle);
-			option.text = label(headerNames[col]);
+				(col == 5 ? QStyleOptionHeader::End : QStyleOptionHeader::Middle);
+			option.text = cachedHeaders[col];
 			option.textAlignment = col == 0 ? Qt::AlignLeft | Qt::AlignVCenter : Qt::AlignCenter;
 			if (!stats.enabled)
 			{
@@ -114,19 +153,51 @@ protected:
 			painter.restore();
 		}
 
-		using Row = std::array<QString, 4>;
+		const QPalette::ColorGroup group = stats.enabled ? palette().currentColorGroup() : QPalette::Disabled;
+		painter.setPen(palette().color(group, QPalette::Text));
+		for (int row = 0; row < static_cast<int>(rows.size()); ++row)
+		{
+			const int y = tableTop + (row + 1) * height;
+			const QRect rowRect(0, y, width(), height);
+			if (!dirty.intersects(rowRect))
+				continue;
+			if (row % 2)
+				painter.fillRect(rowRect, palette().brush(group, QPalette::AlternateBase));
+			QRect nameRect = columnRect(0, y, parameterWidth, valueWidth, height).adjusted(8, 0, -4, 0);
+			if (dirty.intersects(nameRect))
+				painter.drawText(nameRect, Qt::AlignLeft | Qt::AlignVCenter, cachedRowLabels[row]);
+			for (int col = 1; col < 6; ++col)
+			{
+				QRect cell = columnRect(col, y, parameterWidth, valueWidth, height).adjusted(2, 0, -2, 0);
+				if (!dirty.intersects(cell))
+					continue;
+				painter.drawText(cell, Qt::AlignCenter, fm.elidedText(rows[row][col - 1], Qt::ElideRight, cell.width()));
+			}
+		}
+	}
+
+private:
+	using Row = std::array<QString, 5>;
+	using Rows = std::array<Row, 11>;
+
+	static Rows formatRows(const frameTimingStat_t &stats)
+	{
 		auto number = [](double value, int precision) { return QString::number(value, 'f', precision); };
-		auto timeRow = [&number](double target, double current, double minimum, double maximum,
+		auto timeRow = [&number](double target, double average, double deviation, double minimum, double maximum, bool valid,
 		                         const QString &prefix = QString()) -> Row {
-			return { prefix + number(target * 1000.0, 3), number(current * 1000.0, 3),
+			return { prefix + number(target * 1000.0, 3),
+			         valid ? number(average * 1000.0, 3) : QStringLiteral("-"),
+			         valid ? number(deviation * 1000.0, 3) : QStringLiteral("-"),
 			         number(minimum * 1000.0, 3), number(maximum * 1000.0, 3) };
 		};
-		auto percentRow = [&number, this](double target, double current, double minimum, double maximum,
-		                                 const QString &prefix) -> Row {
+		auto percentRow = [&number, &stats](double target, double average, double deviation, double minimum, double maximum,
+		                                  const QString &prefix) -> Row {
 			if (stats.frameTimeAbs.tgt <= 0.0)
-				return { QStringLiteral("-"), QStringLiteral("-"), QStringLiteral("-"), QStringLiteral("-") };
+				return { QStringLiteral("-"), QStringLiteral("-"), QStringLiteral("-"), QStringLiteral("-"), QStringLiteral("-") };
 			const double scale = 100.0 / stats.frameTimeAbs.tgt;
-			return { prefix + number(target * scale, 1), number(current * scale, 1),
+			return { prefix + number(target * scale, 1),
+			         stats.frameAverageValid ? number(average, 1) : QStringLiteral("-"),
+			         stats.frameAverageValid ? number(deviation, 1) : QStringLiteral("-"),
 			         number(minimum * scale, 1), number(maximum * scale, 1) };
 		};
 		const auto &a = stats.frameTimeAbs;
@@ -135,39 +206,51 @@ protected:
 		const auto &i = stats.frameTimeIdle;
 		const auto &v = stats.videoTimeDel;
 		const auto &s = stats.emuSignalDelay;
-		const std::array<Row, 11> rows = {{
-			timeRow(a.tgt, a.cur, a.min, a.max),
-			timeRow(d.tgt, d.cur, d.min, d.max),
-			timeRow(w.tgt, w.cur, w.min, w.max, QStringLiteral("lt ")),
-			timeRow(i.tgt, i.cur, i.min, i.max, QStringLiteral("gt ")),
-			percentRow(w.tgt, w.cur, w.min, w.max, QStringLiteral("lt ")),
-			percentRow(i.tgt, i.cur, i.min, i.max, QStringLiteral("gt ")),
-			timeRow(v.tgt, v.cur, v.min, v.max),
-			timeRow(s.tgt, s.cur, s.min, s.max),
-			{ QStringLiteral("0"), QString::number(stats.lateCount), QString(), QString() },
-			{ QStringLiteral("-"), QString::number(stats.repeatCount), QString(), QString() },
-			{ QStringLiteral("0"), QString::number(stats.dropCount), QString(), QString() }
+		return {{
+			timeRow(a.tgt, a.avg, a.stddev, a.min, a.max, stats.frameAverageValid),
+			timeRow(d.tgt, d.avg, d.stddev, d.min, d.max, stats.frameAverageValid),
+			timeRow(w.tgt, w.avg, w.stddev, w.min, w.max, stats.frameAverageValid, QStringLiteral("lt ")),
+			timeRow(i.tgt, i.avg, i.stddev, i.min, i.max, stats.frameAverageValid, QStringLiteral("gt ")),
+			percentRow(w.tgt, stats.frameWorkPercentAvg, stats.frameWorkPercentStddev, w.min, w.max, QStringLiteral("lt ")),
+			percentRow(i.tgt, stats.frameIdlePercentAvg, stats.frameIdlePercentStddev, i.min, i.max, QStringLiteral("gt ")),
+			timeRow(v.tgt, v.avg, v.stddev, v.min, v.max, stats.videoAverageValid),
+			timeRow(s.tgt, s.avg, s.stddev, s.min, s.max, stats.signalAverageValid),
+			{ QStringLiteral("0"), QString::number(stats.lateCount), QStringLiteral("-"), QString(), QString() },
+			{ QStringLiteral("-"), QString::number(stats.repeatCount), QStringLiteral("-"), QString(), QString() },
+			{ QStringLiteral("0"), QString::number(stats.dropCount), QStringLiteral("-"), QString(), QString() }
 		}};
-
-		const QPalette::ColorGroup group = stats.enabled ? palette().currentColorGroup() : QPalette::Disabled;
-		painter.setPen(palette().color(group, QPalette::Text));
-		for (int row = 0; row < static_cast<int>(rows.size()); ++row)
-		{
-			const int y = tableTop + (row + 1) * height;
-			if (row % 2)
-				painter.fillRect(QRect(0, y, width(), height), palette().brush(group, QPalette::AlternateBase));
-			QRect nameRect = columnRect(0, y, parameterWidth, valueWidth, height).adjusted(8, 0, -4, 0);
-			painter.drawText(nameRect, Qt::AlignLeft | Qt::AlignVCenter,
-			                 fm.elidedText(label(rowNames[row]), Qt::ElideRight, nameRect.width()));
-			for (int col = 1; col < 5; ++col)
-			{
-				QRect cell = columnRect(col, y, parameterWidth, valueWidth, height).adjusted(2, 0, -2, 0);
-				painter.drawText(cell, Qt::AlignCenter, fm.elidedText(rows[row][col - 1], Qt::ElideRight, cell.width()));
-			}
-		}
 	}
 
-private:
+	void ensureLayout() const
+	{
+		if (layoutValid)
+			return;
+		const QFontMetrics fm(font());
+		int parameterWidth = fm.horizontalAdvance(label("Parameter"));
+		for (size_t row = 0; row < rowNames.size(); ++row)
+		{
+			cachedRowLabels[row] = label(rowNames[row]);
+			parameterWidth = std::max(parameterWidth, fm.horizontalAdvance(cachedRowLabels[row]));
+		}
+		int columnWidth = fm.horizontalAdvance(QStringLiteral("lt -0000.000"));
+		for (size_t col = 0; col < headerNames.size(); ++col)
+		{
+			cachedHeaders[col] = label(headerNames[col]);
+			if (col > 0)
+				columnWidth = std::max(columnWidth, fm.horizontalAdvance(cachedHeaders[col]));
+		}
+		cachedParameterWidth = parameterWidth + 16;
+		for (QString &rowLabel : cachedRowLabels)
+			rowLabel = fm.elidedText(rowLabel, Qt::ElideRight, cachedParameterWidth - 12);
+		const int preferredWidth = cachedParameterWidth + 5 * (columnWidth + 16);
+		cachedStatusHeight = statusHeight(preferredWidth);
+		cachedSizeHint = QSize(preferredWidth, cachedStatusHeight +
+		                       rowHeight() * static_cast<int>(rowNames.size() + 2));
+		layoutValid = true;
+	}
+
+	int tableTop() const { return cachedStatusHeight + rowHeight(); }
+
 	static QString label(const char *text)
 	{
 		return QCoreApplication::translate("FrameTimingDialog_t", text);
@@ -281,13 +364,14 @@ private:
 		if (col == 0)
 			return QRect(0, y, parameterWidth, height);
 		const int x = parameterWidth + (col - 1) * valueWidth;
-		return QRect(x, y, col == 4 ? width() - x : valueWidth, height);
+		return QRect(x, y, col == 5 ? width() - x : valueWidth, height);
 	}
 
-	const std::array<const char *, 5> headerNames = {{
+	const std::array<const char *, 6> headerNames = {{
 		QT_TRANSLATE_NOOP("FrameTimingDialog_t", "Parameter"),
 		QT_TRANSLATE_NOOP("FrameTimingDialog_t", "Target"),
-		QT_TRANSLATE_NOOP("FrameTimingDialog_t", "Current"),
+		QT_TRANSLATE_NOOP("FrameTimingDialog_t", "Average"),
+		QT_TRANSLATE_NOOP("FrameTimingDialog_t", "Std. Dev."),
 		QT_TRANSLATE_NOOP("FrameTimingDialog_t", "Minimum"),
 		QT_TRANSLATE_NOOP("FrameTimingDialog_t", "Maximum")
 	}};
@@ -305,6 +389,14 @@ private:
 		QT_TRANSLATE_NOOP("FrameTimingDialog_t", "Frames Dropped")
 	}};
 	frameTimingStat_t stats = {};
+	Rows rows = {};
+	bool haveStats = false;
+	mutable bool layoutValid = false;
+	mutable int cachedParameterWidth = 0;
+	mutable int cachedStatusHeight = 0;
+	mutable QSize cachedSizeHint;
+	mutable std::array<QString, 6> cachedHeaders;
+	mutable std::array<QString, 11> cachedRowLabels;
 	QString pacingText;
 	QString patternText;
 };
@@ -343,6 +435,35 @@ FrameTimingDialog_t::FrameTimingDialog_t(QWidget *parent) : QDialog(parent)
 	controls->addWidget(timingEnable);
 	controls->addWidget(resetBtn);
 	mainLayout->addLayout(controls);
+
+	QHBoxLayout *sampleControls = new QHBoxLayout();
+	QLabel *sampleLabel = new QLabel(tr("Samples per average:"));
+	QSpinBox *sampleCount = new QSpinBox();
+	sampleCount->setRange(2, 10000);
+	sampleCount->setKeyboardTracking(false);
+	bool validCount = false;
+	const int savedCount = settings.value("frameTimingWindow/sampleCount", 60).toInt(&validCount);
+	if (!validCount || savedCount < 2 || savedCount > 10000)
+	{
+		std::fprintf(stderr, "Invalid saved frame timing sample count; using 60.\n");
+		sampleCount->setValue(60);
+	}
+	else
+	{
+		sampleCount->setValue(savedCount);
+	}
+	setFrameTimingSampleCount(static_cast<unsigned int>(sampleCount->value()));
+	sampleLabel->setBuddy(sampleCount);
+	sampleCount->setToolTip(tr("Number of samples per average and population standard deviation. Changing it starts new batches."));
+	sampleControls->addWidget(sampleLabel);
+	sampleControls->addWidget(sampleCount);
+	sampleControls->addStretch();
+	mainLayout->addLayout(sampleControls);
+	connect(sampleCount, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int value) {
+		setFrameTimingSampleCount(static_cast<unsigned int>(value));
+		QSettings().setValue("frameTimingWindow/sampleCount", value);
+		updatePeriodic();
+	});
 
 	QScrollArea *scroll = new QScrollArea();
 	scroll->setWidgetResizable(true);

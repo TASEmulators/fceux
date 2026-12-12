@@ -36,6 +36,8 @@ struct frameTimingStat_t
 	struct {
 		double tgt;
 		double cur;
+		double avg;
+		double stddev;
 		double min;
 		double max;
 	} frameTimeAbs;
@@ -43,6 +45,8 @@ struct frameTimingStat_t
 	struct {
 		double tgt;
 		double cur;
+		double avg;
+		double stddev;
 		double min;
 		double max;
 	} frameTimeDel;
@@ -50,6 +54,8 @@ struct frameTimingStat_t
 	struct {
 		double tgt;
 		double cur;
+		double avg;
+		double stddev;
 		double min;
 		double max;
 	} frameTimeWork;
@@ -57,6 +63,8 @@ struct frameTimingStat_t
 	struct {
 		double tgt;
 		double cur;
+		double avg;
+		double stddev;
 		double min;
 		double max;
 	} frameTimeIdle;
@@ -64,6 +72,8 @@ struct frameTimingStat_t
 	struct {
 		double tgt;
 		double cur;
+		double avg;
+		double stddev;
 		double min;
 		double max;
 	} videoTimeDel;
@@ -71,6 +81,8 @@ struct frameTimingStat_t
 	struct {
 		double tgt;
 		double cur;
+		double avg;
+		double stddev;
 		double min;
 		double max;
 	} emuSignalDelay;
@@ -80,10 +92,19 @@ struct frameTimingStat_t
 	unsigned int repeatCount; // submissions that showed the previous frame again
 	unsigned int dropCount;   // emulated frames that were never shown
 
+	double frameWorkPercentAvg;
+	double frameIdlePercentAvg;
+	double frameWorkPercentStddev;
+	double frameIdlePercentStddev;
+	bool frameAverageValid;
+	bool videoAverageValid;
+	bool signalAverageValid;
 	bool enabled;
 };
 
 void resetFrameTiming(void);
+// Changing the batch size clears all completed and pending averages.
+void setFrameTimingSampleCount(unsigned int count);
 
 // Frame presentation tracking, used from the GUI thread. The transfer mark is
 // called when a new emulated frame (identified by its blit count) is copied

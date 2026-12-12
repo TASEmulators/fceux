@@ -884,6 +884,8 @@ target_link_libraries( ${APP_NAME}
 
 if (FCEU_TEST_SERVER)
 	if (BUILD_TESTING)
+		add_executable(timing_sample_average_test ${CMAKE_SOURCE_DIR}/tests/unit/timing_sample_average.cpp)
+		add_test(NAME timing_sample_average COMMAND timing_sample_average_test)
 		find_package(Python3 REQUIRED COMPONENTS Interpreter)
 		add_test(
 			NAME gui_blargg_instr_test_v5

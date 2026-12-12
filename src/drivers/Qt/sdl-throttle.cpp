@@ -24,6 +24,7 @@
 #include "Qt/NetPlay.h"
 #include "Qt/throttle.h"
 #include "Qt/VsyncMonitor.h"
+#include "Qt/TimingSampleAverage.h"
 #include "utils/timeStamp.h"
 #include "utils/preciseSleep.h"
 
@@ -40,6 +41,7 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstdio>
 #include <mutex>
 
 static const double Slowest = 0.015625; // 1/64x speed (around 1 fps on NTSC)
@@ -87,7 +89,12 @@ static double videoPeriodMax  = 0.0;
 static double emuLatencyCur  = 0.0;
 static double emuLatencyMin  = 1.0;
 static double emuLatencyMax  = 0.0;
-static bool   keepFrameTimeStats = false;
+static std::atomic<bool> keepFrameTimeStats(false);
+static std::mutex timingAverageMutex;
+static TimingSampleAverage framePeriodAverage, frameDeltaAverage, frameIdleAverage, frameWorkAverage;
+static TimingSampleAverage frameIdlePercentAverage, frameWorkPercentAverage;
+static TimingSampleAverage videoPeriodAverage, emuLatencyAverage;
+static unsigned int timingSampleCount = 60;
 static int InFrame = 0;
 double g_fpsScale = Normal; // used by sdl.cpp
 bool MaxSpeed = false;
@@ -347,8 +354,42 @@ int setTimingMode( int mode )
 	return 0;
 }
 
+// Called with timingAverageMutex held.
+static void clearTimingAverages(void)
+{
+	framePeriodAverage.clear();
+	frameDeltaAverage.clear();
+	frameIdleAverage.clear();
+	frameWorkAverage.clear();
+	frameIdlePercentAverage.clear();
+	frameWorkPercentAverage.clear();
+	videoPeriodAverage.clear();
+	emuLatencyAverage.clear();
+}
+
+void setFrameTimingSampleCount(unsigned int count)
+{
+	if (count < 2 || count > 10000)
+	{
+		std::fprintf(stderr, "Invalid frame timing sample count: %u\n", count);
+		return;
+	}
+	std::lock_guard<std::mutex> lock(timingAverageMutex);
+	if (timingSampleCount != count)
+	{
+		timingSampleCount = count;
+		clearTimingAverages();
+	}
+}
+
 void setFrameTimingEnable( bool enable )
 {
+	std::lock_guard<std::mutex> lock(timingAverageMutex);
+	if (keepFrameTimeStats != enable)
+	{
+		clearTimingAverages();
+		videoLastTs = 0.0;
+	}
 	keepFrameTimeStats = enable;
 }
 
@@ -403,6 +444,25 @@ int  getFrameTimingStats( struct frameTimingStat_t *stats )
 	stats->emuSignalDelay.min = emuLatencyMin;
 	stats->emuSignalDelay.max = emuLatencyMax;
 
+	{
+		std::lock_guard<std::mutex> lock(timingAverageMutex);
+		stats->frameTimeAbs.avg = stats->frameTimeDel.avg = 0.0;
+		stats->frameTimeIdle.avg = stats->frameTimeWork.avg = 0.0;
+		stats->videoTimeDel.avg = stats->emuSignalDelay.avg = 0.0;
+		stats->frameIdlePercentAvg = stats->frameWorkPercentAvg = 0.0;
+		stats->frameTimeAbs.stddev = stats->frameTimeDel.stddev = 0.0;
+		stats->frameTimeIdle.stddev = stats->frameTimeWork.stddev = 0.0;
+		stats->videoTimeDel.stddev = stats->emuSignalDelay.stddev = 0.0;
+		stats->frameIdlePercentStddev = stats->frameWorkPercentStddev = 0.0;
+		stats->frameAverageValid = framePeriodAverage.result(stats->frameTimeAbs.avg, stats->frameTimeAbs.stddev);
+		frameDeltaAverage.result(stats->frameTimeDel.avg, stats->frameTimeDel.stddev);
+		frameIdleAverage.result(stats->frameTimeIdle.avg, stats->frameTimeIdle.stddev);
+		frameWorkAverage.result(stats->frameTimeWork.avg, stats->frameTimeWork.stddev);
+		frameIdlePercentAverage.result(stats->frameIdlePercentAvg, stats->frameIdlePercentStddev);
+		frameWorkPercentAverage.result(stats->frameWorkPercentAvg, stats->frameWorkPercentStddev);
+		stats->videoAverageValid = videoPeriodAverage.result(stats->videoTimeDel.avg, stats->videoTimeDel.stddev);
+		stats->signalAverageValid = emuLatencyAverage.result(stats->emuSignalDelay.avg, stats->emuSignalDelay.stddev);
+	}
 	return 0;
 }
 
@@ -410,9 +470,18 @@ void videoBufferSwapMark(void)
 {
 	if ( keepFrameTimeStats )
 	{
+		std::lock_guard<std::mutex> lock(timingAverageMutex);
+		if (!keepFrameTimeStats)
+			return;
 		double ts = getHighPrecTimeStamp();
 
+		if (videoLastTs <= 0.0)
+		{
+			videoLastTs = ts;
+			return;
+		}
 		videoPeriodCur = ts - videoLastTs;
+		videoPeriodAverage.add(videoPeriodCur, timingSampleCount);
 
 		if ( videoPeriodCur < videoPeriodMin )
 		{
@@ -443,6 +512,11 @@ void guiSignalRecvMark(void)
 
 		emuLatencyCur = emuSignalLatency.toSeconds();
 
+		{
+			std::lock_guard<std::mutex> lock(timingAverageMutex);
+			if (keepFrameTimeStats)
+				emuLatencyAverage.add(emuLatencyCur, timingSampleCount);
+		}
 		if ( emuLatencyCur < emuLatencyMin )
 		{
 			emuLatencyMin = emuLatencyCur;
@@ -456,6 +530,11 @@ void guiSignalRecvMark(void)
 
 void resetFrameTiming(void)
 {
+	{
+		std::lock_guard<std::mutex> lock(timingAverageMutex);
+		clearTimingAverages();
+		videoLastTs = 0.0;
+	}
 	frameLateCounter = 0;
 	presentSwapCount = 0;
 	presentRepeatCount = 0;
@@ -738,6 +817,19 @@ static void recordFrameStats( FCEU::timeStampRecord cur_time, FCEU::timeStampRec
 
 	frameIdleCur = diffTime.toSeconds();
 
+	{
+		std::lock_guard<std::mutex> lock(timingAverageMutex);
+		if (keepFrameTimeStats)
+		{
+			framePeriodAverage.add(frameDeltaCur, timingSampleCount);
+			frameDeltaAverage.add(frameDeltaCur - desired_frametime, timingSampleCount);
+			frameIdleAverage.add(frameIdleCur, timingSampleCount);
+			const double work = std::max(0.0, desired_frametime - frameIdleCur);
+			frameWorkAverage.add(work, timingSampleCount);
+			frameIdlePercentAverage.add(100.0 * frameIdleCur / desired_frametime, timingSampleCount);
+			frameWorkPercentAverage.add(100.0 * work / desired_frametime, timingSampleCount);
+		}
+	}
 	if ( frameIdleCur < frameIdleMin )
 	{
 		frameIdleMin = frameIdleCur;
