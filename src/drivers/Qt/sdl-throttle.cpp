@@ -504,7 +504,12 @@ void videoFramePresentMark(void)
 		if ( lost )
 		{
 			presentDropCount += lost;
-			c = 'D';
+			for (uint32_t i = 0; i < lost; i++)
+			{
+				presentPattern[presentPatternHead] = 'D';
+				presentPatternHead = (presentPatternHead + 1) % presentPatternLen;
+			}
+			c = 'N';
 		}
 		else
 		{

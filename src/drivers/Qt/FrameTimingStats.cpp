@@ -243,7 +243,7 @@ private:
 		const int lineHeight = fm.height();
 		painter.setPen(textColor);
 		painter.drawText(QRect(x, y, textWidth, lineHeight), Qt::AlignLeft | Qt::AlignVCenter,
-		                 fm.elidedText(label("Presented frames, oldest to newest:"), Qt::ElideRight, textWidth));
+		                 fm.elidedText(label("Recent frame outcomes, oldest to newest:"), Qt::ElideRight, textWidth));
 		y += lineHeight + 4;
 
 		// Right-align the history so the newest frame stays in the last slot while it fills.

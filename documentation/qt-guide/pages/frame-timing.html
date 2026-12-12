@@ -30,11 +30,14 @@ selected in <a href="timing-config.html">Timing Config</a> but no video swaps ar
 display is asleep). The locked line says <em>locked to the display vblank</em> when the Windows vertical blank
 thread paces frames. When statistics are turned off, this line shows the state from when the window was last
 refreshed; enabling statistics or pressing Reset refreshes it.</p>
-<p>Below it, a row of 32 boxes shows the most recent display refreshes, oldest on the left and newest on the
-right: <strong>green</strong> for a new frame, <strong>yellow</strong> for a repeated frame and <strong>red</strong>
-for a new frame that followed dropped frames. Empty boxes have no history yet. For example a 50&nbsp;Hz game on a
-60&nbsp;Hz display with Video VSync shows five green boxes and one yellow box repeating. Reset clears the counts and
-the boxes. The colors are muted while statistics are turned off.</p>
+<p>Below it, a row of 32 boxes shows the most recent frame outcomes, oldest on the left and newest on the
+right: <strong>green</strong> for a new frame shown, <strong>yellow</strong> for a refresh that repeated the previous
+frame and <strong>red</strong> for an emulated frame dropped before a newer frame was shown. Dropped frames appear
+before the green box for the frame that replaced them, so a 60&nbsp;fps game on a 30&nbsp;Hz display shows alternating
+red and green boxes. A repeated refresh adds a yellow box. The boxes show frame outcomes rather than a fixed number
+of display refreshes; a burst of dropped frames can occupy multiple boxes. Empty boxes have no history yet. For example
+a 50&nbsp;Hz game on a 60&nbsp;Hz display with Video VSync shows five green boxes and one yellow box repeating.
+Reset clears the counts and the boxes. The colors are muted while statistics are turned off.</p>
 
 <h2 id="statistics">Timing Statistics</h2>
 <p>While statistics are enabled, the table is refreshed five times per second. Its columns are <strong>Parameter</strong>,

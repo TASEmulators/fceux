@@ -89,7 +89,7 @@ void resetFrameTiming(void);
 // for display, and the present mark when an image is submitted to the display.
 void videoFrameTransferMark(uint32_t frameId);
 void videoFramePresentMark(void);
-// Most recent presentations, oldest first: N new frame, R repeated frame, D new frame after dropped frames
+// Most recent frame outcomes, oldest first: N shown, R repeated on a refresh, D dropped before a newer frame
 int  getFramePresentPattern(char *buf, int bufSize);
 
 // Artificial load for testing the timing mechanisms; a delay of 0 disables that load.
