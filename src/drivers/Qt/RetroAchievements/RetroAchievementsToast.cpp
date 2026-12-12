@@ -3,6 +3,7 @@
 #ifdef FCEUX_HAS_RETRO_ACHIEVEMENTS
 
 #include <QFontMetrics>
+#include <QGuiApplication>
 #include <QPainter>
 #include <QPropertyAnimation>
 #include <QTimer>
@@ -22,6 +23,11 @@ static const int toastFadeInMs = 200;
 static const int toastFadeOutMs = 400;
 static const int toastMaxQueued = 8;
 
+// Wayland has no window opacity support; Qt warns on every attempt to set it.
+static bool windowOpacitySupported(void)
+{
+	return !QGuiApplication::platformName().startsWith("wayland", Qt::CaseInsensitive);
+}
 //----------------------------------------------------------------------------
 // RaToastWidget
 //----------------------------------------------------------------------------
@@ -272,30 +278,45 @@ void RaToastManager::showNext(void)
 			: ra->images()->get(toast.imageUrl));
 	}
 	widget->move(window->mapToGlobal(QPoint(window->width() - toastWidth - toastMargin, 40)));
-	widget->setWindowOpacity(0.0);
+	const bool fade = windowOpacitySupported();
+
+	auto finish = [this, widget]()
+	{
+		widget->deleteLater();
+		current.clear();
+		showNext();
+	};
+
+	if (fade)
+	{
+		widget->setWindowOpacity(0.0);
+	}
 	widget->show();
 
-	QPropertyAnimation *fadeIn = new QPropertyAnimation(widget, "windowOpacity", widget);
-
-	fadeIn->setDuration(toastFadeInMs);
-	fadeIn->setStartValue(0.0);
-	fadeIn->setEndValue(1.0);
-	fadeIn->start(QAbstractAnimation::DeleteWhenStopped);
-
-	QTimer::singleShot(toastShowMs, widget, [this, widget]()
+	if (fade)
 	{
+		QPropertyAnimation *fadeIn = new QPropertyAnimation(widget, "windowOpacity", widget);
+
+		fadeIn->setDuration(toastFadeInMs);
+		fadeIn->setStartValue(0.0);
+		fadeIn->setEndValue(1.0);
+		fadeIn->start(QAbstractAnimation::DeleteWhenStopped);
+	}
+
+	QTimer::singleShot(toastShowMs, widget, [this, widget, fade, finish]()
+	{
+		if (!fade)
+		{
+			finish();
+			return;
+		}
 		QPropertyAnimation *fadeOut = new QPropertyAnimation(widget, "windowOpacity", widget);
 
 		fadeOut->setDuration(toastFadeOutMs);
 		fadeOut->setStartValue(1.0);
 		fadeOut->setEndValue(0.0);
 
-		connect(fadeOut, &QPropertyAnimation::finished, this, [this, widget]()
-		{
-			widget->deleteLater();
-			current.clear();
-			showNext();
-		});
+		connect(fadeOut, &QPropertyAnimation::finished, this, finish);
 		fadeOut->start(QAbstractAnimation::DeleteWhenStopped);
 	});
 }
