@@ -219,6 +219,12 @@ void monitorThreadMain(void)
 
 			HMONITOR mon = MonitorFromWindow(monWindow.load(), MONITOR_DEFAULTTOPRIMARY);
 
+			if (mon == nullptr)
+			{	// The window handle is stale (the window was recreated); use the primary display
+				const POINT origin = { 0, 0 };
+				mon = MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY);
+			}
+
 			if (!src.isOpen || (mon != curMon))
 			{
 				bool moved = (curMon != nullptr) && (mon != curMon);

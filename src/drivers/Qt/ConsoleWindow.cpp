@@ -897,6 +897,12 @@ bool consoleWin_t::event(QEvent *event)
 		FCEU_PROFILE_FUNC("Window Backing Store Flush");
 		return QMainWindow::event(event);
 	}
+	if ((event->type() == QEvent::WinIdChange) && internalWinId())
+	{
+		// Qt recreates the native window when a video driver needs a different surface
+		// type (for example switching to OpenGL); the vblank monitor needs the new handle.
+		vsyncMonitorSetWindow( (void*)internalWinId() );
+	}
 	return QMainWindow::event(event);
 }
 
