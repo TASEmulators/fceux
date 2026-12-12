@@ -25,6 +25,7 @@
 #include "Qt/throttle.h"
 #include "Qt/VsyncMonitor.h"
 #include "utils/timeStamp.h"
+#include "utils/preciseSleep.h"
 
 #if defined(__linux__) || defined(__APPLE__) || defined(__unix__)
 #include <time.h>
@@ -168,6 +169,7 @@ static void setTimer( double hz )
 // (refresh period / frame time) frames, so the emulation rate stays at the
 // target rate on displays that are not running at that rate.
 static std::atomic<bool> useVsyncSync(false);
+static std::atomic<bool> usePreciseSleep(false);
 static std::mutex vsyncMutex;
 static std::condition_variable vsyncCond;
 static bool   vsyncPending = false; // swap posted but not yet consumed
@@ -311,6 +313,10 @@ int getTimingMode(void)
 	{
 		return TIMING_MECH_VSYNC;
 	}
+	if ( usePreciseSleep )
+	{
+		return TIMING_MECH_PRECISE;
+	}
 #ifdef __linux__
 	if ( useTimerFD )
 	{
@@ -326,6 +332,7 @@ int setTimingMode( int mode )
 	useTimerFD = (mode == TIMING_MECH_TIMERFD);
 #endif
 	useVsyncSync = (mode == TIMING_MECH_VSYNC);
+	usePreciseSleep = (mode == TIMING_MECH_PRECISE);
 	resetVsyncState();
 	videoVsyncResetRefresh();
 
@@ -694,6 +701,20 @@ static int highPrecSleep( FCEU::timeStampRecord &ts )
 	return ret;
 }
 
+// Waits for time_left. With the precise mechanism, a wait that ends at the frame deadline sleeps to
+// shortly before it and spins for the rest; partial waits and paused waits only sleep.
+static void frameWait( FCEU::timeStampRecord &time_left, bool endsAtDeadline )
+{
+	if ( usePreciseSleep && endsAtDeadline )
+	{
+		FCEU::preciseSleepFor( std::chrono::microseconds( time_left.toMicroSeconds() ) );
+	}
+	else
+	{
+		highPrecSleep( time_left );
+	}
+}
+
 static void recordFrameStats( FCEU::timeStampRecord cur_time, FCEU::timeStampRecord idleStart )
 {
 	if ( !keepFrameTimeStats )
@@ -900,7 +921,7 @@ SpeedThrottle(void)
 	}
 	else if ( !time_left.isZero() )
 	{
-		highPrecSleep( time_left );
+		frameWait( time_left, !InFrame && !isEmuPaused );
 	}
 	else
 	{
@@ -913,7 +934,7 @@ SpeedThrottle(void)
 #else
 	if ( !time_left.isZero() )
 	{
-		highPrecSleep( time_left );
+		frameWait( time_left, !InFrame && !isEmuPaused );
 	}
 	else
 	{

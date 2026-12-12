@@ -9,7 +9,8 @@ enum
 {
 	TIMING_MECH_SLEEP = 0,   // nanosleep / SDL_Delay
 	TIMING_MECH_TIMERFD = 1, // Linux timerfd
-	TIMING_MECH_VSYNC = 2    // Paced by video buffer swaps in the GUI thread, or the vblank monitor thread on Windows
+	TIMING_MECH_VSYNC = 2,   // Paced by video buffer swaps in the GUI thread, or the vblank monitor thread on Windows
+	TIMING_MECH_PRECISE = 3  // Sleep to shortly before the frame deadline, then spin
 };
 
 // Called from the GUI thread after each vsync paced buffer swap
@@ -20,7 +21,7 @@ double videoVsyncRefreshPeriod(void);
 // How frames are currently paced, for display purposes
 enum
 {
-	PACING_TIMER = 0,        // sleep or timerfd mechanism selected
+	PACING_TIMER = 0,        // sleep, timerfd or precise mechanism selected
 	PACING_VSYNC_MEASURING,  // Video VSync selected; measuring the refresh period (timer paced)
 	PACING_VSYNC_LOCKED,     // Video VSync selected and locked to the display
 	PACING_VSYNC_NO_SWAPS    // Video VSync selected but no swaps arrive (timer paced fallback)

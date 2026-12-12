@@ -139,6 +139,14 @@ not saved in the configuration.</p>
 	<li><strong>SDL_Delay</strong> (Windows) or <strong>NanoSleep</strong> (other systems): the default sleep
 	function.</li>
 	<li><strong>Timer FD</strong>: Linux only. Uses a Linux timer file descriptor (<code>timerfd</code>).</li>
+	<li><strong>Precise Sleep</strong>: sleeps until shortly before the frame is due, then spins (busy waits) for
+	the remaining fraction of a millisecond. The sleeps are planned from how far each earlier sleep in the same wait
+	overslept, so the spin stays about 0.25&nbsp;ms long. Frames start within a few microseconds of their
+	deadline, where the sleep function and Timer FD typically wake 50 to 200 microseconds late. The spin costs a few
+	percent of one CPU core. On Windows it uses a high resolution waitable timer (Windows 10 version 1803 or later)
+	instead of <code>SDL_Delay</code>, which only sleeps in whole milliseconds. It does not spin while the emulator
+	is paused. At slow emulation speeds, where a wait is split into parts of up to 50&nbsp;ms, only the last part
+	spins.</li>
 	<li><strong>Video VSync</strong>: the emulation thread waits for the video buffer swap of the main window
 	instead of a timer, so frame pacing follows the display refresh. Available with the OpenGL and Vulkan video
 	drivers and only while <em>Enable Vertical Sync</em> is turned on in the video settings; the choice is

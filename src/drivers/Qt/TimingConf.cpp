@@ -191,7 +191,7 @@ TimingConfDialog_t::TimingConfDialog_t(QWidget *parent)
 
 	hbox = new QHBoxLayout();
 	timingDevSelBox = new QComboBox();
-	timingDevSelBox->setToolTip(tr("Select how the emulator waits between frame timing deadlines. Timer FD is available only on Linux. Video VSync follows the display refresh of the OpenGL or Vulkan viewer; on Windows it follows the display refresh directly with any video driver."));
+	timingDevSelBox->setToolTip(tr("Select how the emulator waits between frame timing deadlines. Timer FD is available only on Linux. Precise Sleep sleeps to shortly before each deadline and spins for the rest. Video VSync follows the display refresh of the OpenGL or Vulkan viewer; on Windows it follows the display refresh directly with any video driver."));
 	timingDevSelBox->setWhatsThis(tr("This selects the timer mechanism used to wait between frames. Available choices depend on the operating system; Timer FD is Linux-specific."));
 #ifdef WIN32
 	timingDevSelBox->addItem(tr("SDL_Delay"), 0);
@@ -202,6 +202,11 @@ TimingConfDialog_t::TimingConfDialog_t(QWidget *parent)
 #ifdef __linux__
 	timingDevSelBox->addItem(tr("Timer FD"), TIMING_MECH_TIMERFD);
 #endif
+	timingDevSelBox->addItem(tr("Precise Sleep"), TIMING_MECH_PRECISE);
+	timingDevSelBox->setItemData(timingDevSelBox->count() - 1,
+		tr("Sleep until shortly before each frame deadline, then spin for the remaining fraction of a millisecond. "
+		   "Frame timing is more accurate than with the sleep function, at the cost of a small amount of extra CPU time."),
+		Qt::ToolTipRole);
 	timingDevSelBox->addItem(tr("Video VSync"), TIMING_MECH_VSYNC);
 	timingDevSelBox->setItemData(timingDevSelBox->count() - 1,
 		tr("Pace emulation from the display refresh. On Windows this uses a display vblank monitor with any video driver. Elsewhere it requires the OpenGL or Vulkan driver with Enable Vertical Sync turned on. If refresh notifications stop, frames fall back to timer pacing."),
