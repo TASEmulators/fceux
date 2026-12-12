@@ -341,7 +341,11 @@ int ConsoleViewSDL_t::init(void)
 		}		
 	}
 
-	SDL_GetRendererOutputSize( sdlRenderer, &sdlRendW, &sdlRendH );
+	if ( SDL_GetRendererOutputSize( sdlRenderer, &sdlRendW, &sdlRendH ) != 0 )
+	{
+		fprintf(stderr, "[SDL] Failed to get renderer output size: %s\n", SDL_GetError());
+		return -1;
+	}
 
 	printf("[SDL] Renderer Output Size: %i x %i \n", sdlRendW, sdlRendH );
 
@@ -742,6 +746,24 @@ void ConsoleViewSDL_t::render(void)
 
 	if ( (sdlRenderer == NULL) || (sdlTexture == NULL) )
   	{
+		return;
+	}
+
+	// Qt geometry and mouse coordinates are logical pixels; SDL renders to the
+	// output in physical pixels, which can change when the window moves screens.
+	if ( SDL_GetRendererOutputSize( sdlRenderer, &sdlRendW, &sdlRendH ) != 0 )
+	{
+		fprintf(stderr, "[SDL] Failed to get renderer output size: %s\n", SDL_GetError());
+		return;
+	}
+	if ( view_width <= 0 || view_height <= 0 || sdlRendW <= 0 || sdlRendH <= 0 )
+	{
+		return;
+	}
+	if ( SDL_RenderSetScale( sdlRenderer, (float)sdlRendW / view_width,
+		(float)sdlRendH / view_height ) != 0 )
+	{
+		fprintf(stderr, "[SDL] Failed to set renderer scale: %s\n", SDL_GetError());
 		return;
 	}
 
