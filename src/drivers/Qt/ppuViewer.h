@@ -37,9 +37,6 @@ struct ppuPatternTable_t
 			char   val;
 		} pixel[8][8];
 
-		int  x;
-		int  y;
-
 	} tile[16][16];
 
 	int  w;
@@ -60,6 +57,7 @@ class ppuPatternView_t : public QWidget
 		void setTileLabel( QLabel *l );
 		void setTileCoord( int x, int y );
 		void setHoverFocus( bool h );
+		void refresh(void);
 		QPoint convPixToTile( QPoint p );
 
 		bool getHoverFocus(void){ return hover2Focus; };
@@ -85,6 +83,15 @@ class ppuPatternView_t : public QWidget
 		QLabel *tileLabel;
 		QPoint  selTile;
 		ppuPatternTable_t *pattern;
+		QImage image;
+		bool drawn = false;
+		int drawnMode = -1;
+		bool drawnSprite16 = false;
+		bool drawnGrid = false;
+		bool drawnSelector = false;
+		QPoint drawnTile;
+		QRgb drawnGridColor = 0;
+		QRgb drawnSelColor = 0;
    public slots:
 	void toggleTileGridLines(void);
    private slots:
@@ -112,6 +119,7 @@ class tilePaletteView_t : public QWidget
 		~tilePaletteView_t(void);
 
 		void setIndex( int val );
+		void refresh(void);
 	protected:
 		void paintEvent(QPaintEvent *event) override;
 		void resizeEvent(QResizeEvent *event) override;
@@ -130,6 +138,9 @@ class tilePaletteView_t : public QWidget
 		int  boxWidth;
 		int  boxHeight;
 		int  selBox;
+		bool drawn = false;
+		std::array<int, 4> palValue;
+		std::array<QRgb, 4> palColor;
 
 	private slots:
 		void openColorPicker(void);
@@ -271,6 +282,7 @@ class ppuViewerDialog_t : public QDialog
 		tilePaletteView_t *tilePalView[8];
 	protected:
 
+		bool event(QEvent *event) override;
 		void closeEvent(QCloseEvent *bar) override;
 	private:
 
@@ -283,8 +295,6 @@ class ppuViewerDialog_t : public QDialog
 		QSlider    *refreshSlider;
 		QSpinBox   *scanLineEdit;
 		QTimer     *updateTimer;
-
-		int         cycleCount;
 
 	public slots:
 		void closeWindow(void);

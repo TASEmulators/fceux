@@ -81,7 +81,6 @@ static uint8_t pallast[32+3] = { 0 }; // palette cache for change comparison
 static uint8_t palcache[36] = { 0 }; //palette cache for drawing
 static uint8_t chrcache0[0x1000] = {0}, chrcache1[0x1000] = {0}, logcache0[0x1000] = {0}, logcache1[0x1000] = {0}; //cache CHR, fixes a refresh problem when right-clicking
 static uint8_t oam[256];
-static bool	redrawWindow = true;
 
 static void initPPUViewer(void);
 static ppuPatternTable_t pattern0;
@@ -346,10 +345,17 @@ ppuViewerDialog_t::ppuViewerDialog_t(QWidget *parent)
 
 	connect( refreshSlider, SIGNAL(valueChanged(int)), this, SLOT(refreshSliderChanged(int)));
 
-	cycleCount  = 0;
 	PPUViewSkip = 100;
 	
 	FCEUD_UpdatePPUView( -1, 1 );
+	for (int i=0; i<2; i++)
+	{
+		patternView[i]->refresh();
+	}
+	for (int i=0; i<8; i++)
+	{
+		tilePalView[i]->refresh();
+	}
 
 	//-----------------------------------------------------------------------
 	// Menu 
@@ -479,6 +485,16 @@ ppuViewerDialog_t::~ppuViewerDialog_t(void)
 	settings.setValue("ppuViewer/geometry", saveGeometry());
 }
 //----------------------------------------------------
+bool ppuViewerDialog_t::event(QEvent *event)
+{
+	if (event->type() == QEvent::UpdateRequest)
+	{
+		FCEU_PROFILE_FUNC("PPU Viewer flush");
+		return QDialog::event(event);
+	}
+	return QDialog::event(event);
+}
+//----------------------------------------------------
 void ppuViewerDialog_t::closeEvent(QCloseEvent *event)
 {
 	QSettings settings;
@@ -500,15 +516,16 @@ void ppuViewerDialog_t::closeWindow(void)
 //----------------------------------------------------
 void ppuViewerDialog_t::periodicUpdate(void)
 {
-	cycleCount = (cycleCount + 1) % 4;
-
-	if ( redrawWindow || (cycleCount == 0) )
+	FCEU_PROFILE_FUNC("PPU Viewer update");
+	for (int i=0; i<2; i++)
 	{
-		this->update();
-		redrawWindow = false;
+		patternView[i]->updateCycleCounter();
+		patternView[i]->refresh();
 	}
-	patternView[0]->updateCycleCounter();
-	patternView[1]->updateCycleCounter();
+	for (int i=0; i<8; i++)
+	{
+		tilePalView[i]->refresh();
+	}
 
 	if ( scanLineEdit->value() != PPUViewScanline )
 	{
@@ -605,6 +622,7 @@ ppuPatternView_t::ppuPatternView_t( int patternIndexID, QWidget *parent)
 	}
 
 	g_config->getOption("SDL.PPU_TileFocusPolicy", &hover2Focus );
+	setAttribute( Qt::WA_OpaquePaintEvent );
 }
 //----------------------------------------------------
 void ppuPatternView_t::setPattern( ppuPatternTable_t *p )
@@ -1116,216 +1134,123 @@ void ppuPatternView_t::updateCycleCounter(void)
 	cycleCount = (cycleCount + 1) % 30;
 }
 //----------------------------------------------------
-void ppuPatternView_t::paintEvent(QPaintEvent *event)
+void ppuPatternView_t::refresh(void)
 {
-	int i,j,x,y,w,h,xx,yy,ii,jj,rr;
-	QPainter painter(this);
-	QPen pen;
-	char showSelector;
+	const bool sprite16 = PPUView_sprite16Mode[patternIndex] != 0;
+	const bool validTile = selTile.x() >= 0 && selTile.x() < 16 &&
+	                       selTile.y() >= 0 && selTile.y() < 16;
+	const bool selector = mode == 0 && cycleCount < 20 && validTile;
+	const QPoint visibleTile = (mode == 1 || selector) ? selTile : QPoint(-1, -1);
+	QImage next( mode == 1 ? 8 : 128, mode == 1 ? 8 : 128, QImage::Format_RGB32 );
 
-	viewWidth  = event->rect().width();
-	viewHeight = event->rect().height();
-
-	pen = painter.pen();
-
-	//printf("PPU PatternView %ix%i \n", viewWidth, viewHeight );
-
-	pen.setWidth( 1 );
-	pen.setColor( gridColor );
-	painter.setPen( pen );
-
-	w = viewWidth / 128;
-  	h = viewHeight / 128;
-
-	pattern->w = w;
-	pattern->h = h;
-
-	xx = 0; yy = 0;
-
-	showSelector = (cycleCount < 20) && (selTile.x() >= 0) && (selTile.y() >= 0);
-
-	if ( mode == 1 )
+	if (mode == 1)
 	{
-		w = viewWidth / 8;
-		h = viewHeight / 8;
-	
-		if ( w < h )
+		if (validTile)
 		{
-		   h = w;
+			for (int y=0; y<8; y++)
+			{
+				QRgb *line = reinterpret_cast<QRgb*>(next.scanLine(y));
+				for (int x=0; x<8; x++)
+					line[x] = pattern->tile[selTile.y()][selTile.x()].pixel[y][x].color.rgb();
+			}
 		}
 		else
 		{
-		   w = h;
-		}
-		
-		ii = selTile.x();
-		jj = selTile.y();
-		
-		// Draw Tile Pixels as rectangles
-		for (x=0; x < 8; x++)
-		{
-			yy = 0;
-
-			for (y=0; y < 8; y++)
-			{
-				painter.fillRect( xx, yy, w, h, pattern->tile[jj][ii].pixel[y][x].color );
-				yy += h;
-			}
-			xx += w;
-		}
-
-		if ( drawTileGrid )
-		{
-			// Draw Tile Pixel grid lines
-			xx = 0; y = 8*h;
-			
-			for (x=0; x<9; x++)
-			{
-			           painter.drawLine( xx, 0 , xx, y ); xx += w;
-			}
-			yy = 0; x = 8*w;
-			
-			for (y=0; y<9; y++)
-			{
-			           painter.drawLine( 0, yy , x, yy ); yy += h;
-			}
-		}
-	}
-	else if ( PPUView_sprite16Mode[ patternIndex ] )
-	{
-		for (i=0; i<16; i++) //Columns
-		{
-			for (j=0; j<16; j++) //Rows
-			{
-				rr = (j%2);
-				jj =  j;
-
-				if ( rr )
-				{
-					jj--;
-				}
-
-				ii = (i*2)+rr;
-
-				if ( ii >= 16 )
-				{
-					ii = ii % 16;
-					jj++;
-				}
-
-				xx = (i*8)*w;
-				yy = (j*8)*h;
-
-				pattern->tile[jj][ii].x = xx;
-				pattern->tile[jj][ii].y = yy;
-
-				for (x=0; x < 8; x++)
-				{
-					yy = (j*8)*h;
-
-					for (y=0; y < 8; y++)
-					{
-						painter.fillRect( xx, yy, w, h, pattern->tile[jj][ii].pixel[y][x].color );
-						yy += h;
-					}
-					xx += w;
-				}
-			}
-		}
-
-		if ( drawTileGrid )
-		{
-			xx = 0; y = 128*h;
-
-			for (i=0; i<16; i++) //Columns
-			{
-				painter.drawLine( xx, 0 , xx, y ); xx += (8*w);
-			}
-
-			yy = 0; x = 128*w;
-
-			for (j=0; j<16; j++) //Rows
-			{
-				painter.drawLine( 0, yy , x, yy ); yy += (8*h);
-			}
-		}
-
-		if ( showSelector )
-		{
-			xx = pattern->tile[ selTile.y() ][ selTile.x() ].x;
-			yy = pattern->tile[ selTile.y() ][ selTile.x() ].y;
-
-			pen.setWidth( 3 );
-			pen.setColor( QColor(  0,  0,  0) );
-			painter.setPen( pen );
-
-			painter.drawRect( xx, yy, w*8, h*8 );
-
-			pen.setWidth( 1 );
-			pen.setColor( selTileColor );
-			painter.setPen( pen );
-
-			painter.drawRect( xx, yy, w*8, h*8 );
+			next.fill( Qt::black );
 		}
 	}
 	else
 	{
-		for (i=0; i<16; i++) //Columns
+		for (int row=0; row<16; row++)
 		{
-			for (j=0; j<16; j++) //Rows
+			for (int col=0; col<16; col++)
 			{
-				xx = (i*8)*w;
-				yy = (j*8)*h;
-
-				pattern->tile[j][i].x = xx;
-				pattern->tile[j][i].y = yy;
-
-				for (x=0; x < 8; x++)
+				const int tileX = sprite16 ? (col * 2 + row % 2) % 16 : col;
+				const int tileY = sprite16 ? (row / 2 * 2 + col / 8) : row;
+				for (int y=0; y<8; y++)
 				{
-					yy = (j*8)*h;
-
-					for (y=0; y < 8; y++)
-					{
-						painter.fillRect( xx, yy, w, h, pattern->tile[j][i].pixel[y][x].color );
-						yy += h;
-					}
-					xx += w;
+					QRgb *line = reinterpret_cast<QRgb*>(next.scanLine(row * 8 + y)) + col * 8;
+					for (int x=0; x<8; x++)
+						line[x] = pattern->tile[tileY][tileX].pixel[y][x].color.rgb();
 				}
 			}
 		}
+	}
+	if (drawn && next == image && drawnMode == mode && drawnSprite16 == sprite16 &&
+	    drawnGrid == drawTileGrid && drawnSelector == selector && drawnTile == visibleTile &&
+	    drawnGridColor == gridColor.rgba() && drawnSelColor == selTileColor.rgba())
+		return;
 
-		if ( drawTileGrid )
+	image.swap(next);
+	drawn = true;
+	drawnMode = mode;
+	drawnSprite16 = sprite16;
+	drawnGrid = drawTileGrid;
+	drawnSelector = selector;
+	drawnTile = visibleTile;
+	drawnGridColor = gridColor.rgba();
+	drawnSelColor = selTileColor.rgba();
+	update();
+}
+//----------------------------------------------------
+void ppuPatternView_t::paintEvent(QPaintEvent *event)
+{
+	FCEU_PROFILE_FUNC("PPU Viewer pattern paint");
+	QPainter painter(this);
+	QPen pen;
+	(void)event;
+	viewWidth = width();
+	viewHeight = height();
+	painter.fillRect( rect(), palette().window() );
+	pen.setWidth( 1 );
+	pen.setColor( QColor::fromRgba(drawnGridColor) );
+	painter.setPen( pen );
+
+	int w = viewWidth / 128;
+	int h = viewHeight / 128;
+	pattern->w = w;
+	pattern->h = h;
+
+	if ( drawnMode == 1 )
+	{
+		w = viewWidth / 8;
+		h = viewHeight / 8;
+		if ( w < h )
+			h = w;
+		else
+			w = h;
+		painter.drawImage( QRect(0, 0, 8*w, 8*h), image );
+		if ( drawnGrid )
 		{
-			xx = 0; y = 128*h;
-
-			for (i=0; i<16; i++) //Columns
-			{
-				painter.drawLine( xx, 0 , xx, y ); xx += (8*w);
-			}
-
-			yy = 0; x = 128*w;
-
-			for (j=0; j<16; j++) //Rows
-			{
-				painter.drawLine( 0, yy , x, yy ); yy += (8*h);
-			}
+			for (int i=0; i<9; i++)
+				painter.drawLine( i*w, 0, i*w, 8*h );
+			for (int i=0; i<9; i++)
+				painter.drawLine( 0, i*h, 8*w, i*h );
 		}
-
-		if ( showSelector )
+	}
+	else
+	{
+		painter.drawImage( QRect(0, 0, 128*w, 128*h), image );
+		if ( drawnGrid )
 		{
-			xx = pattern->tile[ selTile.y() ][ selTile.x() ].x;
-			yy = pattern->tile[ selTile.y() ][ selTile.x() ].y;
-
+			for (int i=0; i<16; i++)
+				painter.drawLine( i*8*w, 0, i*8*w, 128*h );
+			for (int i=0; i<16; i++)
+				painter.drawLine( 0, i*8*h, 128*w, i*8*h );
+		}
+		if ( drawnSelector )
+		{
+			const int col = drawnSprite16 ? drawnTile.x()/2 + (drawnTile.y()%2)*8 : drawnTile.x();
+			const int row = drawnSprite16 ? (drawnTile.y()/2)*2 + drawnTile.x()%2 : drawnTile.y();
+			const int xx = col * 8 * w;
+			const int yy = row * 8 * h;
 			pen.setWidth( 3 );
 			pen.setColor( QColor(  0,  0,  0) );
 			painter.setPen( pen );
-
 			painter.drawRect( xx, yy, w*8, h*8 );
-
 			pen.setWidth( 1 );
-			pen.setColor( selTileColor );
+			pen.setColor( QColor::fromRgba(drawnSelColor) );
 			painter.setPen( pen );
-
 			painter.drawRect( xx, yy, w*8, h*8 );
 		}
 	}
@@ -1699,7 +1624,6 @@ void FCEUD_UpdatePPUView(int scanline, int refreshchr)
 
 		drawSpriteTable();
 	}
-	redrawWindow = true;
 }
 //----------------------------------------------------
 //-- Tile Palette View
@@ -1717,6 +1641,9 @@ tilePaletteView_t::tilePaletteView_t(QWidget *parent)
 	boxHeight = viewHeight;
 	palIdx = 0;
 	selBox = 0;
+	palValue.fill( -1 );
+	palColor.fill( qRgb(0, 0, 0) );
+	setAttribute( Qt::WA_OpaquePaintEvent );
 }
 //----------------------------------------------------
 tilePaletteView_t::~tilePaletteView_t(void)
@@ -1921,11 +1848,37 @@ void tilePaletteView_t::resizeEvent(QResizeEvent *event)
 {
 	viewWidth  = event->size().width();
 	viewHeight = event->size().height();
+	boxWidth = viewWidth / 4;
+	boxHeight = viewHeight;
+}
+//----------------------------------------------------
+void tilePaletteView_t::refresh(void)
+{
+	std::array<int, 4> values;
+	std::array<QRgb, 4> colors;
+	for (int x=0; x<4; x++)
+	{
+		values[x] = -1;
+		colors[x] = qRgb(0, 0, 0);
+		if (palo != NULL)
+		{
+			const int p = palcache[(palIdx << 2) | x];
+			values[x] = p;
+			colors[x] = qRgb(palo[p].r, palo[p].g, palo[p].b);
+		}
+	}
+	if (drawn && values == palValue && colors == palColor)
+		return;
+	palValue = values;
+	palColor = colors;
+	drawn = true;
+	update();
 }
 //----------------------------------------------------
 void tilePaletteView_t::paintEvent(QPaintEvent *event)
 {
-	int x,w,h,xx,yy,p,p2,i,j;
+	FCEU_PROFILE_FUNC("PPU Viewer palette paint");
+	int x,w,h,xx,yy,p,i,j;
 	QPainter painter(this);
 	QColor color( 0, 0, 0);
 	QColor  white(255,255,255), black(0,0,0);
@@ -1935,8 +1888,9 @@ void tilePaletteView_t::paintEvent(QPaintEvent *event)
 
 	//pen = painter.pen();
 
-	viewWidth  = event->rect().width();
-	viewHeight = event->rect().height();
+	(void)event;
+	viewWidth  = width();
+	viewHeight = height();
 
 	w = viewWidth  / 4;
   	h = viewHeight;
@@ -1956,18 +1910,15 @@ void tilePaletteView_t::paintEvent(QPaintEvent *event)
 	i = w / 4;
 	j = h / 4;
 
-	p2 = palIdx << 2;
+	painter.fillRect( rect(), palette().window() );
 	yy = 0;
 	xx = 0;
 	for (x=0; x < 4; x++)
 	{
-		if ( palo != NULL )
+		p = palValue[x];
+		color = QColor(palColor[x]);
+		if ( p >= 0 )
 		{
-			p = palcache[p2 | x];
-			color.setBlue( palo[p].b );
-			color.setGreen( palo[p].g );
-			color.setRed( palo[p].r );
-
 			c[0] = conv2hex( (p & 0xF0) >> 4 );
 			c[1] = conv2hex(  p & 0x0F);
 			c[2] =  0;
