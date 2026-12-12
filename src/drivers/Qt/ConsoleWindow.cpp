@@ -581,13 +581,15 @@ void consoleWin_t::initScreenHandler(void)
 
 			if (hdl != NULL)
 			{
-				//printf("Connecting to screenChanged Signal\n");
-				connect( hdl, SIGNAL(screenChanged(QScreen*)), this, SLOT(winScreenChanged(QScreen*)) );
 				scrHandlerConnected = true;
 
 				vsyncMonitorSetWindow( (void*)hdl->winId() );
 
-				winScreenChanged( hdl->screen() );
+				connect( hdl, &QWindow::screenChanged, this, [this](QScreen *scr)
+				{
+					winScreenChanged( scr, true );
+				} );
+				winScreenChanged( hdl->screen(), false );
 
 				connect( hdl, SIGNAL(activeChanged(void)), this, SLOT(winActiveChanged(void)) );
 			}
@@ -596,9 +598,9 @@ void consoleWin_t::initScreenHandler(void)
 
 }
 
-void consoleWin_t::winScreenChanged(QScreen *scr)
+void consoleWin_t::winScreenChanged(QScreen *scr, bool showNotice)
 {
-	if ( scr == NULL )
+	if ( scr == nullptr )
 	{
 		return;
 	}
@@ -620,6 +622,14 @@ void consoleWin_t::winScreenChanged(QScreen *scr)
 	FCEU_printf("Screen: '%s', logical geometry %d x %d at (%d, %d), scale %.2f, %.3f Hz\n",
 		qUtf8Printable(name), geometry.width(), geometry.height(), geometry.x(), geometry.y(),
 		scr->devicePixelRatio(), refreshRate );
+
+	if ( showNotice )
+	{
+		const QString statusMessage = QStringLiteral("Screen: %1 (%2 Hz)")
+			.arg(name)
+			.arg(refreshRate, 0, 'f', 1);
+		postStatusMessage(qUtf8Printable(statusMessage));
+	}
 	emit refreshRateChanged(refreshRate);
 
 	//printf("Screen Changed: %p\n", scr );

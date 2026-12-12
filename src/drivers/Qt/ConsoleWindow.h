@@ -351,6 +351,7 @@ class  consoleWin_t : public QMainWindow
 	private:
 		void initHotKeys(void);
 		void initScreenHandler(void);
+		void winScreenChanged( QScreen *scr, bool showNotice );
 		void createMainMenu(void);
 		// True (and tells the user) when a tool is requested that hardcore mode does not allow.
 		bool hardcoreBlocked(void);
@@ -536,7 +537,6 @@ class  consoleWin_t : public QMainWindow
 		void wavRecordStart(void);
 		void wavRecordAsStart(void);
 		void wavRecordStop(void);
-		void winScreenChanged( QScreen *scr );
 		void winActiveChanged(void);
 		void emuFrameFinish(void);
 		void toggleMenuAutoHide(bool);
