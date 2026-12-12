@@ -29,6 +29,7 @@
 #include <QScrollBar>
 #include <QSpinBox>
 #include <QPainter>
+#include <QFontMetricsF>
 #include <QMenuBar>
 #include <QFileDialog>
 #include <QFontDialog>
@@ -47,6 +48,7 @@
 #include "../../version.h"
 #include "../../movie.h"
 #include "../../palette.h"
+#include "../../profiler.h"
 #include "../../fds.h"
 #include "../../ppu.h"
 #include "../../cart.h"
@@ -1600,6 +1602,16 @@ void HexEditorDialog_t::populateBookmarkMenu(void)
 	}
 }
 //----------------------------------------------------------------------------
+bool HexEditorDialog_t::event(QEvent *event)
+{
+	if (event->type() == QEvent::UpdateRequest)
+	{
+		FCEU_PROFILE_FUNC("Hex Editor flush");
+		return QDialog::event(event);
+	}
+	return QDialog::event(event);
+}
+//----------------------------------------------------------------------------
 void HexEditorDialog_t::closeEvent(QCloseEvent *event)
 {
 	QSettings settings;
@@ -1882,6 +1894,7 @@ void HexEditorDialog_t::openDebugSymbolEditWindow( int addr )
 //----------------------------------------------------------------------------
 void HexEditorDialog_t::updatePeriodic(void)
 {
+	FCEU_PROFILE_FUNC("Hex Editor update");
 	//printf("Update Periodic\n");
 	
 	undoEditAct->setEnabled( romEditList.undoQueueSize() > 0 );
@@ -2123,6 +2136,7 @@ QHexEdit::~QHexEdit(void)
 void QHexEdit::calcFontData(void)
 {
 	 this->setFont(font);
+	 textCache.clear();
     QFontMetrics metrics(font);
 #if QT_VERSION > QT_VERSION_CHECK(5, 11, 0)
     pxCharWidth = metrics.horizontalAdvance(QLatin1Char('2'));
@@ -2143,6 +2157,42 @@ void QHexEdit::calcFontData(void)
     pxCursorHeight = pxCharHeight;
     //_pxSelectionSub = _pxCharHeight / 5;
 	 viewLines   = (viewHeight - pxLineSpacing) / pxLineSpacing;
+}
+//----------------------------------------------------------------------------
+void QHexEdit::drawCachedText( QPainter &painter, int x, int baseline, const QString &text )
+{
+	auto lookup = [&]() {
+		auto it = textCache.find(text);
+		if (it == textCache.end())
+		{
+			if (textCache.size() >= 1024)
+				textCache.clear();
+			QStaticText cached(text);
+			cached.setTextFormat(Qt::PlainText);
+			cached.prepare(QTransform(), font);
+			it = textCache.insert(text, cached);
+		}
+		return it;
+	};
+	decltype(textCache.begin()) it;
+	if (profileTextSample)
+	{
+		FCEU_PROFILE_FUNC("Hex Editor sample text cache lookup");
+		it = lookup();
+	}
+	else
+	{
+		it = lookup();
+	}
+	if (profileTextSample)
+	{
+		FCEU_PROFILE_FUNC("Hex Editor sample text draw");
+		painter.drawStaticText(QPointF(x, baseline - textAscent), it.value());
+	}
+	else
+	{
+		painter.drawStaticText(QPointF(x, baseline - textAscent), it.value());
+	}
 }
 //----------------------------------------------------------------------------
 void QHexEdit::changeFontRequest(void)
@@ -3623,6 +3673,7 @@ int QHexEdit::checkMemActivity(void)
 		}
 	}
 
+	FCEU_PROFILE_FUNC("Hex Editor memory scan");
 	for (int i=0; i<mb.size(); i++)
 	{
 		c = memAccessFunc(i);
@@ -3771,6 +3822,7 @@ int QHexEdit::getRomAddrColor( int addr, QColor &fg, QColor &bg )
 //----------------------------------------------------------------------------
 void QHexEdit::memModeUpdate(void)
 {
+	FCEU_PROFILE_FUNC("Hex Editor memory mode update");
 	int memSize;
 
 	switch ( getMode() )
@@ -3830,6 +3882,7 @@ void QHexEdit::memModeUpdate(void)
 //----------------------------------------------------------------------------
 void QHexEdit::paintEvent(QPaintEvent *event)
 {
+	FCEU_PROFILE_FUNC("Hex Editor paint");
 	int x, y, w, h, row, col, nrow, addr;
 	int c, cx, cy, ca, l, recty;
 	int pxCharWidth3;
@@ -3843,6 +3896,7 @@ void QHexEdit::paintEvent(QPaintEvent *event)
 	pxCharWidth3 = 3*pxCharWidth;
 
 	painter.setFont(font);
+	textAscent = QFontMetricsF(font, painter.device()).ascent();
 	w = event->rect().width();
 	h = event->rect().height();
 
@@ -3949,6 +4003,8 @@ void QHexEdit::paintEvent(QPaintEvent *event)
 
 	for ( row=0; row < nrow; row++)
 	{
+		FCEU_PROFILE_FUNC("Hex Editor paint row");
+		profileTextSample = (row == 0);
 		colHlgtStart = -1; colHlgtEnd = -1;
 
 		l = lineOffset + row;
@@ -3957,7 +4013,7 @@ void QHexEdit::paintEvent(QPaintEvent *event)
 
 		painter.setPen( fgColor );
 		snprintf( txt, sizeof(txt), "%06X", addr );
-		painter.drawText( x, y, tr(txt) );
+		drawCachedText( painter, x, y, tr(txt) );
 
 		x = pxHexOffset - pxLineXScroll;
 		recty = pxYoffset + (pxLineSpacing*row) - pxCursorHeight + pxLineLead - (pxLineLead/2); // This must be this way to avoid rounding error
@@ -4062,11 +4118,11 @@ void QHexEdit::paintEvent(QPaintEvent *event)
 								txt[0] = convToXchar( (editValue >> 4) & 0x0F );
 								txt[1] = 0;
 							}
-							painter.drawText( cx, y, tr(txt) );
+							drawCachedText( painter, cx, y, tr(txt) );
 						}
 						else
 						{
-							painter.drawText( pxHexAscii + (col*pxCharWidth) - pxLineXScroll, y, asciiTxt );
+							drawCachedText( painter, pxHexAscii + (col*pxCharWidth) - pxLineXScroll, y, asciiTxt );
 						}
 					}
 				        painter.setPen( fgColor );
@@ -4153,9 +4209,9 @@ void QHexEdit::paintEvent(QPaintEvent *event)
 					txt[1] = convToXchar( c & 0x0F );
 					txt[2] = 0;
 
-					painter.drawText( x, y, tr(txt) );
+					drawCachedText( painter, x, y, tr(txt) );
 					//painter.drawText( pxHexAscii + (col*pxCharWidth) - pxLineXScroll, y, tr(asciiTxt) );
-					painter.drawText( pxHexAscii + (col*pxCharWidth) - pxLineXScroll, y, asciiTxt );
+					drawCachedText( painter, pxHexAscii + (col*pxCharWidth) - pxLineXScroll, y, asciiTxt );
 
 					if ( cursorBlink && (ca == addr) )
 					{
@@ -4175,11 +4231,11 @@ void QHexEdit::paintEvent(QPaintEvent *event)
 								txt[0] = convToXchar( (c >> 4) & 0x0F );
 								txt[1] = 0;
 							}
-							painter.drawText( cx, y, tr(txt) );
+							drawCachedText( painter, cx, y, tr(txt) );
 						}
 						else
 						{
-							painter.drawText( pxHexAscii + (col*pxCharWidth) - pxLineXScroll, y, asciiTxt );
+							drawCachedText( painter, pxHexAscii + (col*pxCharWidth) - pxLineXScroll, y, asciiTxt );
 						}
 					}
 				}
@@ -4190,6 +4246,7 @@ void QHexEdit::paintEvent(QPaintEvent *event)
 
 		y += pxLineSpacing;
 	}
+	profileTextSample = false;
 
 	painter.setPen( fgColor );
 	for (x=0; x<16; x++)

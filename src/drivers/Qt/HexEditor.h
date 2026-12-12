@@ -24,6 +24,8 @@
 #include <QGroupBox>
 #include <QPlainTextEdit>
 #include <QKeyEvent>
+#include <QHash>
+#include <QStaticText>
 
 #include "Qt/WindowLayoutManager.h"
 
@@ -172,6 +174,7 @@ class QHexEdit : public QWidget
 		void contextMenuEvent(QContextMenuEvent *event) override;
 
 		void calcFontData(void);
+		void drawCachedText( QPainter &painter, int x, int baseline, const QString &text );
 		void resetCursor(void);
 		bool textIsHighlighted(void);
 		void setHighlightEndCoord( int x, int y );
@@ -181,6 +184,9 @@ class QHexEdit : public QWidget
 		void loadClipboard( const char *txt );
 
 		QFont      font;
+		QHash<QString, QStaticText> textCache;
+		qreal textAscent;
+		bool profileTextSample = false;
 
 		int  getRomAddrColor( int addr, QColor &fg, QColor &bg );
 
@@ -308,6 +314,7 @@ class HexEditorDialog_t : public QDialog, public WindowLayoutClient
 		HexEditorFindDialog_t  *findDialog;
 
 	protected:
+		bool event(QEvent *event) override;
 		void closeEvent(QCloseEvent *bar) override;
 
 		QScrollBar *vbar;
