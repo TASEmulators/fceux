@@ -62,7 +62,6 @@ ConsoleVideoConfDialog_t::ConsoleVideoConfDialog_t(QWidget *parent)
 	QGridLayout *grid;
 	QFont font;
 	int opt, fontCharWidth;
-	char stmp[128];
 
 	// One short line of explanation under a group title that is always visible
 	auto descriptionLabel = [](const QString &text, const QString &tip) -> QLabel *
@@ -616,8 +615,10 @@ ConsoleVideoConfDialog_t::ConsoleVideoConfDialog_t(QWidget *parent)
 	scrRateReadout->setFont( font );
 	scrRateReadout->setReadOnly(true);
 	scrRateReadout->setAlignment(Qt::AlignCenter);
-	snprintf( stmp, sizeof(stmp), "%.3f", consoleWindow->getRefreshRate() );
-	scrRateReadout->setText( tr(stmp) );
+	scrRateReadout->setText( QString::number(consoleWindow->getRefreshRate(), 'f', 3) );
+	connect( consoleWindow, &consoleWin_t::refreshRateChanged, this, [this](double rate) {
+		scrRateReadout->setText( QString::number(rate, 'f', 3) );
+	} );
 
 	hbox->addWidget( tipLabel( tr("Refresh Rate (Hz):"), tr("The refresh rate of the screen that the window is on.") ) );
 	hbox->addWidget( scrRateReadout );

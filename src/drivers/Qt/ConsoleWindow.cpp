@@ -603,7 +603,24 @@ void consoleWin_t::winScreenChanged(QScreen *scr)
 		return;
 	}
 	refreshRate = scr->refreshRate();
-	printf("Screen Refresh Rate: %f\n", scr->refreshRate() );
+
+	QString name = scr->name();
+	const QString model = scr->model();
+	if ( !model.isEmpty() && model != name )
+	{
+		name = name.isEmpty() ? model : QStringLiteral("%1 (%2)").arg(model, name);
+	}
+	if ( name.isEmpty() )
+	{
+		name = QStringLiteral("unnamed");
+	}
+
+	// Scaling Qt's logical dimensions can give the wrong pixel resolution.
+	const QRect geometry = scr->geometry();
+	FCEU_printf("Screen: '%s', logical geometry %d x %d at (%d, %d), scale %.2f, %.3f Hz\n",
+		qUtf8Printable(name), geometry.width(), geometry.height(), geometry.x(), geometry.y(),
+		scr->devicePixelRatio(), refreshRate );
+	emit refreshRateChanged(refreshRate);
 
 	//printf("Screen Changed: %p\n", scr );
 	if ( viewport_GL != NULL )

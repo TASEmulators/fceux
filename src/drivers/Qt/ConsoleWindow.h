@@ -375,6 +375,7 @@ class  consoleWin_t : public QMainWindow
 		void pauseToggled(bool state);
 		void cheatsChanged(void);
 		void paletteFileChanged(void);
+		void refreshRateChanged(double rate);
 		void statusMessageRequest(QString msg);
 
 	public slots:
