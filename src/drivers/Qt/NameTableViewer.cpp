@@ -39,6 +39,7 @@
 #include "../../ines.h"
 #include "../../debug.h"
 #include "../../palette.h"
+#include "../../profiler.h"
 
 #include "Qt/ColorMenu.h"
 #include "Qt/ConsoleWindow.h"
@@ -595,6 +596,16 @@ ppuNameTableViewerDialog_t::~ppuNameTableViewerDialog_t(void)
 	//printf("Name Table Viewer Window Deleted\n");
 }
 //----------------------------------------------------
+bool ppuNameTableViewerDialog_t::event(QEvent *event)
+{
+	if (event->type() == QEvent::UpdateRequest)
+	{
+		FCEU_PROFILE_FUNC("Name Table Viewer flush");
+		return QDialog::event(event);
+	}
+	return QDialog::event(event);
+}
+//----------------------------------------------------
 void ppuNameTableViewerDialog_t::closeEvent(QCloseEvent *event)
 {
 	QSettings settings;
@@ -616,6 +627,7 @@ void ppuNameTableViewerDialog_t::closeWindow(void)
 //----------------------------------------------------
 void ppuNameTableViewerDialog_t::periodicUpdate(void)
 {
+	FCEU_PROFILE_FUNC("Name Table Viewer update");
 	updateMirrorText();
 
 	if ( redrawtables )
@@ -1421,6 +1433,7 @@ void ppuNameTableView_t::updateTable(int idx)
 //----------------------------------------------------
 void ppuNameTableView_t::calcPixelLocations(void)
 {
+	FCEU_PROFILE_FUNC("Name Table Viewer calculate pixel locations");
 	ppuNameTable_t *nt;
 	int n,i,j,ii,jj,w,h,x,y,xx,yy;
 
@@ -1468,6 +1481,7 @@ void ppuNameTableView_t::calcPixelLocations(void)
 //----------------------------------------------------
 void ppuNameTableView_t::paintEvent(QPaintEvent *event)
 {
+	FCEU_PROFILE_FUNC("Name Table Viewer table paint");
 	ppuNameTable_t *nt;
 	int n,i,j,w,h,x,y,xx,yy,ww,hh;
 	QPainter painter(this);
@@ -1503,24 +1517,28 @@ void ppuNameTableView_t::paintEvent(QPaintEvent *event)
 			continue;
 
 		}
-		for (j=0; j<30; j++)
+		if ( tableImage.size() != QSize(256, 240) )
 		{
-			for (i=0; i<32; i++)
+			tableImage = QImage( 256, 240, QImage::Format_RGB32 );
+		}
+		{
+			FCEU_PROFILE_FUNC("Name Table Viewer build table image");
+			for (j=0; j<30; j++)
 			{
 				for (y=0; y<8; y++)
 				{
-					for (x=0; x<8; x++)
+					QRgb *line = reinterpret_cast<QRgb*>( tableImage.scanLine(j*8 + y) );
+					for (i=0; i<32; i++)
 					{
-						pixelRect.setRect( nt->tile[j][i].pixel[y][x].x, nt->tile[j][i].pixel[y][x].y, w, h );
-
-						if ( viewRect.intersects( pixelRect ) )
+						for (x=0; x<8; x++)
 						{
-						   painter.fillRect( nt->tile[j][i].pixel[y][x].x, nt->tile[j][i].pixel[y][x].y, w, h, nt->tile[j][i].pixel[y][x].color );
+							line[i*8 + x] = nt->tile[j][i].pixel[y][x].color.rgb();
 						}
 					}
 				}
 			}
 		}
+		painter.drawImage( QRect(xx, yy, ww, hh), tableImage );
 		if ( drawScrollLines )
 		{
 			//ww = nt->w * 256;
@@ -1788,6 +1806,7 @@ void FCEUD_UpdateNTView(int scanline, bool drawall)
 		return;
 	}
 	NTViewSkip = 0;
+	FCEU_PROFILE_FUNC("Name Table Viewer data update");
 
 	if (chrchanged)
 	{
@@ -1826,6 +1845,7 @@ void FCEUD_UpdateNTView(int scanline, bool drawall)
 
 	for (int i=0;i<4;i++)
 	{
+		FCEU_PROFILE_FUNC("Name Table Viewer decode table");
 		DrawNameTable(scanline,i,drawall);
 	}
 
@@ -1870,6 +1890,7 @@ void ppuNameTableTileView_t::resizeEvent(QResizeEvent *event)
 //----------------------------------------------------
 void ppuNameTableTileView_t::paintEvent(QPaintEvent *event)
 {
+	FCEU_PROFILE_FUNC("Name Table Viewer tile paint");
 	int x,y,w,h,xx,yy;
 	QPainter painter(this);
 	QPen     pen;
@@ -1904,18 +1925,16 @@ void ppuNameTableTileView_t::paintEvent(QPaintEvent *event)
 
 	if (tile != nullptr)
 	{
-		// Draw Tile Pixels as rectangles
-		for (x=0; x < 8; x++)
+		QImage image( 8, 8, QImage::Format_RGB32 );
+		for (y=0; y < 8; y++)
 		{
-			yy = 0;
-	
-			for (y=0; y < 8; y++)
+			QRgb *line = reinterpret_cast<QRgb*>( image.scanLine(y) );
+			for (x=0; x < 8; x++)
 			{
-				painter.fillRect( xx, yy, w, h, tile->pixel[y][x].color );
-				yy += h;
+				line[x] = tile->pixel[y][x].color.rgb();
 			}
-			xx += w;
 		}
+		painter.drawImage( QRect(xx, yy, w*8, h*8), image );
 	}
 	else
 	{
@@ -1978,6 +1997,7 @@ void ppuNameTablePaletteView_t::resizeEvent(QResizeEvent *event)
 //----------------------------------------------------
 void ppuNameTablePaletteView_t::paintEvent(QPaintEvent *event)
 {
+	FCEU_PROFILE_FUNC("Name Table Viewer palette paint");
 	int x,w,h,xx,yy,p,p2,i,j;
 	QPainter painter(this);
 	QColor color( 0, 0, 0);

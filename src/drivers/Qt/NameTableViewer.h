@@ -3,6 +3,7 @@
 #pragma once
 
 #include <QWidget>
+#include <QImage>
 #include <QDialog>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -118,6 +119,7 @@ class ppuNameTableView_t : public QWidget
 		QPoint selTileLoc;
 		QRect  viewRect;
 		QScrollArea  *scrollArea;
+		QImage tableImage;
 
 		bool  ensureVis;
 		bool  hover2Focus;
@@ -185,6 +187,7 @@ class ppuNameTableViewerDialog_t : public QDialog
 		void setPropertyLabels( int TileID, int TileX, int TileY, int NameTable, int PPUAddress, int AttAddress, int Attrib, int palAddr );
 
 	protected:
+		bool event(QEvent *event) override;
 		void closeEvent(QCloseEvent *bar) override;
 
 		void changeRate( int divider );
