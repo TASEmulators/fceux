@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <cstdlib>
 
 #include <zlib.h>
 
@@ -12,6 +13,7 @@
 #include <QPalette>
 #include <QPaintEvent>
 #include <QMouseEvent>
+#include <QWheelEvent>
 #include <QContextMenuEvent>
 #include <QMenu>
 #include <QDateTime>
@@ -324,6 +326,43 @@ void StateSlotDock_t::resizeEvent(QResizeEvent *event)
 {
 	QDockWidget::resizeEvent(event);
 	updateVisibleCount();
+}
+//----------------------------------------------------------------------------
+void StateSlotDock_t::wheelEvent(QWheelEvent *event)
+{
+	const int delta = event->angleDelta().y();
+	if (delta == 0)
+	{
+		QDockWidget::wheelEvent(event);
+		return;
+	}
+
+	bool gameLoaded;
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+		gameLoaded = (GameInfo != nullptr);
+	}
+	if (!gameLoaded)
+	{
+		wheelRemainder = 0;
+		event->accept();
+		return;
+	}
+
+	const qint64 totalDelta = qint64(wheelRemainder) + delta;
+	const int steps = int(totalDelta / 120);
+	wheelRemainder = int(totalDelta % 120);
+
+	const int direction = (steps > 0) ? -1 : 1;
+	for (int i = 0; i < std::abs(steps); i++)
+	{
+		emit stepRequested(direction);
+	}
+	if (steps != 0)
+	{
+		refresh();
+	}
+	event->accept();
 }
 //----------------------------------------------------------------------------
 void StateSlotDock_t::dockAreaChanged(Qt::DockWidgetArea area)

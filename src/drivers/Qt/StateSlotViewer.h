@@ -73,10 +73,12 @@ signals:
 	void selectRequested(int slotId);
 	void loadRequested(int slotId);
 	void saveRequested(int slotId);
+	void stepRequested(int direction);
 
 protected:
 	void showEvent(QShowEvent *event) override;
 	void resizeEvent(QResizeEvent *event) override;
+	void wheelEvent(QWheelEvent *event) override;
 
 private:
 	bool loadThumbImage(StateSlotThumb_t *thumb, const std::string &path);
@@ -86,6 +88,7 @@ private:
 
 	std::vector<StateSlotThumb_t*> thumbs;
 	int visibleCount = 3;
+	int wheelRemainder = 0;
 	QBoxLayout *thumbLayout;
 	StateSlotContainer_t *container;
 	QColor      bgColor = Qt::black;

@@ -1380,6 +1380,13 @@ void consoleWin_t::createMainMenu(void)
 		}
 		changeState( slotId % 10 );
 	});
+	connect( stateSlotDock, &StateSlotDock_t::stepRequested, this, [this](int direction)
+	{
+		if (direction > 0)
+			incrementState();
+		else
+			decrementState();
+	});
 	connect( stateSlotDock, &StateSlotDock_t::loadRequested, this, [this](int slotId)
 	{
 		int prevBank;
