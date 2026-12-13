@@ -14,6 +14,8 @@ typedef struct __X6502 {
                                    And other junk hooked on for speed reasons.*/
   uint8 DB;         /* Data bus "cache" for reads from certain areas */
 
+  uint8 internalDB;  /* CPU-side data bus, not driven by DMA */
+
   int preexec;      /* Pre-exec'ing for debug breakpoints. */
 
 	#ifdef FCEUDEF_DEBUGGER

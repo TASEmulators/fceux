@@ -164,13 +164,19 @@ static DECLFR(JPRead)
 	if(DumpInputFile)
 		fputc(ret,DumpInputFile);
 
-	ret|=X.DB&0xC0;
+	ret|=X.DB&(newppu ? 0xE0 : 0xC0);
 
 	return(ret);
 }
 
 static DECLFW(B4016)
 {
+	// A one-cycle high pulse on the first RMW write is too short to
+	// latch the standard pads unless it crosses the get-to-put boundary.
+	static bool shortPulseOnPut = false;
+	const bool suppressPadStrobe = newppu && shortPulseOnPut;
+	shortPulseOnPut = newppu && X6502_IsRMWDummyWrite() && (V&1) && !(LastStrobe&1)
+		&& (((timestampbase + timestamp) & 1) == 0);
 	if(portFC.driver)
 		portFC.driver->Write(V&7);
 
@@ -189,7 +195,8 @@ static DECLFW(B4016)
 		//mbg 6/7/08 - I guess he means that the input drivers could track the strobing themselves
 		//I dont see why it is unreasonable here.
 		for(int i=0;i<2;i++)
-			joyports[i].driver->Strobe(i);
+			if (!suppressPadStrobe || joyports[i].type != SI_GAMEPAD)
+				joyports[i].driver->Strobe(i);
 		if(portFC.driver)
 			portFC.driver->Strobe();
 	}
@@ -316,6 +323,7 @@ static void LoadGP(int w, MovieRecord* mr)
 //basic joystick port driver
 static uint8 ReadGP(int w)
 {
+	if (newppu && (LastStrobe&1)) return joy[w]&1;
 	uint8 ret;
 
 	if(joy_readbit[w]>=8)
@@ -331,7 +339,7 @@ static uint8 ReadGP(int w)
 	{
 		if(joy_readbit[w]==19-w) ret|=1;
 	}
-	if(!fceuindbg)
+	if(!fceuindbg && (!newppu || joy_readbit[w]<24))
 		joy_readbit[w]++;
 	return ret;
 }

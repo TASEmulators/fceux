@@ -19,17 +19,22 @@
  */
 
 case 0x00:  /* BRK */
-            _PC++;
+          {
+            if(accurateTiming) RdMem(_PC++); else _PC++;
             PUSH(_PC>>8);
             PUSH(_PC);
+            const unsigned int vector = accurateTiming ? SelectInterruptVector() : 0xFFFE;
             PUSH(_P|U_FLAG|B_FLAG);
 	    _P|=I_FLAG;
 	    _PI|=I_FLAG;
-            _PC=RdMem(0xFFFE);
-            _PC|=RdMem(0xFFFF)<<8;
+            if(accurateTiming) interruptInstruction = true;
+            _PC=RdMem(vector);
+            _PC|=RdMem(vector+1)<<8;
             break;
+          }
 
 case 0x40:  /* RTI */
+            if(accurateTiming) { RdMem(_PC); RdRAM(0x100+_S); }
             _P=POP();
 	    /* _PI=_P; This is probably incorrect, so it's commented out. */
 	    _PI = _P;
@@ -38,22 +43,27 @@ case 0x40:  /* RTI */
             break;
             
 case 0x60:  /* RTS */
+            if(accurateTiming) { RdMem(_PC); RdRAM(0x100+_S); }
             _PC=POP();
             _PC|=POP()<<8;
-            _PC++;
+            if(accurateTiming) RdMem(_PC++); else _PC++;
             break;
 
 case 0x48: /* PHA */
+           if(accurateTiming) RdMem(_PC);
            PUSH(_A);
            break;
 case 0x08: /* PHP */
+           if(accurateTiming) RdMem(_PC);
            PUSH(_P|U_FLAG|B_FLAG);
            break;
 case 0x68: /* PLA */
+           if(accurateTiming) { RdMem(_PC); RdRAM(0x100+_S); }
            _A=POP();
            X_ZN(_A);
            break;
 case 0x28: /* PLP */
+           if(accurateTiming) { RdMem(_PC); RdRAM(0x100+_S); }
            _P=POP();
            break;
 case 0x4C:
@@ -80,6 +90,7 @@ case 0x20: /* JSR */
 	    uint8 npc;
 	    npc=RdMem(_PC);
 	    _PC++;
+	    if(accurateTiming) RdRAM(0x100 + _S);
             PUSH(_PC>>8);
             PUSH(_PC);
             _PC=RdMem(_PC)<<8;
@@ -370,21 +381,21 @@ case 0xF3: RMW_IY(INC;SBC);
 
 /* DOP */
 
-case 0x04: _PC++;break;
-case 0x14: _PC++;break;
-case 0x34: _PC++;break;
-case 0x44: _PC++;break;
-case 0x54: _PC++;break;
-case 0x64: _PC++;break;
-case 0x74: _PC++;break;
+case 0x04: if(accurateTiming) { LD_ZP((void)x); } else { _PC++; break; }
+case 0x14: if(accurateTiming) { LD_ZPX((void)x); } else { _PC++; break; }
+case 0x34: if(accurateTiming) { LD_ZPX((void)x); } else { _PC++; break; }
+case 0x44: if(accurateTiming) { LD_ZP((void)x); } else { _PC++; break; }
+case 0x54: if(accurateTiming) { LD_ZPX((void)x); } else { _PC++; break; }
+case 0x64: if(accurateTiming) { LD_ZP((void)x); } else { _PC++; break; }
+case 0x74: if(accurateTiming) { LD_ZPX((void)x); } else { _PC++; break; }
 
-case 0x80: _PC++;break;
-case 0x82: _PC++;break;
-case 0x89: _PC++;break;
-case 0xC2: _PC++;break;
-case 0xD4: _PC++;break;
-case 0xE2: _PC++;break;
-case 0xF4: _PC++;break;
+case 0x80: if(accurateTiming) { LD_IM((void)x); } else { _PC++; break; }
+case 0x82: if(accurateTiming) { LD_IM((void)x); } else { _PC++; break; }
+case 0x89: if(accurateTiming) { LD_IM((void)x); } else { _PC++; break; }
+case 0xC2: if(accurateTiming) { LD_IM((void)x); } else { _PC++; break; }
+case 0xD4: if(accurateTiming) { LD_ZPX((void)x); } else { _PC++; break; }
+case 0xE2: if(accurateTiming) { LD_IM((void)x); } else { _PC++; break; }
+case 0xF4: if(accurateTiming) { LD_ZPX((void)x); } else { _PC++; break; }
 
 /* KIL */
 
@@ -405,7 +416,7 @@ case 0xF2:ADDCYC(0xFF);
 	  break;
 
 /* LAR */
-case 0xBB: RMW_ABY(_S&=x;_A=_X=_S;X_ZN(_X));
+case 0xBB: if(accurateTiming) { LD_ABY(_S&=x;_A=_X=_S;X_ZN(_X)); } else { RMW_ABY(_S&=x;_A=_X=_S;X_ZN(_X)); }
 
 /* LAX */
 case 0xA7: LD_ZP(LDA;LDX);
@@ -459,24 +470,18 @@ case 0x5B: RMW_ABY(LSR;EOR);
 case 0x43: RMW_IX(LSR;EOR);
 case 0x53: RMW_IY(LSR;EOR);
 
-/* AXA - SHA */
-case 0x93: ST_IY(_A&_X&(((A-_Y)>>8)+1));
-case 0x9F: ST_ABY(_A&_X&(((A-_Y)>>8)+1));
+/* SHA */
+case 0x93: if(accurateTiming) { unsigned int A; GetIYWR(A); StoreUnstable(A, _Y, _A & _X); break; } else { ST_IY(_A&_X&(((A-_Y)>>8)+1)); }
+case 0x9F: if(accurateTiming) { unsigned int A; GetABIWR(A, _Y); StoreUnstable(A, _Y, _A & _X); break; } else { ST_ABY(_A&_X&(((A-_Y)>>8)+1)); }
 
-/* SYA */
-case 0x9C: /* Can't reuse existing ST_ABI macro here, due to addressing weirdness. */
-{
-   unsigned int A; GetABIWR(A,_X); A = ((_Y&((A>>8)+1)) << 8) | (A & 0xff); WrMem(A,A>>8); break;
-}
+/* SHY */
+case 0x9C: if(accurateTiming) { unsigned int A; GetABIWR(A, _X); StoreUnstable(A, _X, _Y); break; } else { unsigned int A; GetABIWR(A,_X); A = ((_Y&((A>>8)+1)) << 8) | (A & 0xff); WrMem(A,A>>8); break; }
 
-/* SXA */
-case 0x9E: /* Can't reuse existing ST_ABI macro here, due to addressing weirdness. */
-{
-   unsigned int A; GetABIWR(A,_Y); A = ((_X&((A>>8)+1)) << 8) | (A & 0xff); WrMem(A,A>>8); break;
-}
+/* SHX */
+case 0x9E: if(accurateTiming) { unsigned int A; GetABIWR(A, _Y); StoreUnstable(A, _Y, _X); break; } else { unsigned int A; GetABIWR(A,_Y); A = ((_X&((A>>8)+1)) << 8) | (A & 0xff); WrMem(A,A>>8); break; }
 
-/* XAS */
-case 0x9B: _S=_A&_X;ST_ABY(_S& (((A-_Y)>>8)+1) );
+/* SHS */
+case 0x9B: if(accurateTiming) { unsigned int A; GetABIWR(A, _Y); _S = _A & _X; StoreUnstable(A, _Y, _S); break; } else { _S=_A&_X;ST_ABY(_S& (((A-_Y)>>8)+1) ); }
 
 /* TOP */
 case 0x0C: LD_AB(;);

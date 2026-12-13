@@ -84,6 +84,8 @@ void X6502_Power(void);
 void TriggerNMI(void);
 void TriggerNMI2(void);
 
+bool X6502_IsRMWDummyWrite(void);
+void X6502_OAMDMARequest(uint8 page);
 uint8 X6502_DMR(uint32 A);
 void X6502_DMW(uint32 A, uint8 V);
 
