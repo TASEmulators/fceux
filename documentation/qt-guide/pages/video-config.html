@@ -32,7 +32,9 @@ makes one non-blocking draw attempt from the notification handler, avoiding an e
 Unavailable GPU fences or swapchain images
 are retried without waiting in the GUI thread. During fast-forward it uses the newest transferred frame
 instead of draining older frames; with vertical sync off, drawing is limited to approximately 60 Hz.
-Swapchain recreation during resize and driver submission calls can still take time.</p>
+Resizing, maximizing or restoring the Vulkan window schedules a redraw of the latest frame, even when
+emulation is paused. Out-of-date swapchains are recreated and retried without requiring a new emulated
+frame. Swapchain recreation during resize and driver submission calls can still take time.</p>
 
 <h2 id="emulation">Region and emulation</h2>
 <table>

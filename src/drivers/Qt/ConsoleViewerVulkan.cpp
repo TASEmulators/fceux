@@ -142,10 +142,13 @@ public:
 		if (res == VK_ERROR_OUT_OF_DATE_KHR)
 		{
 			swapchainDirty = true;
+			acquireBusy = true;
 			return;
 		}
 		if (res != VK_SUCCESS && res != VK_SUBOPTIMAL_KHR)
 			return;
+		if (res == VK_SUBOPTIMAL_KHR)
+			swapchainDirty = true;
 
 		memcpy(fs.stagingMapped, pixels, (size_t)frameWidth * frameHeight * sizeof(uint32_t));
 
@@ -169,6 +172,8 @@ public:
 		                              (float)background.blueF(), 1.0f } };
 		VkImageSubresourceRange range = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
 		df->vkCmdClearColorImage(cb, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clear, 1, &range);
+		// Order the background clear before the frame blit writes the same image.
+		layout(cb, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 
 		const QRect viewport = viewportCallback(
 			QSize((int)extent.width, (int)extent.height), devicePixelRatio());
@@ -228,6 +233,8 @@ public:
 		}
 		if (res == VK_ERROR_OUT_OF_DATE_KHR || res == VK_SUBOPTIMAL_KHR)
 			swapchainDirty = true;
+		if (swapchainDirty)
+			acquireBusy = true;
 	}
 
 	void setVsync(bool enabled)
@@ -252,6 +259,8 @@ protected:
 	{
 		QWindow::resizeEvent(event);
 		swapchainDirty = true;
+		if (isExposed() && exposedCallback)
+			exposedCallback();
 	}
 
 	bool event(QEvent *e) override
@@ -335,7 +344,7 @@ private:
 	{
 		VkImageMemoryBarrier b{};
 		b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-		b.srcAccessMask = (to == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL || to == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR)
+		b.srcAccessMask = from == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL
 			? VK_ACCESS_TRANSFER_WRITE_BIT : 0;
 		b.dstAccessMask = to == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL ? VK_ACCESS_TRANSFER_WRITE_BIT
 			: to == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL ? VK_ACCESS_TRANSFER_READ_BIT : 0;
@@ -808,8 +817,8 @@ void ConsoleViewVulkan_t::renderNow(void)
 	vulkanWindow->render();
 	if (vulkanWindow->acquireBusy)
 	{
-		// A single timer owns both redraws and retries; new frame notifications
-		// update localBuf without adding competing callbacks.
+		// Retry busy images and invalidated swapchains even without a new frame.
+		// A single timer owns redraws and retries; frame notifications update localBuf.
 		drawTimer->start(2);
 	}
 	if (vulkanWindow->presented)
