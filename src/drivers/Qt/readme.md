@@ -16,7 +16,10 @@ repository. `--check` verifies they are current. The guide is published at
 **Help > Documentation > Local**. The hotkey reference is generated from the
 defaults in `src/drivers/Qt/config.cpp`. Builds with Python 3 write a
 version-stamped copy to `qt-guide` in the build directory and install that copy;
-other builds install the committed pages. Neither needs a manual edit at release
+the guide build rediscovers Python on each build, preferring PATH. An explicit
+`Python3_EXECUTABLE` CMake cache setting takes precedence. If Python is removed
+after configuration, install it again or reconfigure to use the committed pages.
+Other builds install the committed pages. Neither needs a manual edit at release
 time. Install locations are `share/doc/fceux/qt-guide` (`CMAKE_INSTALL_DOCDIR`)
 on Unix, `Contents/Resources/qt-guide` in the macOS bundle and `doc/qt-guide`
 in the Windows package. The man pages in `documentation/` are separate.

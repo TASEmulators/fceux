@@ -943,9 +943,19 @@ endif()
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if (Python3_Interpreter_FOUND)
 	set(FCEUX_QT_GUIDE_DIR ${CMAKE_BINARY_DIR}/qt-guide)
+	get_property(_fceux_python_override_set CACHE Python3_EXECUTABLE PROPERTY TYPE SET)
+	if (_fceux_python_override_set)
+		get_property(_fceux_python_override CACHE Python3_EXECUTABLE PROPERTY VALUE)
+	else()
+		set(_fceux_python_override "")
+	endif()
 	add_custom_target(qt_guide ALL
-		COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/build_qt_guide.py
-			--out ${FCEUX_QT_GUIDE_DIR} --stamp-version
+		COMMAND ${CMAKE_COMMAND}
+			"-DFCEUX_PYTHON3_EXECUTABLE=${_fceux_python_override}"
+			"-DPython3_ROOT_DIR=${Python3_ROOT_DIR}"
+			"-DFCEUX_QT_GUIDE_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
+			"-DFCEUX_QT_GUIDE_OUTPUT_DIR=${FCEUX_QT_GUIDE_DIR}"
+			-P "${CMAKE_SOURCE_DIR}/scripts/BuildQtGuide.cmake"
 		COMMENT "Building Qt GUI guide"
 		VERBATIM)
 else()
