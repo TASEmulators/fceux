@@ -126,6 +126,7 @@ on the left and newest on the right; empty slots are black. Narrow viewports shr
 of the newest outcomes. Enable it here or in <strong>Options &gt; Window Text Overlay</strong>
 (<code>SDL.TextOverlay.ShowFrameOutcomes</code>, off by default). It updates on each video draw, independent
 of the text update rate, and does not require timing statistics calculations or the timing window to be open.
+Unloading a ROM clears the history back to black boxes without resetting the timing statistics counters.
 The boxes work with all video drivers and are not included in screenshots or AVI recordings.</p>
 <p>This overlay is drawn by the video driver over the whole window, not into the game image. It stays sharp at
 any window size and uses the empty bars beside or above the image when there is room; otherwise it is drawn

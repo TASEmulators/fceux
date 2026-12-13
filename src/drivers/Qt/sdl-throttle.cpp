@@ -561,6 +561,14 @@ void videoFrameTransferMark(uint32_t frameId)
 	presentHaveLatest = true;
 }
 
+void clearFramePresentHistory(void)
+{
+	memset( presentPattern, ' ', sizeof(presentPattern) );
+	presentPatternHead = 0;
+	presentHaveLatest = false;
+	presentHaveShown = false;
+}
+
 void videoFramePresentMark(void)
 {
 	char c;

@@ -111,6 +111,9 @@ void setFrameTimingSampleCount(unsigned int count);
 // for display, and the present mark when an image is submitted to the display.
 void videoFrameTransferMark(uint32_t frameId);
 void videoFramePresentMark(void);
+// Clear the displayed history and presentation baseline when a ROM is unloaded.
+// Timing counters are retained until resetFrameTiming() is called.
+void clearFramePresentHistory(void);
 // Most recent frame outcomes, oldest first: N shown, R repeated on a refresh, D dropped before a newer frame
 int  getFramePresentPattern(char *buf, int bufSize);
 
