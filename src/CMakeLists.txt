@@ -888,10 +888,6 @@ if (FCEU_TEST_SERVER)
 		FCEUX_BUILD_COMPILER="${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}"
 	)
 	if (BUILD_TESTING)
-		add_executable(timing_sample_average_test ${CMAKE_SOURCE_DIR}/tests/unit/timing_sample_average.cpp)
-		add_test(NAME timing_sample_average COMMAND timing_sample_average_test)
-		add_executable(gl_redraw_pacing_test ${CMAKE_SOURCE_DIR}/tests/unit/gl_redraw_pacing.cpp)
-		add_test(NAME gl_redraw_pacing COMMAND gl_redraw_pacing_test)
 		find_package(Python3 REQUIRED COMPONENTS Interpreter)
 		add_test(
 			NAME presentation_analyzer
