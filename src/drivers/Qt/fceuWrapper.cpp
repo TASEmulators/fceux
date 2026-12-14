@@ -1073,6 +1073,7 @@ int  fceuWrapperInit( int argc, char *argv[] )
 	g_config->getOption ("SDL.CheatsDisableAutoLS", &disableAutoLSCheats);
 
 	g_config->getOption ("SDL.DrawInputAids", &drawInputAidsEnable);
+	g_config->getOption ("SDL.ShowMovieStatusSymbols", &showStatusIconOpt);
 
 	// Initialize Autofire Pattern
 	int autofireOnFrames=1, autofireOffFrames=1;
@@ -2333,6 +2334,8 @@ int FCEUD_ShowStatusIcon(void)
 void FCEUD_ToggleStatusIcon(void)
 {
 	showStatusIconOpt = !showStatusIconOpt;
+	g_config->setOption("SDL.ShowMovieStatusSymbols", showStatusIconOpt ? 1 : 0);
+	g_config->save();
 }
 
 bool FCEUD_ShouldDrawInputAids(void)

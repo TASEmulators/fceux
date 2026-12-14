@@ -29,6 +29,7 @@ public:
 		ITEM_RERECORD,
 		ITEM_FPS,
 		ITEM_FRAME_OUTCOMES,
+		ITEM_MOVIE_SYMBOLS,
 		ITEM_COUNT
 	};
 
@@ -69,13 +70,15 @@ private:
 	ConsoleTextOverlay::Handle lagItem;
 	ConsoleTextOverlay::Handle rerecordItem;
 	ConsoleTextOverlay::Handle fpsItem;
+	ConsoleTextOverlay::Handle movieSymbolsItem;
 
 	int showFrame = 0;
-	int showMovie = 1;
+	int showMovie = 0;
 	int showLag = 0;
 	int showRerecord = 0;
 	int showFps = 0;
 	int showFrameOutcomes = 0;
+	int showMovieSymbols = 0;
 	int updateRate = DEFAULT_UPDATE_RATE_HZ;
 
 	QTimer *timer;

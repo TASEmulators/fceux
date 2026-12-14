@@ -292,6 +292,11 @@ static uint8* sline_icons[4]=
 	pause_slines
 };
 
+const uint8 *FCEU_GetRecordingStatusIcon(RecordingStatusIcon icon)
+{
+	return sline_icons[static_cast<int>(icon)];
+}
+
 static void drawstatus(uint8* XBuf, int n, int y, int xofs)
 {
 	uint8* slines=sline_icons[n];

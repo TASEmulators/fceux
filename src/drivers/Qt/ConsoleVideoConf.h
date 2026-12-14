@@ -57,6 +57,7 @@ class ConsoleVideoConfDialog_t : public QDialog
 		QCheckBox   *showFrameCount_cbx;
 		QCheckBox   *showLagCount_cbx;
 		QCheckBox   *showRerecordCount_cbx;
+		QCheckBox   *showMovieSymbols_cbx;
 		QCheckBox   *textOverlayCbx[TextOverlayDisplay_t::ITEM_COUNT];
 		QComboBox   *textOverlayRateSel;
 		#if defined(WIN32) && (QT_VERSION_MAJOR < 6)
@@ -117,6 +118,7 @@ class ConsoleVideoConfDialog_t : public QDialog
 		void  showFrameCountChanged(bool value);
 		void  showLagCountChanged( bool value );
 		void  showRerecordCountChanged( bool value );
+		void  showMovieSymbolsChanged( bool value );
 		void  textOverlayItemChanged( int item, bool checked );
 		void  textOverlayRateChanged( int index );
 		void  updateTextOverlayControls(void);

@@ -108,6 +108,9 @@ are affected by the scaler and linear filter.</p>
 		(<code>SDL.ShowLagCount</code>).</td></tr>
 		<tr><td><strong>Rerecord Count</strong></td><td>Movie rerecord count while a movie is loaded
 		(<code>SDL.ShowRerecordCount</code>).</td></tr>
+		<tr><td><strong>Movie Status Symbols</strong></td><td>Play, record and pause symbols near the bottom right
+		of the game image. Pause is also shown without an active movie
+		(<code>SDL.ShowMovieStatusSymbols</code>, on by default).</td></tr>
 		<tr><td><strong>FPS</strong></td><td>Emulation speed in frames per second, in the upper right
 		(<code>SDL.ShowFPS</code>).</td></tr>
 		<tr><td><strong>Show Controllers</strong></td><td>Shows the pressed buttons of <strong>None</strong>,
@@ -119,6 +122,17 @@ are affected by the scaler and linear filter.</p>
 <a href="hotkeys.html">Hotkeys</a>.</p>
 
 <h2 id="text-overlay">Window Text Overlay</h2>
+<p><strong>Movie Status Symbols</strong> shows the same play, record and pause shapes as the legacy overlay,
+but at window resolution, centered together in one thin outlined square box with padding around their visible
+shape. Centering is rounded to the nearest overlay pixel. The box disappears when no symbols
+are visible. Symbols use an available side, top or bottom bar, falling back to the game image
+when needed. Play is green; record and pause are red. The box matches the symbols.
+When pause and play are both active, both symbols and the box are red.
+Pause is also shown without an active movie; a finished movie keeps its play symbol.
+This option (<code>SDL.TextOverlay.ShowMovieSymbols</code>, off by default) is independent of the legacy
+symbols and the text-based <strong>Movie State</strong> option. Enable either symbol overlay, both, or neither.
+Window symbols work with all Qt video drivers and are not included in screenshots or AVI recordings.
+Their state refreshes at the selected <strong>Update Rate</strong>.</p>
 <p><strong>Frame Outcomes</strong> adds a horizontal row of 32 boxes at the bottom of the viewport, matching
 the history in Frame Timing Statistics: green means a new frame was shown, yellow means the previous frame
 was repeated, and red means an emulated frame was dropped before it could be shown. Oldest outcomes are
@@ -131,7 +145,7 @@ The boxes work with all video drivers and are not included in screenshots or AVI
 <p>This overlay is drawn by the video driver over the whole window, not into the game image. It stays sharp at
 any window size and uses the empty bars beside or above the image when there is room; otherwise it is drawn
 inside the image. The items are <strong>Frame Counter</strong> (with the movie length during a movie),
-<strong>Movie State</strong> (play, record or finished, record mode and read-only state),
+<strong>Movie State</strong> (optional text, off by default: play, record or finished, record mode and read-only state),
 <strong>Lag Counter</strong>, <strong>Rerecord Count</strong> and <strong>FPS</strong>
 (<code>SDL.TextOverlay.ShowFrame</code>, <code>ShowMovie</code>, <code>ShowLag</code>,
 <code>ShowRerecord</code>, <code>ShowFPS</code>). <strong>Update Rate</strong> sets how often the values are

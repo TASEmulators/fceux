@@ -236,6 +236,12 @@ ConsoleVideoConfDialog_t::ConsoleVideoConfDialog_t(QWidget *parent)
 	showRerecordCount_cbx  = new QCheckBox( tr("Rerecord Count") );
 	showRerecordCount_cbx->setChecked( rerecord_display );
 
+	showMovieSymbols_cbx = new QCheckBox( tr("Movie Status Symbols") );
+	showMovieSymbols_cbx->setChecked( showStatusIconOpt );
+	showMovieSymbols_cbx->setToolTip( tr("Draw play, record and pause symbols near the bottom right of the game image. "
+		"Pause is also shown without a movie. The same symbols are available in Window Text Overlay; "
+		"turning on both shows them twice.") );
+
 	// Text overlay items and update rate, independent of the video overlay checkboxes
 	for (int i = 0; i < TextOverlayDisplay_t::ITEM_COUNT; i++)
 	{
@@ -327,6 +333,7 @@ ConsoleVideoConfDialog_t::ConsoleVideoConfDialog_t(QWidget *parent)
 	connect(   showFrameCount_cbx, SIGNAL(toggled(bool)), this, SLOT(showFrameCountChanged(bool))   );
 	connect(     showLagCount_cbx, SIGNAL(toggled(bool)), this, SLOT(showLagCountChanged(bool))     );
 	connect(showRerecordCount_cbx, SIGNAL(toggled(bool)), this, SLOT(showRerecordCountChanged(bool)));
+	connect(showMovieSymbols_cbx, &QCheckBox::toggled, this, &ConsoleVideoConfDialog_t::showMovieSymbolsChanged);
 
 	connect(inputDisplaySel, SIGNAL(currentIndexChanged(int)), this, SLOT(inputDisplayChanged(int)) );
 
@@ -450,7 +457,7 @@ ConsoleVideoConfDialog_t::ConsoleVideoConfDialog_t(QWidget *parent)
 
 	{
 		QGroupBox *textGbox = new QGroupBox( tr("Window Text Overlay") );
-		textGbox->setToolTip( tr("Status text drawn by the video driver over the whole window, not into the game image. It stays sharp at any window size, "
+		textGbox->setToolTip( tr("Status text and symbols drawn by the video driver over the whole window, not into the game image. They stay sharp at any window size, "
 			"and it can use the empty bars beside or above the image. It is drawn inside the image when there is no room outside.\n"
 			"The frame counter and lag counter hotkeys do not change these items, only the ones in Video Overlay (Legacy).\n"
 			"If the same value is turned on in both overlays it is shown twice.") );
@@ -481,6 +488,7 @@ ConsoleVideoConfDialog_t::ConsoleVideoConfDialog_t(QWidget *parent)
 	vbox->addWidget( showFrameCount_cbx );
 	vbox->addWidget( showLagCount_cbx );
 	vbox->addWidget( showRerecordCount_cbx );
+	vbox->addWidget( showMovieSymbols_cbx );
 	vbox->addWidget( showFPS_cbx );
 
 	gbox  = new QGroupBox( tr("Show Controllers:") );
@@ -807,6 +815,10 @@ void ConsoleVideoConfDialog_t::periodicUpdate(void)
 	   showFrameCount_cbx->setChecked( frame_display );
 	     showLagCount_cbx->setChecked( lagCounterDisplay );
 	showRerecordCount_cbx->setChecked( rerecord_display );
+	{
+		QSignalBlocker blocker(showMovieSymbols_cbx);
+		showMovieSymbols_cbx->setChecked(showStatusIconOpt);
+	}
 
 	// Update Window Size Readouts
 	updateReadouts();
@@ -1342,6 +1354,16 @@ void ConsoleVideoConfDialog_t::textOverlayItemChanged( int item, bool checked )
 	{
 		consoleWindow->getTextOverlayDisplay()->setEnabled( static_cast<TextOverlayDisplay_t::Item>(item), checked );
 	}
+}
+//----------------------------------------------------
+void ConsoleVideoConfDialog_t::showMovieSymbolsChanged( bool value )
+{
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+		showStatusIconOpt = value;
+	}
+	g_config->setOption("SDL.ShowMovieStatusSymbols", value ? 1 : 0);
+	g_config->save();
 }
 //----------------------------------------------------
 void ConsoleVideoConfDialog_t::textOverlayRateChanged( int index )

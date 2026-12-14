@@ -68,11 +68,26 @@ void ConsoleTextOverlay::setText(Handle h, const QString &text)
 {
 	std::unique_lock<std::mutex> lock(mutex);
 
-	if ((h < 0) || (h >= static_cast<Handle>(items.size())) || !items[h].used || (items[h].text == text))
+	if ((h < 0) || (h >= static_cast<Handle>(items.size())) || !items[h].used ||
+		((items[h].text == text) && items[h].symbols.empty()))
 	{
 		return;
 	}
 	items[h].text = text;
+	items[h].symbols.clear();
+	markChanged(lock);
+}
+//----------------------------------------------------------
+void ConsoleTextOverlay::setSymbols(Handle h, const std::vector<RecordingStatusIcon> &symbols)
+{
+	std::unique_lock<std::mutex> lock(mutex);
+	if ((h < 0) || (h >= static_cast<Handle>(items.size())) || !items[h].used ||
+		((items[h].symbols == symbols) && items[h].text.isEmpty()))
+	{
+		return;
+	}
+	items[h].symbols = symbols;
+	items[h].text.clear();
 	markChanged(lock);
 }
 //----------------------------------------------------------
@@ -395,15 +410,30 @@ const ConsoleTextOverlay::Layer &ConsoleTextOverlay::render(const QSize &surface
 
 	for (const Item &item : items)
 	{
-		if (!item.used || !item.visible || item.text.isEmpty())
+		if (!item.used || !item.visible || (item.text.isEmpty() && item.symbols.empty()))
 		{
 			continue;
 		}
 		const int scale = (item.scale > 0) ? item.scale : defaultScale;
-		const int cols  = item.text.size();
+		const int symbolInset = item.symbols.empty() ? 0 : 6;
+		QRect symbolBounds;
+		for (size_t i = 0; i < item.symbols.size(); ++i)
+		{
+			const uint8 *lines = FCEU_GetRecordingStatusIcon(item.symbols[i]);
+			for (int j = 0; lines[j] != 99; j += 3)
+			{
+				symbolBounds = symbolBounds.united(QRect(static_cast<int>(i) * 16 + lines[j + 1],
+					lines[j], lines[j + 2] - lines[j + 1], 1));
+			}
+		}
+		const int symbolBoxSize = std::max(symbolBounds.width(), symbolBounds.height()) + 2 * symbolInset;
+		const int gridW = item.symbols.empty() ? item.text.size() * GLYPH_SIZE : symbolBoxSize;
+		const int gridH = item.symbols.empty() ? GLYPH_SIZE : symbolBoxSize;
+		const int symbolX = (gridW - symbolBounds.width()) / 2;
+		const int symbolY = (gridH - symbolBounds.height()) / 2;
 		const int pad   = item.outline ? 1 : 0;   // outline width in glyph pixels
-		const int w = (cols * GLYPH_SIZE + 2 * pad) * scale;
-		const int h = (GLYPH_SIZE + 2 * pad) * scale;
+		const int w = (gridW + 2 * pad) * scale;
+		const int h = (gridH + 2 * pad) * scale;
 
 		std::vector<Region> order = item.regions;
 		if (std::find(order.begin(), order.end(), REGION_IMAGE) == order.end())
@@ -458,15 +488,42 @@ const ConsoleTextOverlay::Layer &ConsoleTextOverlay::render(const QSize &surface
 		stackUsed[{chosen, item.anchor}] += h + scale;
 
 		// Glyph pixels, and the cells around them for the outline, as grids of glyph pixels
-		const int gridW = cols * GLYPH_SIZE;
-		const int gridH = GLYPH_SIZE;
 		std::vector<uint8_t> glyphs(static_cast<size_t>(gridW) * gridH, 0);
 
-		for (int row = 0; row < gridH; row++)
+		if (!item.symbols.empty())
 		{
-			for (int col = 0; col < gridW; col++)
+			// Keep the box in the glyph grid so its outline, clipping and driver paths match the icons.
+			for (int x = 0; x < gridW; ++x)
 			{
-				glyphs[static_cast<size_t>(row) * gridW + col] = glyphPixelOn(item.text, col, row) ? 1 : 0;
+				glyphs[x] = 1;
+				glyphs[static_cast<size_t>(gridH - 1) * gridW + x] = 1;
+			}
+			for (int y = 1; y < gridH - 1; ++y)
+			{
+				glyphs[static_cast<size_t>(y) * gridW] = 1;
+				glyphs[static_cast<size_t>(y) * gridW + gridW - 1] = 1;
+			}
+			for (size_t i = 0; i < item.symbols.size(); ++i)
+			{
+				const uint8 *lines = FCEU_GetRecordingStatusIcon(item.symbols[i]);
+				for (int j = 0; lines[j] != 99; j += 3)
+				{
+					for (int x = lines[j + 1]; x < lines[j + 2]; ++x)
+					{
+						glyphs[static_cast<size_t>(lines[j] - symbolBounds.top() + symbolY) * gridW +
+							symbolX + i * 16 + x - symbolBounds.left()] = 1;
+					}
+				}
+			}
+		}
+		else
+		{
+			for (int row = 0; row < gridH; row++)
+			{
+				for (int col = 0; col < gridW; col++)
+				{
+					glyphs[static_cast<size_t>(row) * gridW + col] = glyphPixelOn(item.text, col, row) ? 1 : 0;
+				}
 			}
 		}
 
@@ -505,10 +562,15 @@ const ConsoleTextOverlay::Layer &ConsoleTextOverlay::render(const QSize &surface
 			}
 		}
 		{
-			const uint32_t argb = 0xFF000000u | (item.color.rgb() & 0x00FFFFFFu);
+			const bool redSymbols = std::any_of(item.symbols.begin(), item.symbols.end(),
+				[](RecordingStatusIcon icon) { return icon != RecordingStatusIcon::Play; });
+			const uint32_t argb = item.symbols.empty() ?
+				(0xFF000000u | (item.color.rgb() & 0x00FFFFFFu)) :
+				(redSymbols ? 0xFFFF0000u : 0xFF00FF00u);
 			const size_t first = layer.solidRects.size();
 
-			buildSolidRects(glyphs, gridW, gridH, QPoint(rect.left() + pad * scale, rect.top() + pad * scale),
+			buildSolidRects(glyphs, gridW, gridH,
+				QPoint(rect.left() + pad * scale, rect.top() + pad * scale),
 				scale, layer.solidRects);
 
 			for (size_t i = first; i < layer.solidRects.size(); i++)
