@@ -886,6 +886,8 @@ if (FCEU_TEST_SERVER)
 	if (BUILD_TESTING)
 		add_executable(timing_sample_average_test ${CMAKE_SOURCE_DIR}/tests/unit/timing_sample_average.cpp)
 		add_test(NAME timing_sample_average COMMAND timing_sample_average_test)
+		add_executable(gl_redraw_pacing_test ${CMAKE_SOURCE_DIR}/tests/unit/gl_redraw_pacing.cpp)
+		add_test(NAME gl_redraw_pacing COMMAND gl_redraw_pacing_test)
 		find_package(Python3 REQUIRED COMPONENTS Interpreter)
 		add_test(
 			NAME gui_blargg_instr_test_v5

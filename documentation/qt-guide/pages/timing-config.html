@@ -85,6 +85,11 @@ not saved in the configuration.</p>
 	is measured again when the window moves to another display.</li>
 </ul>
 
+<p>With timer-based emulation pacing, the OpenGL viewer schedules redraws based on time since the
+previous draw began. Time spent drawing and presenting therefore counts toward the redraw interval,
+instead of adding a full delay after presentation. This limits redraws without synchronizing the
+emulator clock to the display; use Video VSync when display-synchronized pacing is desired.</p>
+
 <h2 id="overclocking">Overclocking (Old PPU Only)</h2>
 <p>Many NES games slow down when the CPU cannot finish the work for a frame in time. Overclocking adds dummy
 scanlines to each frame. During these scanlines the CPU keeps running, but the picture does not advance and the
