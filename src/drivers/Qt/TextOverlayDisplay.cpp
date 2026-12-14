@@ -121,7 +121,7 @@ const TextOverlayDisplay_t::ItemInfo &TextOverlayDisplay_t::itemInfo(Item item)
 		{ QT_TR_NOOP("Lag Counter"), QT_TR_NOOP("Show the lag frame count, in red while the game is lagging.") },
 		{ QT_TR_NOOP("Rerecord Count"), QT_TR_NOOP("Show the movie rerecord count while a movie is loaded.") },
 		{ QT_TR_NOOP("FPS"), QT_TR_NOOP("Show the emulation speed in frames per second.") },
-		{ QT_TR_NOOP("Frame Outcomes"), QT_TR_NOOP("Show recent frame outcomes across the bottom of the viewport, oldest to newest: green = new, yellow = repeated, red = dropped. Updates each video draw, independently of the text update rate and timing statistics window.") },
+		{ QT_TR_NOOP("Frame Outcomes"), QT_TR_NOOP("Show recent frame outcomes across the bottom of the viewport, oldest to newest: green = new, yellow = repeated, red = dropped. QPainter counts paint events only: displayed drops/repeats are unknown, and green does not guarantee smooth presentation. Updates each video draw, independently of the text update rate and timing statistics window.") },
 		{ QT_TR_NOOP("Movie Status Symbols"), QT_TR_NOOP("Show play, record and pause symbols together in a thin box in the empty bars around the image, falling back to the image when needed. Pause is also shown without a movie. Independent of Movie State text and legacy video symbols.") },
 	};
 	return info[item];

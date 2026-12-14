@@ -236,6 +236,27 @@ class PresentationTests(unittest.TestCase):
         rows = [line for line in text.splitlines() if line.startswith("|")]
         self.assertEqual(len({len(row.split("|")) for row in rows}), 1)
 
+    def test_qpainter_is_paint_only_and_vsync_is_not_applicable(self):
+        info = {"drivers": [2], "timings": [0, 2], "windowsVsync": True}
+        self.assertIsNone(supported_pair(info, 2, 0, False))
+        self.assertIsNone(supported_pair(info, 2, 2, False))
+        self.assertIn("unsupported", supported_pair(info, 2, 0, True))
+        cases = list(matrix_cases((0, 3, 2)))
+        qpainter = [case for case in cases if case["driverId"] == 2]
+        self.assertTrue(all(case["measurementLevel"] == "paint" and
+                            not case["rendererVsyncSupported"] and
+                            case["testRole"] == "compatibility-responsiveness" for case in qpainter))
+        report = {"verdict": "PASS", "build": {"configuration": "Release"}, "executableSha256": "abc",
+                  "cases": [{**qpainter[0], "verdict": "PASS",
+                             "running": {"frames": self.analyze_trace(frame_fixture())}},
+                            {**qpainter[1], "verdict": "SKIP", "reason": "Unsupported"}]}
+        text = summary_markdown(report)
+        self.assertIn("| QPainter | Sleep | N/A |", text)
+        self.assertIn("| running | Paint |", text)
+        self.assertIn("displayed outcomes unknown", text)
+        rows = [line for line in text.splitlines() if line.startswith("|")]
+        self.assertEqual(len({len(row.split("|")) for row in rows}), 1)
+
     def test_build_configuration_is_reported_by_binary_not_inferred_from_its_name(self):
         for info in ({}, {"build": {}}, {"build": {"configuration": ""}},
                      {"build": {"configuration": "Debug"}}, {"build": {"configuration": "RelWithDebInfo"}}):

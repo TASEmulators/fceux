@@ -128,7 +128,9 @@ the runner does not substitute another game. The ROM and executable SHA-256 chec
 unobscured and on the same display; avoid other heavy workloads. Each supported combination of video driver,
 timing mechanism, renderer VSync on/off and integer frame rate on/off gets a fresh process and temporary,
 otherwise-default settings. The FPS and Frame Outcomes overlays are enabled in every case. The Windows matrix
-contains 48 cases (four drivers, three timings, two VSync states, two integer-rate states), taking about 13 minutes
+enumerates 48 cases (four drivers, three timings, two VSync states, two integer-rate states).
+QPainter has no renderer VSync control: its six redundant VSync-on cases are explicitly skipped,
+leaving 42 executed cases on Windows, taking about 12 minutes
 plus startup/shutdown. Integer frame rate truncates the normal target (for example approximately 60.10 to 60 FPS
 for NTSC); it does not change the display refresh. Windows supports Video VSync timing with renderer VSync off
 through its independent display-vblank monitor. Elsewhere, that combination is explicitly skipped because genuine
@@ -139,6 +141,12 @@ normal configuration folder.</p>
 <p>VSync in the report is the application's renderer setting, verified through the test interface. A graphics
 driver or desktop compositor can still constrain actual presentation; turning this setting off is not proof
 that physical scanout is unsynchronized.</p>
+<p>QPainter is the compatibility-first default software renderer, intended to keep an image available when
+GPU-related drivers fail or show a blank image. Smooth, refresh-synchronized presentation is not guaranteed.
+Its renderer VSync is unsupported (N/A), independently of the Windows Video VSync emulation timing option.
+The Frame Outcomes overlay counts paint events only for QPainter: green outcomes
+do not establish smooth display delivery, and displayed drops/repeats are unknown. Qt and the desktop
+compositor may delay or discard updates after painting.</p>
 <p>Each run warms up for seven seconds, captures three seconds of running operation, pauses normally, settles
 for one second, and captures five seconds while paused. The test interface explicitly enables normal real-time
 execution: it does not pace the application with frame-advance requests. Duration overrides are available through
@@ -172,6 +180,12 @@ observed, capture-published presentations, divided by all publications in that s
 both capture boundaries are excluded from this denominator and counted separately. Repeat percentage is repeated
 submissions divided by all presentation submissions. Paused drops discard repeated game images, not unique
 gameplay frames. These are submission-level metrics, not physical scanout measurements.
+For QPainter, the outcome boundary is instead the paint handler: its rates, drops, repeats and outcome
+intervals describe painting only. Reports label this boundary and JSON cases record
+<code>measurementLevel</code>, <code>rendererVsyncSupported</code> and <code>testRole</code>.
+QPainter tests verify startup, continued painting, responsiveness and absence of stalls; they do not
+establish refresh synchronization. Do not rank QPainter against other drivers for presentation quality
+using these counters. Its rendering path and default selection are unchanged.
 There is no drop-rate gate yet: ideal matched-rate pacing has zero drops, but mismatched rates can require drops
 (approximately 0.16% for 60.10 FPS production versus 60 presentations/second). Bursts and alternating drops/repeats
 also matter. A p95 measurement is the nearest-rank 95th percentile: 95% of samples are at or below it, with the

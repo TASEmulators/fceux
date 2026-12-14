@@ -646,6 +646,7 @@ ConsoleVideoConfDialog_t::ConsoleVideoConfDialog_t(QWidget *parent)
 	setLayout( main_vbox );
 
 	setupToolTips();
+	vsync_ena->setEnabled(driverSelect->currentData().toInt() != ConsoleViewerBase::VIDEO_DRIVER_QPAINTER);
 
 #ifdef FCEUX_HAS_RETRO_ACHIEVEMENTS
 	if ( RetroAchievements::instance() != nullptr )
@@ -676,6 +677,9 @@ void ConsoleVideoConfDialog_t::setupToolTips(void)
 {
 	driverSelect->setToolTip( tr("The renderer that draws the game image.\n"
 		"OpenGL and Vulkan draw on the graphics card, SDL uses the SDL renderer and QPainter draws in software.\n"
+		"QPainter is the compatibility-first default: use it if other drivers fail or show a blank image. "
+		"Smooth, refresh-synchronized presentation is not guaranteed; some frames may not reach the display. "
+		"For smoother presentation, try OpenGL, Vulkan or SDL if supported.\n"
 		"SDL cannot be used on Wayland. A change takes effect right away.") );
 
 	scalerSelect->setToolTip( tr("The filter applied to the game image before it is scaled to the window.\n"
@@ -704,6 +708,8 @@ void ConsoleVideoConfDialog_t::setupToolTips(void)
 
 	vsync_ena->setToolTip( tr("Wait for the screen refresh before showing each frame, which prevents tearing. "
 		"It can add a little input delay. The OpenGL driver restarts when this changes.\n"
+		"Not supported by QPainter; its saved value does not control synchronization. "
+		"The separate Video VSync emulation timing option remains available on Windows.\n"
 		"This is required for the Video VSync timing mechanism in the Timing Config, except on Windows; without it that mechanism "
 		"falls back to the sleep timer.") );
 
@@ -1219,6 +1225,7 @@ void ConsoleVideoConfDialog_t::driverChanged(int index)
 #endif
 
 	g_config->setOption ("SDL.VideoDriver", driver);
+	vsync_ena->setEnabled(driver != ConsoleViewerBase::VIDEO_DRIVER_QPAINTER);
 
 	g_config->save ();
 

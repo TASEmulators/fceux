@@ -10,7 +10,11 @@ Most options take effect immediately. The scaler and the scale values need <stro
 	<tbody>
 		<tr><td><strong>Driver</strong></td><td>The renderer that draws the game image: <strong>OpenGL</strong>,
 		<strong>SDL</strong>, <strong>QPainter</strong> (software drawing) or <strong>Vulkan</strong> (only in builds
-		with Vulkan support). The change takes effect at once (<code>SDL.VideoDriver</code>, default QPainter).</td></tr>
+		with Vulkan support). QPainter is the compatibility-first default: use it if other drivers fail to
+		initialize or show a blank image. It prioritizes getting an image on screen over smooth,
+		refresh-synchronized presentation; some frames may not reach the display. Try OpenGL, Vulkan or SDL
+		for smoother presentation if supported by your system.
+		The change takes effect at once (<code>SDL.VideoDriver</code>, default QPainter).</td></tr>
 		<tr><td><strong>Scaler</strong></td><td>Filter applied to the game image before it is scaled:
 		<strong>None</strong>, <strong>hq2x</strong>, <strong>scale2x</strong>, <strong>NTSC 2x</strong> (imitates
 		composite video), <strong>hq3x</strong>, <strong>scale3x</strong>, <strong>Prescale 2x</strong>,
@@ -54,7 +58,9 @@ frame. Swapchain recreation during resize and driver submission calls can still 
 		effect.</td></tr>
 		<tr><td><strong>Enable Vertical Sync</strong></td><td>Waits for the screen refresh before showing a frame,
 		which prevents tearing and can add a little input delay. The OpenGL driver restarts when it changes
-		(<code>SDL.VideoVsync</code>).</td></tr>
+		(<code>SDL.VideoVsync</code>). Unsupported and disabled for QPainter; the saved setting has no
+		synchronization effect there. This does not disable the separate Windows Video VSync emulation
+		timing mechanism.</td></tr>
 		<tr><td><strong>Use Integer Frame Rate</strong></td><td>Runs at the nearest whole frame rate, for example
 		60 Hz instead of 60.0988 Hz, which can match a 60 Hz screen more smoothly with vertical sync. Sound
 		restarts when it changes (<code>SDL.IntFrameRate</code>).</td></tr>
@@ -134,14 +140,19 @@ symbols and the text-based <strong>Movie State</strong> option. Enable either sy
 Window symbols work with all Qt video drivers and are not included in screenshots or AVI recordings.
 Their state refreshes at the selected <strong>Update Rate</strong>.</p>
 <p><strong>Frame Outcomes</strong> adds a horizontal row of 32 boxes at the bottom of the viewport, matching
-the history in Frame Timing Statistics: green means a new frame was shown, yellow means the previous frame
-was repeated, and red means an emulated frame was dropped before it could be shown. Oldest outcomes are
+the history in Frame Timing Statistics: green means a new image reached the backend's outcome marker,
+yellow means the same image reached it again, and red means a published image was skipped. Oldest outcomes are
 on the left and newest on the right; empty slots are black. Narrow viewports shrink the boxes or show fewer
 of the newest outcomes. Enable it here or in <strong>Options &gt; Window Text Overlay</strong>
 (<code>SDL.TextOverlay.ShowFrameOutcomes</code>, off by default). It updates on each video draw, independent
 of the text update rate, and does not require timing statistics calculations or the timing window to be open.
 Unloading a ROM clears the history back to black boxes without resetting the timing statistics counters.
-The boxes work with all video drivers and are not included in screenshots or AVI recordings.</p>
+The boxes work with all video drivers and are not included in screenshots or AVI recordings.
+For QPainter the marker counts paint events only, before Qt and the desktop compositor finish delivering
+the image. As explained in the Frame Outcomes tooltip, displayed drops/repeats are unknown, and an
+all-green history does not guarantee smooth presentation. Other backends record presentation submissions,
+not physical monitor scanout. Do not compare QPainter's paint-level counts against other drivers as a
+ranking of display quality.</p>
 <p>This overlay is drawn by the video driver over the whole window, not into the game image. It stays sharp at
 any window size and uses the empty bars beside or above the image when there is room; otherwise it is drawn
 inside the image. The items are <strong>Frame Counter</strong> (with the movie length during a movie),

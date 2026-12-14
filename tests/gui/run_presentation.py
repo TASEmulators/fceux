@@ -112,6 +112,8 @@ def supported_pair(info, driver, timing, video_vsync=True):
         return "Video driver not built"
     if timing not in info["timings"]:
         return "Timing mechanism not supported by this platform"
+    if driver == 2 and video_vsync:
+        return "QPainter renderer VSync is unsupported (N/A); covered by the VSync-off case"
     if timing == 2 and not info["windowsVsync"]:
         if driver not in (0, 3):
             return "Video VSync requires OpenGL or Vulkan on this platform"
@@ -125,6 +127,9 @@ def matrix_cases(timings):
         yield {
             "driverId": driver, "driver": DRIVERS[driver], "timingId": timing, "timing": TIMINGS[timing],
             "videoVsync": video_vsync, "integerFrameRate": integer_rate, "verdict": "FAIL",
+            "measurementLevel": "paint" if driver == 2 else "submission",
+            "rendererVsyncSupported": driver != 2,
+            "testRole": "compatibility-responsiveness" if driver == 2 else "presentation",
         }
 
 
@@ -279,15 +284,21 @@ def summary_markdown(report):
         "**Performance limits are provisional and not gated.**",
         "Drops exclude unresolved capture edges; repeats are a percentage of presentation submissions.",
         "Paused drops discard repeated game images, not unique gameplay frames. p95 means 95% of samples are at or below that value.",
+        "QPainter is the compatibility-first default. Its outcomes count paint events only; displayed drops/repeats "
+        "are unknown. Its tests check continued painting and responsiveness, not refresh synchronization. "
+        "Do not rank its paint outcomes against other drivers' presentation submissions. Renderer VSync is N/A; "
+        "the redundant VSync-on cases are skipped. No driver measures physical scanout.",
         "",
-        "| Driver | Timing | VSync | Integer FPS | Result | Phase | Publish / Transfer / Present Hz | Dropped / Eligible (%) | Repeat % | Handoff p95 ms | GUI signal p95 ms | Queue max | Present gap max ms | Notes |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "| Driver | Timing | Renderer VSync | Integer FPS | Result | Phase | Outcome level | Publish / Transfer / Outcome Hz | Dropped / Eligible (%) | Repeat % | Handoff p95 ms | GUI signal p95 ms | Queue max | Outcome gap max ms | Notes |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     if report.get("error"):
         lines[4:4] = ["", "Suite error: " + markdown_cell(report["error"])]
     for case in cases:
+        paint_only = case["driver"] == "QPainter"
+        vsync = "N/A" if paint_only else ("On" if case["videoVsync"] else "Off")
         prefix = (f"| {case['driver']} | {case['timing']} | "
-                  f"{'On' if case['videoVsync'] else 'Off'} | {'On' if case['integerFrameRate'] else 'Off'} | "
+                  f"{vsync} | {'On' if case['integerFrameRate'] else 'Off'} | "
                   f"{case['verdict']} |")
         for phase in ("running", "paused"):
             data = case.get(phase)
@@ -296,17 +307,19 @@ def summary_markdown(report):
                 rates = frames["ratesHz"]
                 rate = " / ".join(f"{rates[kind]:.1f}" for kind in ("publish", "transfer", "present"))
                 notes = "; ".join([case.get("error", ""), *frames["warnings"]]).strip("; ")
+                if paint_only:
+                    notes = "; ".join(filter(None, ["Paint only; displayed outcomes unknown", notes]))
                 drop_percent = frames["dropPercentage"]
                 drops = (f"{frames['droppedPublications']} / {frames['dropEligiblePublications']} "
                          f"({drop_percent:.2f}%)" if drop_percent is not None else "N/A (no eligible publications)")
                 lines.append(
-                    f"{prefix} {phase} | {rate} | {drops} | {frames['repeatPercentage']:.2f} | "
+                    f"{prefix} {phase} | {'Paint' if paint_only else 'Submission'} | {rate} | {drops} | {frames['repeatPercentage']:.2f} | "
                     f"{frames['handoffMs']['p95']:.3f} | {frames['guiSignalLatencyMs']['p95']:.3f} | "
                     f"{frames['guiNotificationBacklog']['max']} | {frames['maxPresentationGapIncludingBoundariesMs']:.3f} | "
                     f"{markdown_cell(notes)} |"
                 )
         if "running" not in case and "paused" not in case:
-            lines.append(f"{prefix} - | - | - | - | - | - | - | - | "
+            lines.append(f"{prefix} - | - | - | - | - | - | - | - | - | "
                          f"{markdown_cell(case.get('error', case.get('reason', '')))} |")
     return "\n".join(lines) + "\n"
 
@@ -342,7 +355,7 @@ def main():
     if any(output.iterdir()):
         raise TestFailure(f"Output directory must be empty: {output}")
     report = {
-        "version": 3, "verdict": "FAIL", "performanceGated": False,
+        "version": 4, "verdict": "FAIL", "performanceGated": False,
         "build": build,
         "overlays": {"fps": True, "frameOutcomes": True},
         "startedUtc": datetime.now(timezone.utc).isoformat(), "platform": platform.platform(),
