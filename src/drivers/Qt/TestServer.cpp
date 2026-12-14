@@ -3,32 +3,63 @@
 #ifdef __FCEU_TEST_SERVER_ENABLE__
 
 #include <cmath>
+#include <atomic>
+#include <vector>
 
 #include <QBuffer>
+#include <QDir>
 #include <QCryptographicHash>
 #include <QFileInfo>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSaveFile>
+#include <QScreen>
+#include <QGuiApplication>
 #include <QTcpSocket>
 #include <QUuid>
 
 #include "Qt/ConsoleWindow.h"
 #include "Qt/fceuWrapper.h"
 #include "Qt/input.h"
+#include "Qt/throttle.h"
+#include "Qt/ConsoleViewerInterface.h"
+#include "Qt/ProfilerCapture.h"
+#include "../../profiler.h"
+#include "../../utils/timeStamp.h"
 #ifdef FCEUX_HAS_RETRO_ACHIEVEMENTS
 #include "Qt/RetroAchievements/RetroAchievements.h"
 #endif
 #include "../../debug.h"
 #include "../../driver.h"
 #include "../../git.h"
+#include "../../movie.h"
 #include "../../video.h"
 
 namespace
 {
 	constexpr int MaxRequestBytes = 64 * 1024;
 	constexpr int MaxMemoryReadBytes = 4096;
+	constexpr size_t MaxPresentationEvents = 200000;
+	struct PresentationEvent
+	{
+		const char *kind;
+		quint32 frameId;
+		uint64_t counts;
+	};
+	std::atomic<bool> traceEnabled{false};
+	std::mutex traceMutex;
+	std::vector<PresentationEvent> traceEvents;
+	bool traceOverflow = false;
+	uint64_t traceStart = 0;
+
+	uint64_t timestampCounts(void)
+	{
+		FCEU::timeStampRecord ts;
+		ts.readNew();
+		return ts.toCounts();
+	}
 
 	QJsonObject makeError(const QJsonValue &id, int code, const QString &message)
 	{
@@ -113,12 +144,38 @@ namespace
 	}
 }
 
+void testPresentationMark(const char *kind, quint32 frameId)
+{
+	if (!traceEnabled.load(std::memory_order_relaxed))
+		return;
+	std::lock_guard<std::mutex> lock(traceMutex);
+	if (!traceEnabled.load(std::memory_order_relaxed))
+		return;
+	if (traceEvents.size() >= MaxPresentationEvents)
+		traceOverflow = true;
+	else
+		traceEvents.push_back({kind, frameId, timestampCounts()});
+}
+
 TestServer::TestServer(QObject *parent)
 	: QObject(parent)
 	, server(this)
 	, token(QUuid::createUuid().toString(QUuid::WithoutBraces))
 {
 	connect(&server, &QTcpServer::newConnection, this, [this]() { acceptConnections(); });
+}
+
+TestServer::~TestServer(void)
+{
+	traceEnabled.store(false);
+#ifdef __FCEU_PROFILER_ENABLE__
+	if (capture)
+	{
+		capture->stopCapture();
+		capture->wait();
+		delete capture;
+	}
+#endif
 }
 
 bool TestServer::listen(quint16 port, QString *errorMessage)
@@ -216,7 +273,143 @@ void TestServer::handleRequest(QTcpSocket *socket, const QByteArray &line)
 	int errorCode = -32602;
 	bool quitRequested = false;
 
-	if (method == QStringLiteral("app.quit"))
+	if (method == QStringLiteral("presentation.status"))
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+		QJsonObject status;
+		status.insert("realtime", realtime);
+		status.insert("paused", FCEUI_EmulationPaused() != 0);
+		status.insert("emulatedFrames", currFrameCounter);
+		status.insert("emulationIterations", static_cast<double>(emulatorCycleCount));
+		status.insert("driver", consoleWindow && consoleWindow->viewport_Interface
+			? consoleWindow->viewport_Interface->driver() : -1);
+		status.insert("driverInfo", consoleWindow && consoleWindow->viewport_Interface
+			? consoleWindow->viewport_Interface->driverInfo() : QString());
+		status.insert("timing", getTimingMode());
+		status.insert("pacing", getFramePacingState());
+		status.insert("refreshPeriodSeconds", videoVsyncRefreshPeriod());
+		status.insert("emulationFps", getFrameRate());
+		status.insert("integerFrameRate", useIntFrameRate);
+		for (const auto &option : {
+			std::make_pair("videoVsync", "SDL.VideoVsync"),
+			std::make_pair("fpsOverlay", "SDL.TextOverlay.ShowFPS"),
+			std::make_pair("frameOutcomesOverlay", "SDL.TextOverlay.ShowFrameOutcomes")})
+		{
+			int enabled = 0;
+			if (g_config->getOption(option.second, &enabled) != 0)
+				errorMessage = QStringLiteral("Cannot read presentation option: ") + QString::fromLatin1(option.second);
+			status.insert(QString::fromLatin1(option.first), enabled != 0);
+		}
+		QScreen *screen = consoleWindow ? consoleWindow->screen() : QGuiApplication::primaryScreen();
+		status.insert("screen", screen ? screen->name() : QString());
+		status.insert("screenRefreshHz", screen ? screen->refreshRate() : 0.0);
+		result = status;
+	}
+	else if (method == QStringLiteral("emu.setExecution"))
+	{
+		const QString mode = params.value("mode").toString();
+		if ((mode != "realtime" && mode != "deterministic") || !params.value("paused").isBool())
+			errorMessage = QStringLiteral("mode must be realtime or deterministic and paused must be boolean");
+		else if (!fceuWrapperGameLoaded())
+			errorMessage = QStringLiteral("No ROM is loaded");
+		else if (mode == "deterministic" && !params.value("paused").toBool())
+			errorMessage = QStringLiteral("Deterministic mode must remain paused; use emu.frameAdvance");
+		else
+		{
+			realtime = mode == "realtime";
+			fceuWrapperTestSetRealtime(realtime, params.value("paused").toBool());
+			result = QJsonObject{{"realtime", realtime}, {"paused", params.value("paused")}};
+		}
+	}
+#ifdef __FCEU_PROFILER_ENABLE__
+	else if (method == QStringLiteral("profile.start"))
+	{
+		const QString path = params.value("path").toString();
+		if (capture || (FCEU::profilerManager::getInstance() && FCEU::profilerManager::getInstance()->isEnabled()))
+			errorMessage = QStringLiteral("A profiler capture is already active");
+		else if (!QFileInfo(path).isAbsolute() || !QFileInfo(path).dir().exists())
+			errorMessage = QStringLiteral("path must be absolute with an existing parent directory");
+		else
+		{
+			capturePath = path;
+			{
+				std::lock_guard<std::mutex> lock(captureFailureMutex);
+				captureFailure.clear();
+			}
+			{
+				std::lock_guard<std::mutex> lock(traceMutex);
+				traceEvents.clear();
+				traceEvents.reserve(8192);
+				traceOverflow = false;
+				traceStart = timestampCounts();
+				traceEnabled.store(true);
+			}
+			capture = new ProfilerCaptureThread_t();
+			capture->setFilePath(path);
+			connect(capture, &ProfilerCaptureThread_t::captureError, this, [this](const QString &message)
+			{
+				std::lock_guard<std::mutex> lock(captureFailureMutex);
+				captureFailure = message;
+			}, Qt::DirectConnection);
+			capture->start();
+			result = QJsonObject{{"starting", true}};
+		}
+	}
+	else if (method == QStringLiteral("profile.status"))
+	{
+		std::lock_guard<std::mutex> lock(captureFailureMutex);
+		if (!captureFailure.isEmpty())
+			errorMessage = captureFailure;
+		else
+			result = QJsonObject{{"ready", capture && capture->isReady()}, {"running", capture && capture->isRunning()}};
+	}
+	else if (method == QStringLiteral("profile.stop"))
+	{
+		if (!capture)
+			errorMessage = QStringLiteral("No test profiler capture is active");
+		else
+		{
+			uint64_t end;
+			{
+				std::lock_guard<std::mutex> lock(traceMutex);
+				traceEnabled.store(false);
+				end = timestampCounts();
+			}
+			capture->stopCapture();
+			if (!capture->wait(10000))
+				errorMessage = QStringLiteral("Timed out finalizing capture");
+			else
+			{
+				delete capture;
+				capture = nullptr;
+				{
+					std::lock_guard<std::mutex> lock(captureFailureMutex);
+					errorMessage = captureFailure;
+				}
+				QJsonObject trace;
+				QJsonArray events;
+				{
+					std::lock_guard<std::mutex> lock(traceMutex);
+					for (const auto &event : traceEvents)
+						events.append(QJsonArray{QString::fromLatin1(event.kind), static_cast<double>(event.frameId),
+							static_cast<double>(event.counts - traceStart) / FCEU::timeStampRecord::countFreq()});
+					trace.insert("overflow", traceOverflow);
+				}
+				trace.insert("version", 1);
+				trace.insert("durationSeconds", static_cast<double>(end - traceStart) / FCEU::timeStampRecord::countFreq());
+				trace.insert("events", events);
+				const QString tracePath = capturePath + QStringLiteral(".frames.json");
+				QSaveFile file(tracePath);
+				const QByteArray data = QJsonDocument(trace).toJson(QJsonDocument::Compact);
+				if (errorMessage.isEmpty() && (!file.open(QIODevice::WriteOnly) ||
+					file.write(data) != data.size() || !file.commit()))
+					errorMessage = QStringLiteral("Cannot save presentation trace: ") + file.errorString();
+				result = QJsonObject{{"capture", capturePath}, {"frames", tracePath}};
+			}
+		}
+	}
+#endif
+	else if (method == QStringLiteral("app.quit"))
 	{
 		if (consoleWindow == nullptr)
 		{
@@ -308,7 +501,11 @@ void TestServer::handleRequest(QTcpSocket *socket, const QByteArray &line)
 	{
 		int frames = 0;
 		int timeoutMs = 30000;
-		if (!getInteger(params, QStringLiteral("frames"), 1, 100000, frames) ||
+		if (realtime)
+		{
+			errorMessage = QStringLiteral("Switch to deterministic execution before advancing frames");
+		}
+		else if (!getInteger(params, QStringLiteral("frames"), 1, 100000, frames) ||
 			(params.contains(QStringLiteral("timeoutMs")) &&
 			 !getInteger(params, QStringLiteral("timeoutMs"), 1, 120000, timeoutMs)))
 		{

@@ -111,6 +111,97 @@ files can still be opened.</div>
 <p>The path field and <strong>Browse...</strong> are disabled while a capture is running. Closing the window stops a
 running capture.</p>
 
+<h2 id="presentation-test">Automated frame-presentation baseline</h2>
+<p>Developer builds with <code>FCEU_TEST_SERVER=ON</code> and <code>FCEU_PROFILER_ENABLE=ON</code> can run
+<code>python tests/gui/run_presentation.py</code> from the source checkout. Performance testing defaults to
+<strong>Release</strong>: the runner selects the most recently built local application that reports the requested
+configuration. Use <code>--build-config Debug</code> for a Debug baseline; <code>RelWithDebInfo</code> and
+<code>MinSizeRel</code> are also kept separate. An explicit <code>--fceux PATH</code> must still match
+<code>--build-config</code>. Missing configuration metadata or a mismatched binary is rejected, never silently
+classified by its folder name or substituted with another configuration. Rebuild older applications to supply
+this metadata. Release here means an optimized developer build with the test server and profiler enabled,
+not a public-release package (which cannot enable the test server). It reads the application's normal configuration
+location without modifying it and uses its most recently played ROM (<code>SDL.RecentRom00</code>). Override
+the history source with <code>--config-dir DIRECTORY</code>. Missing history or a missing ROM is an error;
+the runner does not substitute another game. The ROM and executable SHA-256 checksums are recorded.</p>
+<p>This is a visible desktop integration test, not an offscreen rendering test. Leave its window visible,
+unobscured and on the same display; avoid other heavy workloads. Each supported combination of video driver,
+timing mechanism, renderer VSync on/off and integer frame rate on/off gets a fresh process and temporary,
+otherwise-default settings. The FPS and Frame Outcomes overlays are enabled in every case. The Windows matrix
+contains 48 cases (four drivers, three timings, two VSync states, two integer-rate states), taking about 13 minutes
+plus startup/shutdown. Integer frame rate truncates the normal target (for example approximately 60.10 to 60 FPS
+for NTSC); it does not change the display refresh. Windows supports Video VSync timing with renderer VSync off
+through its independent display-vblank monitor. Elsewhere, that combination is explicitly skipped because genuine
+VSync pacing requires renderer VSync enabled. The normal user configuration,
+save files and Qt settings are not copied into or written by these test processes. Audio uses the default
+application configuration. A separate read-only discovery invocation identifies the build capabilities and
+normal configuration folder.</p>
+<p>VSync in the report is the application's renderer setting, verified through the test interface. A graphics
+driver or desktop compositor can still constrain actual presentation; turning this setting off is not proof
+that physical scanout is unsynchronized.</p>
+<p>Each run warms up for seven seconds, captures three seconds of running operation, pauses normally, settles
+for one second, and captures five seconds while paused. The test interface explicitly enables normal real-time
+execution: it does not pace the application with frame-advance requests. Duration overrides are available through
+<code>--help</code>. Paused emulation continues publishing images while the emulated game-frame counter stays
+fixed. Video VSync intentionally uses timer pacing during pause.</p>
+<p>Results go to <code>build/presentation/Release/TIMESTAMP</code> or the corresponding configuration directory.
+<code>--output ROOT</code> overrides only the results root: the configuration and unique timestamp subdirectories
+are always added. Each pair retains running and paused <code>.fcprof</code> captures, frame-publication traces
+(<code>.fcprof.frames.json</code>), and an application log. The root contains <code>report.json</code> and
+<code>summary.md</code>. The traces correlate publication, GUI transfer and presentation submission by publication
+ID and monotonic timestamps, independently of pixel contents and the emulated-frame count.</p>
+<p>Reports explicitly record the compiled build configuration, compiler, Qt runtime version, pointer width and
+assertion state, along with executable and ROM hashes. A configuration name identifies the CMake configuration;
+it does not attest to arbitrary locally overridden compiler flags. Every run is retained separately; new runs
+do not overwrite or automatically compare against older baselines. When run in GitHub Actions, the summary is
+also appended to the job summary. Local results are build artifacts, not automatically committed or uploaded.</p>
+<p>Compare regressions only within the same configuration, hardware/display environment, ROM and test settings.
+A deliberate Debug-versus-Release comparison is diagnostic, not a regression verdict. Lower CPU work times in
+Release need not improve display-paced FPS or eliminate scheduling-related drops. Earlier reports without build
+metadata are legacy/unclassified results; do not treat them as Release baselines. They are left untouched.
+The opt-in desktop CTest passes its selected build configuration explicitly, so a Debug CTest remains a Debug
+test instead of switching to Release.</p>
+<p>The analyzer reports production/transfer/submission rates, repeats, publications not transferred/presented within
+the capture, median/p95/p99/maximum intervals and handoff times, publication-to-first-submission latency, and
+publication-ID lag, GUI notification latency and outstanding notification counts. Independently numbered send/receive
+events at the actual queued-callback boundary expose notification-queue growth even when images are coalesced.
+Suppressed wakeups are not counted as queued callbacks. Capture-edge publications can be unpresented
+without being dropped. Publication-ID lag describes the latest-image handoff, not a count of queued GUI events.
+The dropped-publication percentage is the number of unpresented publication IDs between the first and last
+observed, capture-published presentations, divided by all publications in that span. Unresolved publications at
+both capture boundaries are excluded from this denominator and counted separately. Repeat percentage is repeated
+submissions divided by all presentation submissions. Paused drops discard repeated game images, not unique
+gameplay frames. These are submission-level metrics, not physical scanout measurements.
+There is no drop-rate gate yet: ideal matched-rate pacing has zero drops, but mismatched rates can require drops
+(approximately 0.16% for 60.10 FPS production versus 60 presentations/second). Bursts and alternating drops/repeats
+also matter. A p95 measurement is the nearest-rank 95th percentile: 95% of samples are at or below it, with the
+slowest 5% above it; it does not mean 95% of frames were presented.
+At 60 FPS the default three-second running capture contains only about 180 publications: one drop changes
+the result by approximately 0.56 percentage points. Use longer captures or repeated runs before choosing a
+small drop-rate threshold; the capture is too short to reliably characterize approximately 0.16% rate mismatch.
+Profiler scope times are inclusive and nested:
+do not sum them as exclusive thread utilization. Submissions do not prove physical monitor scanout.</p>
+<p><strong>Initial policy: correctness is gated; performance is baseline-only.</strong> Crashes, hangs, unexpected
+driver or running VSync fallback, lack of frame-publication/transfer/submission progress, game-frame advancement
+while paused, invalid/overflowed captures, and unsuccessful normal shutdown fail. Combinations not built or not
+supported on the platform are explicitly skipped. Initialization failures of supported combinations fail.
+Presentation gaps over 250 ms, p95 publication-to-transfer or GUI notification latency over two expected frame
+periods, and mean publication-ID lag or notification-backlog growth over two IDs from the first to last capture
+quarter produce provisional warnings.
+The expected period is the slower of the target emulation period and reported screen-refresh period. Capture
+boundaries are included in maximum-gap measurements. Agree on final performance limits after examining baselines;
+a correctness pass is not a performance certification.</p>
+<p>The test-server additions are <code>emu.setExecution</code> (mode <code>realtime</code> or
+<code>deterministic</code>, boolean <code>paused</code>), <code>presentation.status</code>,
+<code>profile.start</code> (absolute <code>path</code>), <code>profile.status</code>, and
+<code>profile.stop</code>. Profile stop finalizes both files before replying. Deterministic mode must remain
+paused and retains existing <code>emu.frameAdvance</code> behavior. Frame advance is rejected during real-time
+execution. These methods use the existing authenticated loopback-only test server and are not enabled in public
+release builds.</p>
+<p>Analyzer unit tests are registered as <code>presentation_analyzer</code>. The desktop matrix is deliberately
+opt-in: <code>FCEUX_PRESENTATION_TEST=ON</code> registers <code>gui_frame_presentation</code> with a serial-execution
+requirement. It needs a desktop session and local recent-ROM history, so it is not part of ordinary headless CI.</p>
+
 <h2 id="viewer">Viewer</h2>
 <p><strong>Open Capture...</strong> loads a <code>.fcprof</code> file; loading runs in the background and shows a
 progress percentage. Afterwards the label next to the button shows the file name, the number of markers and

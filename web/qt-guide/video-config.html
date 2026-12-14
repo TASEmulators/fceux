@@ -115,7 +115,9 @@ makes one non-blocking draw attempt from the notification handler, avoiding an e
 Unavailable GPU fences or swapchain images
 are retried without waiting in the GUI thread. During fast-forward it uses the newest transferred frame
 instead of draining older frames; with vertical sync off, drawing is limited to approximately 60 Hz.
-Swapchain recreation during resize and driver submission calls can still take time.</p>
+Resizing, maximizing or restoring the Vulkan window schedules a redraw of the latest frame, even when
+emulation is paused. Out-of-date swapchains are recreated and retried without requiring a new emulated
+frame. Swapchain recreation during resize and driver submission calls can still take time.</p>
 
 <h2 id="emulation">Region and emulation</h2>
 <table>
@@ -221,6 +223,7 @@ on the left and newest on the right; empty slots are black. Narrow viewports shr
 of the newest outcomes. Enable it here or in <strong>Options &gt; Window Text Overlay</strong>
 (<code>SDL.TextOverlay.ShowFrameOutcomes</code>, off by default). It updates on each video draw, independent
 of the text update rate, and does not require timing statistics calculations or the timing window to be open.
+Unloading a ROM clears the history back to black boxes without resetting the timing statistics counters.
 The boxes work with all video drivers and are not included in screenshots or AVI recordings.</p>
 <p>This overlay is drawn by the video driver over the whole window, not into the game image. It stays sharp at
 any window size and uses the empty bars beside or above the image when there is room; otherwise it is drawn

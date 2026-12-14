@@ -38,6 +38,9 @@
 #include "Qt/AviRecord.h"
 #include "Qt/fceuWrapper.h"
 #include "Qt/ConsoleWindow.h"
+#ifdef __FCEU_TEST_SERVER_ENABLE__
+#include "Qt/TestServer.h"
+#endif
 
 #ifdef CREATE_AVI
 #include "../videolog/nesvideos-piece.h"
@@ -589,6 +592,9 @@ BlitScreen(uint8 *XBuf)
 		nes_shm->pixBufIdx = (i+1) % NES_VIDEO_BUFLEN;
 		nes_shm->blit_count++;
 		nes_shm->blitUpdated = 1;
+#ifdef __FCEU_TEST_SERVER_ENABLE__
+		testPresentationMark("publish", nes_shm->blit_count);
+#endif
 	}
 }
 

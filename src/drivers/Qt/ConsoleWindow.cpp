@@ -61,6 +61,9 @@
 #include "../../state.h"
 #include "../../cheat.h"
 #include "../../profiler.h"
+#ifdef __FCEU_TEST_SERVER_ENABLE__
+#include "Qt/TestServer.h"
+#endif
 #include "../../version.h"
 #include "../../video.h"
 #include "common/os_utils.h"
@@ -293,7 +296,15 @@ consoleWin_t::consoleWin_t(QWidget *parent)
 		// (such as TAS Editor) still receive every frameFinished signal.
 		if (!frameFinishPending.exchange(true))
 		{
+#ifdef __FCEU_TEST_SERVER_ENABLE__
+			static uint32_t sent = 0;
+			testPresentationMark("signal-send", ++sent);
+#endif
 			QMetaObject::invokeMethod(this, [this]() {
+#ifdef __FCEU_TEST_SERVER_ENABLE__
+				static uint32_t received = 0;
+				testPresentationMark("signal-receive", ++received);
+#endif
 				frameFinishPending.store(false);
 				emuFrameFinish();
 			}, Qt::QueuedConnection);

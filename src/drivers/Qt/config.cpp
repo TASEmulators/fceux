@@ -502,6 +502,38 @@ static QString PortableConfigRelativePath(const QDir &executableDir)
 	return QStringLiteral("../config");
 }
 
+QString FindExistingConfigDirectory(void)
+{
+	if (qEnvironmentVariableIsSet("FCEUX_CONFIG_DIR"))
+		return qEnvironmentVariable("FCEUX_CONFIG_DIR");
+	if (qEnvironmentVariableIsSet("FCEUX_HOME"))
+		return QDir(qEnvironmentVariable("FCEUX_HOME")).filePath(QStringLiteral(".fceux"));
+
+	QSettings settings(QSettings::IniFormat, QSettings::UserScope,
+		QStringLiteral("TasEmulators"), QStringLiteral("fceux"));
+	const QDir executableDir(QCoreApplication::applicationDirPath());
+	const QString portableDir = QDir::cleanPath(executableDir.absoluteFilePath(PortableConfigRelativePath(executableDir)));
+	const QString legacyDir = QDir::home().filePath(QStringLiteral(".fceux"));
+	QStringList candidates;
+	const QString rememberedDir = settings.value("Application/StorageDirectory").toString();
+	if (!rememberedDir.isEmpty())
+		candidates << QDir::cleanPath(executableDir.absoluteFilePath(rememberedDir));
+#ifdef WIN32
+	candidates << portableDir << legacyDir;
+#else
+	candidates << legacyDir << portableDir;
+#endif
+	candidates << QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
+		<< QStandardPaths::standardLocations(QStandardPaths::AppConfigLocation);
+	candidates.removeDuplicates();
+	for (const QString &candidate : candidates)
+	{
+		if (!candidate.isEmpty() && QFileInfo(QDir(candidate).filePath(QStringLiteral("fceux.cfg"))).isFile())
+			return candidate;
+	}
+	return QString();
+}
+
 bool InitConfigLocation(bool forceSelection, const QString &directoryOverride)
 {
 	configDirectory.clear();
@@ -531,27 +563,7 @@ bool InitConfigLocation(bool forceSelection, const QString &directoryOverride)
 	const QString legacyDir = QDir::home().filePath(QStringLiteral(".fceux"));
 	if (!forceSelection && !explicitLocation)
 	{
-		QStringList candidates;
-		const QString rememberedDir = settings.value("Application/StorageDirectory").toString();
-		if (!rememberedDir.isEmpty())
-		{
-			candidates << QDir::cleanPath(executableDir.absoluteFilePath(rememberedDir));
-		}
-#ifdef WIN32
-		candidates << portableDir << legacyDir;
-#else
-		candidates << legacyDir << portableDir;
-#endif
-		candidates << userDir << QStandardPaths::standardLocations(QStandardPaths::AppConfigLocation);
-		candidates.removeDuplicates();
-		for (const QString &candidate : candidates)
-		{
-			if (!candidate.isEmpty() && QFileInfo(QDir(candidate).filePath(QStringLiteral("fceux.cfg"))).isFile())
-			{
-				dir = candidate;
-				break;
-			}
-		}
+		dir = FindExistingConfigDirectory();
 	}
 
 	if (!dir.isEmpty())

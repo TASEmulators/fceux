@@ -883,12 +883,37 @@ target_link_libraries( ${APP_NAME}
 )
 
 if (FCEU_TEST_SERVER)
+	target_compile_definitions(${APP_NAME} PRIVATE
+		FCEUX_BUILD_CONFIG="$<CONFIG>"
+		FCEUX_BUILD_COMPILER="${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}"
+	)
 	if (BUILD_TESTING)
 		add_executable(timing_sample_average_test ${CMAKE_SOURCE_DIR}/tests/unit/timing_sample_average.cpp)
 		add_test(NAME timing_sample_average COMMAND timing_sample_average_test)
 		add_executable(gl_redraw_pacing_test ${CMAKE_SOURCE_DIR}/tests/unit/gl_redraw_pacing.cpp)
 		add_test(NAME gl_redraw_pacing COMMAND gl_redraw_pacing_test)
 		find_package(Python3 REQUIRED COMPONENTS Interpreter)
+		add_test(
+			NAME presentation_analyzer
+			COMMAND ${Python3_EXECUTABLE} -m unittest discover
+				-s ${CMAKE_SOURCE_DIR}/tests/gui -p test_presentation.py
+		)
+		option(FCEUX_PRESENTATION_TEST "Register the visible desktop presentation matrix (uses the user's most recent ROM)" OFF)
+		if (FCEUX_PRESENTATION_TEST)
+			if (NOT FCEU_PROFILER_ENABLE)
+				message(FATAL_ERROR "FCEUX_PRESENTATION_TEST requires FCEU_PROFILER_ENABLE")
+			endif()
+			add_test(
+				NAME gui_frame_presentation
+				COMMAND ${Python3_EXECUTABLE}
+					${CMAKE_SOURCE_DIR}/tests/gui/run_presentation.py
+					--fceux $<TARGET_FILE:${APP_NAME}>
+					--build-config $<CONFIG>
+			)
+			set_tests_properties(gui_frame_presentation PROPERTIES
+				TIMEOUT 3600 RUN_SERIAL TRUE LABELS "desktop;presentation"
+			)
+		endif()
 		add_test(
 			NAME gui_blargg_instr_test_v5
 			COMMAND ${Python3_EXECUTABLE}

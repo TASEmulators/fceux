@@ -88,6 +88,7 @@
 
 #ifdef __FCEU_TEST_SERVER_ENABLE__
 static std::atomic<bool> testModeEnabled{false};
+static std::atomic<bool> testRealtime{false};
 static std::atomic<uint64_t> testFramesRequested{0};
 static std::atomic<uint64_t> testFramesCompleted{0};
 static std::mutex testFrameMutex;
@@ -702,6 +703,7 @@ void fceuWrapperTestModeEnable(void)
 		originalFrameAdvanceLagSkip = frameAdvanceLagSkip;
 	}
 	frameAdvanceLagSkip = false;
+	testRealtime.store(false);
 	testFramesRequested.store(0);
 	testFramesCompleted.store(0);
 	FCEUI_SetTestPadState(0, 0);
@@ -722,6 +724,7 @@ void fceuWrapperTestModeDisable(void)
 		frameAdvanceLagSkip = originalFrameAdvanceLagSkip;
 	}
 	FCEUI_SetTestInputOverride(false);
+	testRealtime.store(false);
 	testFramesRequested.store(testFramesCompleted.load());
 	testFrameCondition.notify_all();
 }
@@ -735,9 +738,17 @@ void fceuWrapperTestPause(void)
 	}
 }
 
+void fceuWrapperTestSetRealtime(bool enabled, bool paused)
+{
+	FCEU_WRAPPER_SCOPED_LOCK();
+	testRealtime.store(enabled);
+	scopedPauseOwned = false;
+	FCEUI_SetEmulationPaused(paused ? EMULATIONPAUSED_PAUSED : 0);
+}
+
 int fceuWrapperTestFrameAdvance(int frames, int timeoutMs)
 {
-	if (!testModeEnabled.load() || frames < 1 || timeoutMs < 1)
+	if (!testModeEnabled.load() || testRealtime.load() || frames < 1 || timeoutMs < 1)
 	{
 		return 0;
 	}
@@ -1773,7 +1784,7 @@ int  fceuWrapperUpdate( void )
 	FCEUI_SetNetPlayPause(netPlayPaused);
 
 #ifdef __FCEU_TEST_SERVER_ENABLE__
-	const bool testMode = testModeEnabled.load();
+	const bool testMode = testModeEnabled.load() && !testRealtime.load();
 	const bool testFramePending = testFramesRequested.load() > testFramesCompleted.load();
 
 	if ( GameInfo && (!testMode || testFramePending) )
