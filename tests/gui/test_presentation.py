@@ -120,9 +120,9 @@ class PresentationTests(unittest.TestCase):
 
     def test_full_matrix_covers_settings_independently(self):
         cases = list(matrix_cases((0, 3, 2)))
-        self.assertEqual(len(cases), 48)
+        self.assertEqual(len(cases), 60)
         self.assertEqual(len({(case["driverId"], case["timingId"], case["videoVsync"],
-                               case["integerFrameRate"]) for case in cases}), 48)
+                               case["integerFrameRate"]) for case in cases}), 60)
         for case in cases:
             config = case_configuration(case["driverId"], case["timingId"], case)
             self.assertIn(f"SDL.VideoVsync = {int(case['videoVsync'])}\n", config)

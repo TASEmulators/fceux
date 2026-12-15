@@ -25,8 +25,9 @@ from run_scenario import (
 
 
 ROOT = Path(__file__).resolve().parents[2]
-DRIVERS = {0: "OpenGL", 1: "SDL", 2: "QPainter", 3: "Vulkan"}
+DRIVERS = {0: "OpenGL", 1: "SDL", 2: "QPainter", 3: "Vulkan", 4: "QRhi"}
 TIMINGS = {0: "Sleep", 3: "PreciseSleep", 2: "VideoVSync", 1: "TimerFD"}
+RHI_BACKENDS = {0: "Auto", 1: "OpenGL", 2: "Vulkan", 3: "D3D11", 4: "D3D12", 5: "Metal", 6: "Null"}
 BUILD_CONFIGS = ("Release", "Debug", "RelWithDebInfo", "MinSizeRel")
 
 
@@ -115,27 +116,31 @@ def supported_pair(info, driver, timing, video_vsync=True):
     if driver == 2 and video_vsync:
         return "QPainter renderer VSync is unsupported (N/A); covered by the VSync-off case"
     if timing == 2 and not info["windowsVsync"]:
-        if driver not in (0, 3):
-            return "Video VSync requires OpenGL or Vulkan on this platform"
+        if driver not in (0, 3, 4):
+            return "Video VSync requires OpenGL, Vulkan or QRhi on this platform"
         if not video_vsync:
             return "Video VSync timing requires renderer VSync enabled on this platform"
     return None
 
 
-def matrix_cases(timings):
-    for driver, timing, video_vsync, integer_rate in product(DRIVERS, timings, (False, True), (False, True)):
-        yield {
+def matrix_cases(timings, drivers=tuple(DRIVERS), rhi_backend=0):
+    for driver, timing, video_vsync, integer_rate in product(drivers, timings, (False, True), (False, True)):
+        case = {
             "driverId": driver, "driver": DRIVERS[driver], "timingId": timing, "timing": TIMINGS[timing],
             "videoVsync": video_vsync, "integerFrameRate": integer_rate, "verdict": "FAIL",
             "measurementLevel": "paint" if driver == 2 else "submission",
             "rendererVsyncSupported": driver != 2,
             "testRole": "compatibility-responsiveness" if driver == 2 else "presentation",
         }
+        if driver == 4:
+            case.update(rhiBackendId=rhi_backend, rhiBackend=RHI_BACKENDS[rhi_backend])
+        yield case
 
 
 def case_configuration(driver, timing, settings):
     return (
         f"SDL.VideoDriver = {driver}\nSDL.EmuTimingMech = {timing}\n"
+        f"SDL.RhiBackend = {settings.get('rhiBackendId', 0)}\n"
         f"SDL.VideoVsync = {int(settings['videoVsync'])}\n"
         f"SDL.Vsync = {int(settings['videoVsync'])}\n"
         f"SDL.IntFrameRate = {int(settings['integerFrameRate'])}\n"
@@ -342,6 +347,10 @@ def main():
     parser.add_argument("--running-capture-seconds", type=positive_seconds, default=3)
     parser.add_argument("--settle-seconds", type=positive_seconds, default=1)
     parser.add_argument("--paused-capture-seconds", type=positive_seconds, default=5)
+    parser.add_argument("--drivers", type=int, nargs="+", choices=sorted(DRIVERS), default=sorted(DRIVERS),
+                        help="video driver ids to run (default: all)")
+    parser.add_argument("--rhi-backend", type=int, choices=sorted(RHI_BACKENDS), default=0,
+                        help="graphics API for the QRhi driver (default: 0, Auto)")
     args = parser.parse_args()
     if args.run_seconds <= args.running_capture_seconds:
         parser.error("--run-seconds must exceed --running-capture-seconds")
@@ -375,9 +384,10 @@ def main():
         print(f"BUILD: {build['configuration']}\nAPPLICATION: {executable}\nROM: {rom}\nOUTPUT: {output}", flush=True)
         # Enumerate unavailable entries too, so no combination silently disappears.
         timings = (0, 3, 2, 1) if platform.system() == "Linux" else (0, 3, 2)
-        for case in matrix_cases(timings):
+        for case in matrix_cases(timings, args.drivers, args.rhi_backend):
             driver, timing = case["driverId"], case["timingId"]
-            label = (f"{case['driver']}-{case['timing']}-VSync{int(case['videoVsync'])}"
+            name = f"{case['driver']}{case['rhiBackend']}" if "rhiBackend" in case else case["driver"]
+            label = (f"{name}-{case['timing']}-VSync{int(case['videoVsync'])}"
                      f"-Integer{int(case['integerFrameRate'])}")
             report["cases"].append(case)
             reason = supported_pair(info, driver, timing, case["videoVsync"])

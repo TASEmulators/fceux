@@ -272,7 +272,7 @@ private:
 			label("Frame pacing: sleep timer fallback. Video VSync is selected but no display vblanks arrive; "
 			      "the display may be asleep or disconnected."),
 			label("Frame pacing: sleep timer fallback. Video VSync is selected but no video swaps arrive; "
-			      "it needs the OpenGL or Vulkan driver with Enable Vertical Sync turned on."),
+			      "it needs the QRhi driver, or the OpenGL or Vulkan driver with Enable Vertical Sync turned on."),
 			label("Frame pacing: sleep timer")
 		};
 		int pacingHeight = 0;
@@ -570,7 +570,7 @@ QString FrameTimingDialog_t::pacingText(void) const
 				          "the display may be asleep or disconnected.");
 			else
 				text = tr("Frame pacing: sleep timer fallback. Video VSync is selected but no video swaps arrive; "
-				          "it needs the OpenGL or Vulkan driver with Enable Vertical Sync turned on.");
+				          "it needs the QRhi driver, or the OpenGL or Vulkan driver with Enable Vertical Sync turned on.");
 			break;
 		default:
 			text = tr("Frame pacing: sleep timer");

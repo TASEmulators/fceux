@@ -725,6 +725,7 @@ InitConfig()
 	// video controls
 	config->addOption('f', "fullscreen", "SDL.Fullscreen", 0);
 	config->addOption("videoDriver", "SDL.VideoDriver", static_cast<int>(ConsoleViewerBase::VIDEO_DRIVER_QPAINTER));
+	config->addOption("rhiBackend", "SDL.RhiBackend", 0);
 	config->addOption("SDL.VideoBgColor", "#000000");
 	config->addOption("SDL.UseBgPaletteForVideo", false);
 	config->addOption("SDL.VideoVsync", 1);

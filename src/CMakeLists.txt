@@ -773,6 +773,41 @@ if (Vulkan_FOUND AND FCEUX_QT_HAS_VULKAN)
 	list(APPEND SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/ConsoleViewerVulkan.cpp)
 endif()
 
+# QRhiWidget video driver: needs Qt 6.7 or newer, the QRhi headers and Qt Shader Tools.
+# Some distributions (Debian, Ubuntu) ship rhi/qrhi.h with the Qt GUI private headers.
+set(FCEUX_QT_RHI_ENABLED OFF)
+set(FCEUX_QT_RHI_PRIVATE OFF)
+if ( ${QT} EQUAL 6 )
+	if (Qt6Widgets_VERSION VERSION_LESS 6.7)
+		message( STATUS "Qt ${Qt6Widgets_VERSION} has no QRhiWidget (needs 6.7); disabling QRhi video renderer")
+	else()
+		find_package( Qt6 COMPONENTS ShaderTools QUIET)
+		set(_fceux_rhi_check_source "#include <rhi/qrhi.h>\n#include <QRhiWidget>\nint main() { QRhiNullInitParams params; return QRhi::probe(QRhi::Null, &params) ? 0 : 1; }")
+		set(CMAKE_REQUIRED_LIBRARIES Qt6::Gui Qt6::Widgets)
+		check_cxx_source_compiles("${_fceux_rhi_check_source}" FCEUX_QT_HAS_RHI)
+		if (NOT FCEUX_QT_HAS_RHI)
+			# QRhi is a semi-public API that Qt ships with the private headers on some distributions
+			set(QT_NO_PRIVATE_MODULE_WARNING ON)
+			find_package( Qt6 COMPONENTS GuiPrivate QUIET)
+			if (TARGET Qt6::GuiPrivate)
+				set(CMAKE_REQUIRED_LIBRARIES Qt6::Gui Qt6::GuiPrivate Qt6::Widgets)
+				check_cxx_source_compiles("${_fceux_rhi_check_source}" FCEUX_QT_HAS_RHI_PRIVATE)
+				set(FCEUX_QT_RHI_PRIVATE ${FCEUX_QT_HAS_RHI_PRIVATE})
+			endif()
+		endif()
+		unset(CMAKE_REQUIRED_LIBRARIES)
+		if (NOT (FCEUX_QT_HAS_RHI OR FCEUX_QT_RHI_PRIVATE))
+			message( STATUS "Qt QRhi headers not found; disabling QRhi video renderer (on Debian/Ubuntu install qt6-base-private-dev)")
+		elseif (NOT Qt6ShaderTools_FOUND)
+			message( STATUS "Qt Shader Tools not found; disabling QRhi video renderer (on Debian/Ubuntu install qt6-shadertools-dev)")
+		else()
+			message( STATUS "Qt QRhi support found; enabling QRhi video renderer")
+			set(FCEUX_QT_RHI_ENABLED ON)
+			list(APPEND SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/ConsoleViewerRhi.cpp)
+		endif()
+	endif()
+endif()
+
 if (${Qt}Multimedia_FOUND)
 	message( STATUS "${Qt} Multimedia Module Found; enabling Qt audio driver")
 	list(APPEND SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/AudioDriverQt.cpp)
@@ -944,6 +979,21 @@ endif()
 if (Vulkan_FOUND AND FCEUX_QT_HAS_VULKAN)
 	target_compile_definitions(${APP_NAME} PRIVATE FCEUX_HAS_QT_VULKAN)
 	target_link_libraries(${APP_NAME} Vulkan::Vulkan)
+endif()
+
+if (FCEUX_QT_RHI_ENABLED)
+	target_compile_definitions(${APP_NAME} PRIVATE FCEUX_HAS_QT_RHI)
+	target_link_libraries(${APP_NAME} Qt6::Gui)
+	if (FCEUX_QT_RHI_PRIVATE)
+		target_link_libraries(${APP_NAME} Qt6::GuiPrivate)
+	endif()
+	qt_add_shaders(${APP_NAME} "fceux_rhi_shaders"
+		PREFIX "/shaders"
+		BASE ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/shaders
+		FILES
+			${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/shaders/rhiquad.vert
+			${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/shaders/rhiquad.frag
+	)
 endif()
 
 if (${Qt}Multimedia_FOUND)

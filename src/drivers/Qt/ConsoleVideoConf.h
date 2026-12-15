@@ -34,6 +34,7 @@ class ConsoleVideoConfDialog_t : public QDialog
 
 		QTimer      *updateTimer;
 		QComboBox   *driverSelect;
+		QComboBox   *rhiBackendSelect;
 		QComboBox   *scalerSelect;
 		QComboBox   *regionSelect;
 		QComboBox   *cursorSelect;
@@ -87,6 +88,7 @@ class ConsoleVideoConfDialog_t : public QDialog
 		void  setupToolTips(void);
 		void  resetVideo(void);
 		void  updateReadouts(void);
+		void  updateDriverControls(void);
 		QSize calcNewScreenSize(void);
 
 	public slots:
@@ -110,6 +112,7 @@ class ConsoleVideoConfDialog_t : public QDialog
 		void  aspectChanged(int index);
 		void  regionChanged(int index);
 		void  driverChanged(int index);
+		void  rhiBackendChanged(int index);
 		void  scalerChanged(int index);
 		void  testPatternChanged(int index);
 		void  cursorShapeChanged(int index);

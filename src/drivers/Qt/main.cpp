@@ -539,6 +539,9 @@ int main( int argc, char *argv[] )
 #ifdef FCEUX_HAS_QT_VULKAN
 		drivers.append(3);
 #endif
+#ifdef FCEUX_HAS_QT_RHI
+		drivers.append(4);
+#endif
 		info.insert("drivers", drivers);
 		QJsonArray timings{0, 3, 2};
 #ifdef __linux__

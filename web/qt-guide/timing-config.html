@@ -148,7 +148,7 @@ not saved in the configuration.</p>
 	is paused. At slow emulation speeds, where a wait is split into parts of up to 50&nbsp;ms, only the last part
 	spins.</li>
 	<li><strong>Video VSync</strong>: the emulation thread waits for the video buffer swap of the main window
-	instead of a timer, so frame pacing follows the display refresh. Available with the OpenGL and Vulkan video
+	instead of a timer, so frame pacing follows the display refresh. Available with the OpenGL, Vulkan and QRhi video
 	drivers and only while <em>Enable Vertical Sync</em> is turned on in the video settings; the choice is
 	disabled otherwise, and a saved selection that is not in effect shows a note under the combo box. The refresh
 	rate is measured from the swaps (about the first half second is paced by the sleep function), and the emulator runs one frame per
@@ -162,16 +162,18 @@ not saved in the configuration.</p>
 	On Windows a separate high priority thread waits for the vertical blank of the display that shows the main
 	window and wakes the emulation thread on each one, instead of using the buffer swaps, because the swap timing
 	is not display paced under the desktop compositor. There the choice is available with every video driver and
-	does not need <em>Enable Vertical Sync</em> for emulation pacing. With the OpenGL or Vulkan driver, the GUI
+	does not need <em>Enable Vertical Sync</em> for emulation pacing. With the OpenGL, Vulkan or QRhi driver, the GUI
 	schedules drawing about 4&nbsp;ms before the predicted next vertical blank, leaving time for other events
 	before the draw. Drawing, presentation, or waiting for vertical blank can still block the GUI. The refresh
 	is measured again when the window moves to another display.</li>
 </ul>
 
-<p>With timer-based emulation pacing, the OpenGL viewer schedules redraws based on time since the
+<p>With timer-based emulation pacing, the OpenGL and QRhi viewers schedule redraws based on time since the
 previous draw began. Time spent drawing and presenting therefore counts toward the redraw interval,
 instead of adding a full delay after presentation. This limits redraws without synchronizing the
-emulator clock to the display; use Video VSync when display-synchronized pacing is desired.</p>
+emulator clock to the display; use Video VSync when display-synchronized pacing is desired. With
+<em>Enable Vertical Sync</em> turned off, the QRhi viewer draws only when a new frame has arrived, so no
+frame is presented twice.</p>
 
 <h2 id="overclocking">Overclocking (Old PPU Only)</h2>
 <p>Many NES games slow down when the CPU cannot finish the work for a frame in time. Overclocking adds dummy
