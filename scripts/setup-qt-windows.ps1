@@ -135,7 +135,7 @@ if ($QtRoot) {
     Write-Host "  Qt (use existing): $($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($QtRoot))"
 }
 else {
-    Write-Host "  Qt $qtVersion with Multimedia: $DependencyDirectory\Qt\$qtVersion\msvc2022_64"
+    Write-Host "  Qt $qtVersion with Multimedia and Shader Tools: $DependencyDirectory\Qt\$qtVersion\msvc2022_64"
     Write-Host "  aqt installer ${aqtVersion}: $downloads"
 }
 Write-Host "  SDL2 $sdlVersion`: $DependencyDirectory\SDL2-$sdlVersion"
@@ -197,22 +197,29 @@ New-Item -ItemType Directory -Force $downloads, $BuildDirectory | Out-Null
 if (!$QtRoot) {
     $QtRoot = Join-Path $DependencyDirectory "Qt\$qtVersion\msvc2022_64"
     $qtMarker = Join-Path $QtRoot '.fceux-installed'
-    if (!(Test-Path -LiteralPath $qtMarker)) {
+    if (!(Test-Path -LiteralPath $qtMarker) -or
+        !(Test-Path -LiteralPath "$QtRoot\lib\cmake\Qt6ShaderTools\Qt6ShaderToolsConfig.cmake") -or
+        !(Test-Path -LiteralPath "$QtRoot\bin\qsb.exe")) {
         $aqt = Get-Download "https://github.com/miurahr/aqtinstall/releases/download/v$aqtVersion/aqt_x64.exe" "aqt-$aqtVersion.exe"
         if ((Get-FileHash -LiteralPath $aqt -Algorithm SHA256).Hash -ne $aqtHash) {
             throw "SHA256 mismatch for '$aqt'. Delete the cached download and retry."
         }
         Push-Location $DependencyDirectory
         try {
-            Invoke-Checked $aqt @('install-qt', 'windows', 'desktop', $qtVersion,
+            $qtInstallArgs = @('install-qt', 'windows', 'desktop', $qtVersion,
                 'win64_msvc2022_64', '--outputdir', "$DependencyDirectory\Qt",
-                '--modules', 'qtmultimedia')
+                '--modules', 'qtmultimedia', 'qtshadertools')
+            if (Test-Path -LiteralPath $qtMarker) {
+                $qtInstallArgs += '--noarchives'
+            }
+            Invoke-Checked $aqt $qtInstallArgs
         }
         finally {
             Pop-Location
         }
         Assert-Files $QtRoot @('bin\windeployqt.exe', 'bin\Qt6Cored.dll',
-            'lib\cmake\Qt6Multimedia\Qt6MultimediaConfig.cmake')
+            'lib\cmake\Qt6Multimedia\Qt6MultimediaConfig.cmake',
+            'lib\cmake\Qt6ShaderTools\Qt6ShaderToolsConfig.cmake', 'bin\qsb.exe')
         New-Item -ItemType File -Path $qtMarker -Force | Out-Null
     }
 }
@@ -220,7 +227,8 @@ $QtRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPat
 Assert-Files $QtRoot @('bin\windeployqt.exe', 'bin\Qt6Core.dll', 'bin\Qt6Cored.dll',
     'lib\cmake\Qt6\Qt6Config.cmake', 'lib\cmake\Qt6Qml\Qt6QmlConfig.cmake',
     'lib\cmake\Qt6UiTools\Qt6UiToolsConfig.cmake',
-    'lib\cmake\Qt6Multimedia\Qt6MultimediaConfig.cmake')
+    'lib\cmake\Qt6Multimedia\Qt6MultimediaConfig.cmake',
+    'lib\cmake\Qt6ShaderTools\Qt6ShaderToolsConfig.cmake', 'bin\qsb.exe')
 
 $sdl = Join-Path $DependencyDirectory "SDL2-$sdlVersion"
 if (!(Test-Path -LiteralPath "$sdl\lib\x64\SDL2.lib")) {

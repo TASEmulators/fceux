@@ -52,6 +52,10 @@ system-wide or permanently change PATH; Visual Studio and Git are prerequisites
 installed separately. Dependency tools may also use temporary files and
 per-user caches outside `build`.
 
+The managed Qt installation includes Qt Multimedia and Qt Shader Tools. Rerun
+the setup command to add Shader Tools to an existing managed Qt installation.
+If using `-QtRoot`, install both modules in that Qt installation beforehand.
+
 Open **`build\qt-vs2022\fceux.sln` in Visual Studio 2022**, select **Debug / x64**,
 and press **F5** to build and debug.
 

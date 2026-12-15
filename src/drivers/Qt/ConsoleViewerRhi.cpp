@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <vector>
 
+#include <QByteArray>
 #include <QContextMenuEvent>
 #include <QCoreApplication>
 #include <QFile>
@@ -899,10 +900,16 @@ void ConsoleViewRhi_t::updateOverlay(QRhiResourceUpdateBatch *u, const QSize &su
 			continue;
 		}
 		const uint32_t *src = layer.pixels + ((size_t)r.y() * layer.width) + r.x();
-		const quint32 bytes = ((quint32)(r.height() - 1) * stride) + ((quint32)r.width() * 4);
+		const quint32 rowBytes = (quint32)r.width() * 4;
+		QByteArray pixels( (qsizetype)rowBytes * r.height(), Qt::Uninitialized );
 
-		QRhiTextureSubresourceUploadDescription desc( src, bytes );
-		desc.setDataStride( stride );
+		// D3D12 copies a full source stride per row, including the last one.
+		for (int y = 0; y < r.height(); ++y)
+		{
+			memcpy( pixels.data() + ((qsizetype)y * rowBytes),
+				reinterpret_cast<const char*>(src) + ((size_t)y * stride), rowBytes );
+		}
+		QRhiTextureSubresourceUploadDescription desc( pixels );
 		desc.setSourceSize( r.size() );
 		desc.setDestinationTopLeft( r.topLeft() );
 
