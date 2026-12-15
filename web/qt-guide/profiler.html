@@ -138,6 +138,11 @@ VSync pacing requires renderer VSync enabled. The normal user configuration,
 save files and Qt settings are not copied into or written by these test processes. Audio uses the default
 application configuration. A separate read-only discovery invocation identifies the build capabilities and
 normal configuration folder.</p>
+<p>Use <code>--vsync-integer-only</code> to test only <strong>Video VSync</strong> timing with
+<strong>Use Integer Frame Rate</strong> enabled. Renderer VSync is still a separate setting:
+on Linux, only OpenGL, Vulkan and QRhi with renderer VSync enabled run in this mode. Other
+combinations are reported as skipped. Use <code>--rhi-backend 1</code> for QRhi/OpenGL or
+<code>--rhi-backend 2</code> for QRhi/Vulkan.</p>
 <p>VSync in the report is the application's renderer setting, verified through the test interface. A graphics
 driver or desktop compositor can still constrain actual presentation; turning this setting off is not proof
 that physical scanout is unsynchronized.</p>

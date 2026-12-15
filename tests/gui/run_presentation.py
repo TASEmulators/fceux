@@ -123,8 +123,11 @@ def supported_pair(info, driver, timing, video_vsync=True):
     return None
 
 
-def matrix_cases(timings, drivers=tuple(DRIVERS), rhi_backend=0):
-    for driver, timing, video_vsync, integer_rate in product(drivers, timings, (False, True), (False, True)):
+def matrix_cases(timings, drivers=tuple(DRIVERS), rhi_backend=0, *, vsync_integer_only=False):
+    integer_rates = (True,) if vsync_integer_only else (False, True)
+    if vsync_integer_only:
+        timings = (2,)
+    for driver, timing, video_vsync, integer_rate in product(drivers, timings, (False, True), integer_rates):
         case = {
             "driverId": driver, "driver": DRIVERS[driver], "timingId": timing, "timing": TIMINGS[timing],
             "videoVsync": video_vsync, "integerFrameRate": integer_rate, "verdict": "FAIL",
@@ -351,6 +354,8 @@ def main():
                         help="video driver ids to run (default: all)")
     parser.add_argument("--rhi-backend", type=int, choices=sorted(RHI_BACKENDS), default=0,
                         help="graphics API for the QRhi driver (default: 0, Auto)")
+    parser.add_argument("--vsync-integer-only", action="store_true",
+                        help="test only Video VSync timing with integer frame rate enabled")
     args = parser.parse_args()
     if args.run_seconds <= args.running_capture_seconds:
         parser.error("--run-seconds must exceed --running-capture-seconds")
@@ -384,7 +389,8 @@ def main():
         print(f"BUILD: {build['configuration']}\nAPPLICATION: {executable}\nROM: {rom}\nOUTPUT: {output}", flush=True)
         # Enumerate unavailable entries too, so no combination silently disappears.
         timings = (0, 3, 2, 1) if platform.system() == "Linux" else (0, 3, 2)
-        for case in matrix_cases(timings, args.drivers, args.rhi_backend):
+        for case in matrix_cases(timings, args.drivers, args.rhi_backend,
+                                 vsync_integer_only=args.vsync_integer_only):
             driver, timing = case["driverId"], case["timingId"]
             name = f"{case['driver']}{case['rhiBackend']}" if "rhiBackend" in case else case["driver"]
             label = (f"{name}-{case['timing']}-VSync{int(case['videoVsync'])}"

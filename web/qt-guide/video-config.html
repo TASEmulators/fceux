@@ -107,6 +107,19 @@ into 144&nbsp;Hz; PAL gameplay benefits from a 50&nbsp;Hz-compatible refresh rat
 setting are separate: the display-monitor thread can pace emulation even when renderer VSync is off.
 See <a href="timing-config.html#timing-mechanism">Timing Mechanism</a> for details. These Windows
 recommendations do not imply that the same combination works identically on other platforms.</p>
+
+<h2 id="linux-recommendations">Recommended Linux settings</h2>
+<p>For NTSC gameplay on a 60&nbsp;Hz display, use <strong>OpenGL</strong>, <strong>Vulkan</strong> or
+<strong>QRhi</strong> with the <strong>OpenGL</strong> or <strong>Vulkan</strong> backend. In
+<strong>Options &gt; Video Config</strong>, turn on <strong>Enable Vertical Sync</strong> and
+<strong>Use Integer Frame Rate</strong>. In <strong>Options &gt; Timing Config</strong>, select
+<strong>Video VSync</strong>. Unlike Windows, Linux requires renderer VSync to be enabled when using
+Video VSync timing.</p>
+<p>In a 60&nbsp;Hz Wayland test, all four renderer configurations averaged about 16.67&nbsp;ms between
+submissions, with no dropped or repeated submissions during gameplay. The test measured application
+submissions, not what reached the screen. If motion looks uneven or tool windows feel sluggish on your
+setup, try another supported renderer before changing the timing settings.</p>
+
 <div class="note"><strong>Compatibility fallback:</strong> if GPU-accelerated renderers fail to initialize,
 crash or display a blank image, try <strong>QPainter</strong>, the software-based renderer. It prioritizes
 compatibility over refresh-synchronized presentation, so gameplay may not look as smooth as with a working

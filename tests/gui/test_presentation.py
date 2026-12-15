@@ -130,6 +130,20 @@ class PresentationTests(unittest.TestCase):
             self.assertIn("SDL.TextOverlay.ShowFPS = 1\n", config)
             self.assertIn("SDL.TextOverlay.ShowFrameOutcomes = 1\n", config)
 
+    def test_vsync_integer_only_preserves_renderer_vsync_support_rules(self):
+        info = {"drivers": [0, 1, 2, 3, 4], "timings": [0, 3, 2, 1], "windowsVsync": False}
+        cases = list(matrix_cases(info["timings"], vsync_integer_only=True))
+        self.assertEqual(len(cases), 10)
+        self.assertTrue(all(case["timing"] == "VideoVSync" and case["integerFrameRate"] for case in cases))
+        for windows_vsync, expected in ((False, {(0, True), (3, True), (4, True)}),
+                                        (True, {(0, False), (0, True), (1, False), (1, True),
+                                                (2, False), (3, False), (3, True), (4, False), (4, True)})):
+            with self.subTest(windows_vsync=windows_vsync):
+                info["windowsVsync"] = windows_vsync
+                runnable = {(case["driverId"], case["videoVsync"]) for case in cases
+                            if supported_pair(info, case["driverId"], case["timingId"], case["videoVsync"]) is None}
+                self.assertEqual(runnable, expected)
+
     def test_notification_latency_and_queue_growth_are_measured_separately(self):
         trace = frame_fixture(count=100)
         trace["durationSeconds"] = 2.2
