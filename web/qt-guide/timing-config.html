@@ -147,26 +147,38 @@ not saved in the configuration.</p>
 	instead of <code>SDL_Delay</code>, which only sleeps in whole milliseconds. It does not spin while the emulator
 	is paused. At slow emulation speeds, where a wait is split into parts of up to 50&nbsp;ms, only the last part
 	spins.</li>
-	<li><strong>Video VSync</strong>: the emulation thread waits for the video buffer swap of the main window
-	instead of a timer, so frame pacing follows the display refresh. Available with the OpenGL, Vulkan and QRhi video
-	drivers and only while <em>Enable Vertical Sync</em> is turned on in the video settings; the choice is
-	disabled otherwise, and a saved selection that is not in effect shows a note under the combo box. The refresh
-	rate is measured from the swaps (about the first half second is paced by the sleep function), and the emulator runs one frame per
-	swap, or skips swaps on faster displays, so the emulation rate stays at the frame rate. A display within 1%
-	of a whole multiple or divisor of the frame rate, such as 60 Hz or 120 Hz for 60 fps, gets an exact ratio.
-	Other rates, such as 144 Hz, skip swaps unevenly, which makes frame pacing uneven. Turbo and fast forward skip the wait.
-	If no swap arrives for 50 ms (window hidden or vsync disabled) frames are paced by the sleep
-	function until swaps resume. While locked to the display, the emulation rate can differ slightly from the rate
-	the sound is generated for. The sound buffer is kept in range by repeating or dropping an occasional single sample, so the
-	sound stays in step without changing the sound generator.
-	On Windows a separate high priority thread waits for the vertical blank of the display that shows the main
-	window and wakes the emulation thread on each one, instead of using the buffer swaps, because the swap timing
-	is not display paced under the desktop compositor. There the choice is available with every video driver and
-	does not need <em>Enable Vertical Sync</em> for emulation pacing. With the OpenGL, Vulkan or QRhi driver, the GUI
-	schedules drawing about 4&nbsp;ms before the predicted next vertical blank, leaving time for other events
-	before the draw. Drawing, presentation, or waiting for vertical blank can still block the GUI. The refresh
-	is measured again when the window moves to another display.</li>
+	<li><strong>Video VSync</strong>: paces the emulation thread against the display refresh instead of an
+	independent timer. The source of the timing signals depends on the platform:
+	<ul>
+		<li><strong>Windows:</strong> available with every video driver and <strong>does not require
+		Enable Vertical Sync</strong> in the video settings. A separate high priority thread waits for the
+		vertical blank of the display that shows the main window and wakes the emulation thread. Timing
+		does not depend on the renderer's buffer swaps, which are not reliably display paced under the
+		desktop compositor. With the OpenGL, Vulkan or QRhi driver, the GUI schedules drawing about
+		4&nbsp;ms before the predicted next vertical blank, leaving time for other events before the draw.
+		Drawing, presentation, or waiting for vertical blank can still block the GUI. The refresh is
+		measured again when the window moves to another display.</li>
+		<li><strong>Other platforms:</strong> available with the OpenGL, Vulkan and QRhi video drivers
+		only while <em>Enable Vertical Sync</em> is turned on. The emulation thread waits for the main
+		window's video buffer swaps, and the refresh rate is measured from those swaps. The choice is
+		disabled when unsupported; a saved selection that is not in effect shows a note under the combo
+		box. If no swap arrives for 50&nbsp;ms, for example while the window is hidden, frames are paced
+		by the sleep function until swaps resume.</li>
+	</ul>
+	While the refresh rate is being established, emulation uses sleep-based pacing. The emulator follows
+	display timing signals, skipping signals on faster displays as needed to stay at the emulation frame
+	rate. A display within 1% of a whole multiple or divisor of the frame rate, such as 60&nbsp;Hz or
+	120&nbsp;Hz for 60&nbsp;FPS, gets an exact ratio. Other rates, such as 144&nbsp;Hz, require an uneven
+	cadence. Turbo and fast forward skip the wait. While locked to the display, the emulation rate can
+	differ slightly from the rate the sound is generated for. The sound buffer is kept in range by
+	repeating or dropping an occasional single sample, so sound stays in step without changing the sound
+	generator.</li>
 </ul>
+
+<p>For gameplay, debugging and compatibility starting points on Windows, see
+<a href="video-config.html#windows-recommendations">Recommended Windows settings</a>. On Windows,
+turning renderer Vertical Sync off does not disable display-based emulation pacing while
+<strong>Video VSync</strong> timing is active.</p>
 
 <p>With timer-based emulation pacing, the OpenGL and QRhi viewers schedule redraws based on time since the
 previous draw began. Time spent drawing and presenting therefore counts toward the redraw interval,

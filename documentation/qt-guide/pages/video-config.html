@@ -2,6 +2,33 @@
 visible part of the picture and the mouse cursor. Open it with <strong>Options &gt; Video Config</strong>.
 Most options take effect immediately. The scaler and the scale values need <strong>Apply</strong>.</p>
 
+<h2 id="windows-recommendations">Recommended Windows settings</h2>
+<p>These are starting points; results depend on your graphics driver and display. For NTSC gameplay,
+prefer a 60&nbsp;Hz or 120&nbsp;Hz display mode when available. Integer 60&nbsp;FPS does not divide evenly
+into 144&nbsp;Hz; PAL gameplay benefits from a 50&nbsp;Hz-compatible refresh rate instead.</p>
+<ul>
+	<li><strong>Gameplay:</strong> try the <strong>QRhi</strong> driver with the <strong>Vulkan</strong> or
+	<strong>Direct3D 12</strong> RHI backend. Enable <strong>Use Integer Frame Rate</strong> and select
+	<strong>Video VSync</strong> in <strong>Options &gt; Timing Config</strong> to pace emulation against the
+	display rather than an independent timer. Integer frame rate uses 60&nbsp;FPS for NTSC instead of its
+	native rate of approximately 60.1&nbsp;FPS, a small timing change in exchange for an even nominal match
+	to 60/120&nbsp;Hz displays. Try <strong>Enable Vertical Sync</strong> both on and off, and enable it if
+	it reduces tearing or visibly improves presentation.</li>
+	<li><strong>Debugging and tool windows:</strong> retain <strong>Video VSync</strong> timing and
+	<strong>Use Integer Frame Rate</strong>, but turn <strong>Enable Vertical Sync</strong> off to give the
+	GUI more time to process tool-window events. This avoids the QRhi driver's explicit GUI-thread vblank
+	wait, although rendering and graphics-driver calls can still block. <strong>Direct3D 11</strong> is
+	also worth trying as a low-overhead QRhi backend.</li>
+</ul>
+<p>On Windows, <strong>Video VSync</strong> timing and the renderer's <strong>Enable Vertical Sync</strong>
+setting are separate: the display-monitor thread can pace emulation even when renderer VSync is off.
+See <a href="timing-config.html#timing-mechanism">Timing Mechanism</a> for details. These Windows
+recommendations do not imply that the same combination works identically on other platforms.</p>
+<div class="note"><strong>Compatibility fallback:</strong> if GPU-accelerated renderers fail to initialize,
+crash or display a blank image, try <strong>QPainter</strong>, the software-based renderer. It prioritizes
+compatibility over refresh-synchronized presentation, so gameplay may not look as smooth as with a working
+GPU-accelerated renderer.</div>
+
 <h2 id="display">Driver and image</h2>
 <table>
 	<thead>
