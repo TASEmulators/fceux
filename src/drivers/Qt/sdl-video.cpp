@@ -602,6 +602,11 @@ void FCEUI_AviVideoUpdate(const unsigned char* buffer)
 {	// This is not used by Qt Emulator, avi recording pulls from the post processed video buffer
 	// instead of emulation core video buffer. This allows for the video scaler effects
 	// and higher resolution to be seen in recording.
+	if ( !FCEUI_AviIsRecording() )
+	{
+		return;
+	}
+
 	doBlitScreen( (uint8_t*)buffer, (uint8_t*)nes_shm->avibuf);
 
 	aviRecordAddFrame();
