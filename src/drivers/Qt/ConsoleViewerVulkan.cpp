@@ -710,6 +710,8 @@ ConsoleViewVulkan_t::ConsoleViewVulkan_t(QWidget *parent)
 		};
 		windowContainer = QWidget::createWindowContainer(vulkanWindow, this);
 		windowContainer->setFocusPolicy(Qt::StrongFocus);
+		windowContainer->setCursor(QWidget::cursor());
+		vulkanWindow->setCursor(QWidget::cursor());
 		layout->addWidget(windowContainer);
 	}
 }
@@ -904,13 +906,14 @@ void ConsoleViewVulkan_t::setCursor(const QCursor &cursor)
 	QWidget::setCursor(cursor);
 	if (windowContainer)
 		windowContainer->setCursor(cursor);
+	// The embedded native window does not inherit the container widget cursor
+	if (vulkanWindow)
+		vulkanWindow->setCursor(cursor);
 }
 
 void ConsoleViewVulkan_t::setCursor(Qt::CursorShape shape)
 {
-	QWidget::setCursor(shape);
-	if (windowContainer)
-		windowContainer->setCursor(shape);
+	setCursor(QCursor(shape));
 }
 
 void ConsoleViewVulkan_t::setBgColor(QColor &color)
