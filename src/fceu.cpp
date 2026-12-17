@@ -1641,9 +1641,6 @@ bool FCEUXLoad(const char *name, FCEUFILE *fp) {
 	if (memcmp(&head, "NES\x1a", 4))
 		return 0;
 
-	int mapper = (head.ROM_type >> 4);
-	mapper |= (head.ROM_type2 & 0xF0);
-
 	//choose what kind of cart to use.
 	cart = (FCEUXCart*)new NROM();
 

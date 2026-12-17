@@ -1787,21 +1787,25 @@ defcase:default: APPENDPRINT "%s:%p",luaL_typename(L,i),lua_topointer(L,i) END b
 					{
 						bool keyIsString = (lua_type(L, keyIndex) == LUA_TSTRING);
 						bool invalidLuaIdentifier = (!keyIsString || !isalphaorunderscore(*lua_tostring(L, keyIndex)));
-						if(invalidLuaIdentifier)
-							if(keyIsString)
+						if(invalidLuaIdentifier) {
+							if(keyIsString) {
 								APPENDPRINT "['" END
-							else
+							} else {
 								APPENDPRINT "[" END
+							}
+						}
 
 						toCStringConverter(L, keyIndex, ptr, remaining); // key
 
-						if(invalidLuaIdentifier)
-							if(keyIsString)
+						if(invalidLuaIdentifier) {
+							if(keyIsString) {
 								APPENDPRINT "']=" END
-							else
+							} else {
 								APPENDPRINT "]=" END
-						else
+							}
+						} else {
 							APPENDPRINT "=" END
+						}
 					}
 
 					bool valueIsString = (lua_type(L, valueIndex) == LUA_TSTRING);
@@ -4812,12 +4816,12 @@ static int gui_gdoverlay(lua_State *L) {
 	for(int i = 128; i < 256; i++)
 		opacMap[i] = 0; // what should we do for them, actually?
 
-	int colorsTotal = 0;
+	FCEU_MAYBE_UNUSED int colorsTotal = 0;
 	if (!trueColor) {
 		colorsTotal = *ptr++ << 8;
 		colorsTotal |= *ptr++;
 	}
-	int transparent = *ptr++ << 24;
+	FCEU_MAYBE_UNUSED int transparent = *ptr++ << 24;
 	transparent |= *ptr++ << 16;
 	transparent |= *ptr++ << 8;
 	transparent |= *ptr++;
