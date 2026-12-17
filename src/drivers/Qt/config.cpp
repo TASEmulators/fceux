@@ -488,7 +488,7 @@ static bool CheckConfigDirectory(const QString &dir, QString &error)
 
 static QString PortableConfigRelativePath(const QDir &executableDir)
 {
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
 	QDir bundleDir(executableDir);
 	if (bundleDir.dirName() == QStringLiteral("MacOS") &&
 		bundleDir.cdUp() && bundleDir.dirName() == QStringLiteral("Contents") &&

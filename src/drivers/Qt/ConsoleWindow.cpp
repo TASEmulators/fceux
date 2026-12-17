@@ -2792,7 +2792,7 @@ void consoleWin_t::onHardcoreChanged(bool active)
 	if ( active )
 	{
 		// Not from inside this call, which runs with the emulator lock held: a session is torn down with it released.
-		QMetaObject::invokeMethod( this, [this]()
+		QMetaObject::invokeMethod( this, []()
 		{
 			if ( !FCEU_HardcoreActive() )
 			{

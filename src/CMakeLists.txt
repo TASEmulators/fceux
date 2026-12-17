@@ -893,6 +893,7 @@ set_source_files_properties( ${APP_ICON} PROPERTIES MACOSX_PACKAGE_LOCATION "Res
 
 add_executable(  ${APP_NAME}  MACOSX_BUNDLE ${APP_ICON} ${SOURCES} ../resources.qrc 
 	${CMAKE_CURRENT_BINARY_DIR}/fceux_git_info.cpp)
+target_compile_definitions(${APP_NAME} PRIVATE GL_SILENCE_DEPRECATION)
 elseif (WIN32)
 
 add_executable(  ${APP_NAME}  ${SOURCES} ../resources.qrc 
