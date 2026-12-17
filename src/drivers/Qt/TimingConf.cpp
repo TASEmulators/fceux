@@ -408,7 +408,8 @@ void TimingConfDialog_t::updateVsyncAvailability(void)
 		int driver = consoleWindow->viewport_Interface->driver();
 
 		driverOk = (driver == ConsoleViewerBase::VIDEO_DRIVER_OPENGL) ||
-			(driver == ConsoleViewerBase::VIDEO_DRIVER_VULKAN);
+			(driver == ConsoleViewerBase::VIDEO_DRIVER_VULKAN) ||
+			(driver == ConsoleViewerBase::VIDEO_DRIVER_QRHI);
 	}
 	g_config->getOption("SDL.VideoVsync", &vsyncOn);
 
@@ -427,7 +428,7 @@ void TimingConfDialog_t::updateVsyncAvailability(void)
 	{
 		if (!driverOk)
 		{
-			timingMechNote->setText(tr("Video VSync is not in effect: it requires the OpenGL or Vulkan video driver. "
+			timingMechNote->setText(tr("Video VSync is not in effect: it requires the OpenGL, Vulkan or QRhi video driver. "
 				"Frames are paced by the sleep timer instead."));
 		}
 		else

@@ -44,6 +44,7 @@
 #include "Qt/VsyncMonitor.h"
 #include "Qt/fceuWrapper.h"
 #include "Qt/ConsoleViewerGL.h"
+#include "Qt/GLRedrawPacing.h"
 #include "Qt/ConsoleTextOverlay.h"
 #include "Qt/ConsoleUtilities.h"
 #include "Qt/ConsoleWindow.h"
@@ -658,7 +659,11 @@ void ConsoleViewGL_t::renderFinished(void)
 		}
 	}
 
-	// Schedule draw timing inline with vsync
+	if ( getTimingMode() != TIMING_MECH_VSYNC && lastDrawStart.isValid() )
+	{
+		interval = glRedrawDelayMs(lastDrawStart.nsecsElapsed());
+	}
+
 	drawTimer->start(interval);
 }
 
@@ -819,6 +824,7 @@ void ConsoleViewGL_t::drawTextOverlay(void)
 void ConsoleViewGL_t::paintGL(void)
 {
 	FCEU_PROFILE_FUNC("Viewer GL paintGL");
+	lastDrawStart.start();
 
 	// The pixel ratio can change after the last resize (window placed on a screen, scale change),
 	// so size the view from the widget as it is now so that the picture is centered in the framebuffer.

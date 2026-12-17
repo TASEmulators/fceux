@@ -9,6 +9,7 @@
 #include <QCheckBox>
 #include <QPushButton>
 #include <QTimer>
+#include <QLabel>
 
 #include "Qt/main.h"
 
@@ -26,6 +27,7 @@ protected:
 	bool event(QEvent *event) override;
 	void closeEvent(QCloseEvent *event) override;
 
+	QLabel *paintOutcomeNote;
 	QTimer *updateTimer;
 	QCheckBox *timingEnable;
 	FrameTimingDisplay *statsDisplay;

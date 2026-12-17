@@ -29,7 +29,7 @@ TextOverlayDisplay_t::TextOverlayDisplay_t(QObject *parent)
 		T::REGION_LEFT_BAR, T::REGION_RIGHT_BAR, T::REGION_TOP_BAR, T::REGION_BOTTOM_BAR
 	};
 
-	for (T::Handle *h : { &frameItem, &movieItem, &lagItem, &rerecordItem, &fpsItem })
+	for (T::Handle *h : { &frameItem, &movieItem, &lagItem, &rerecordItem, &fpsItem, &movieSymbolsItem })
 	{
 		*h = overlay->createItem();
 		overlay->setPlacement(*h, regions, T::ANCHOR_BOTTOM_LEFT);
@@ -56,6 +56,7 @@ TextOverlayDisplay_t::~TextOverlayDisplay_t(void)
 	overlay->destroyItem(lagItem);
 	overlay->destroyItem(rerecordItem);
 	overlay->destroyItem(fpsItem);
+	overlay->destroyItem(movieSymbolsItem);
 	overlay->setFrameHistoryVisible(false);
 }
 //----------------------------------------------------------------------------
@@ -67,6 +68,7 @@ void TextOverlayDisplay_t::loadOptions(void)
 	g_config->getOption("SDL.TextOverlay.ShowRerecord", &showRerecord);
 	g_config->getOption("SDL.TextOverlay.ShowFPS", &showFps);
 	g_config->getOption("SDL.TextOverlay.ShowFrameOutcomes", &showFrameOutcomes);
+	g_config->getOption("SDL.TextOverlay.ShowMovieSymbols", &showMovieSymbols);
 	g_config->getOption("SDL.TextOverlay.UpdateRate", &updateRate);
 
 	if ((updateRate != 5) && (updateRate != 10) && (updateRate != 20) && (updateRate != 30))
@@ -83,7 +85,7 @@ void TextOverlayDisplay_t::saveOption(const char *name, int value)
 void TextOverlayDisplay_t::applyOptions(void)
 {
 	ConsoleTextOverlay::instance()->setFrameHistoryVisible(showFrameOutcomes != 0);
-	const bool any = showFrame || showMovie || showLag || showRerecord || showFps;
+	const bool any = showFrame || showMovie || showLag || showRerecord || showFps || showMovieSymbols;
 
 	timer->setInterval(1000 / updateRate);
 
@@ -106,6 +108,7 @@ void TextOverlayDisplay_t::applyOptions(void)
 		overlay->setVisible(lagItem, false);
 		overlay->setVisible(rerecordItem, false);
 		overlay->setVisible(fpsItem, false);
+		overlay->setVisible(movieSymbolsItem, false);
 	}
 }
 //----------------------------------------------------------------------------
@@ -118,7 +121,8 @@ const TextOverlayDisplay_t::ItemInfo &TextOverlayDisplay_t::itemInfo(Item item)
 		{ QT_TR_NOOP("Lag Counter"), QT_TR_NOOP("Show the lag frame count, in red while the game is lagging.") },
 		{ QT_TR_NOOP("Rerecord Count"), QT_TR_NOOP("Show the movie rerecord count while a movie is loaded.") },
 		{ QT_TR_NOOP("FPS"), QT_TR_NOOP("Show the emulation speed in frames per second.") },
-		{ QT_TR_NOOP("Frame Outcomes"), QT_TR_NOOP("Show recent frame outcomes across the bottom of the viewport, oldest to newest: green = new, yellow = repeated, red = dropped. Updates each video draw, independently of the text update rate and timing statistics window.") },
+		{ QT_TR_NOOP("Frame Outcomes"), QT_TR_NOOP("Show recent frame outcomes across the bottom of the viewport, oldest to newest: green = new, yellow = repeated, red = dropped. QPainter counts paint events only: displayed drops/repeats are unknown, and green does not guarantee smooth presentation. Updates each video draw, independently of the text update rate and timing statistics window.") },
+		{ QT_TR_NOOP("Movie Status Symbols"), QT_TR_NOOP("Show play, record and pause symbols together in a thin box in the empty bars around the image, falling back to the image when needed. Pause is also shown without a movie. Independent of Movie State text and legacy video symbols.") },
 	};
 	return info[item];
 }
@@ -132,6 +136,7 @@ int *TextOverlayDisplay_t::flagFor(Item item)
 		case ITEM_FPS:      return &showFps;
 		case ITEM_LAG:      return &showLag;
 		case ITEM_FRAME_OUTCOMES: return &showFrameOutcomes;
+		case ITEM_MOVIE_SYMBOLS: return &showMovieSymbols;
 		default:            return &showRerecord;
 	}
 }
@@ -145,6 +150,7 @@ const char *TextOverlayDisplay_t::optionFor(Item item)
 		case ITEM_FPS:      return "SDL.TextOverlay.ShowFPS";
 		case ITEM_LAG:      return "SDL.TextOverlay.ShowLag";
 		case ITEM_FRAME_OUTCOMES: return "SDL.TextOverlay.ShowFrameOutcomes";
+		case ITEM_MOVIE_SYMBOLS: return "SDL.TextOverlay.ShowMovieSymbols";
 		default:            return "SDL.TextOverlay.ShowRerecord";
 	}
 }
@@ -266,6 +272,21 @@ void TextOverlayDisplay_t::refresh(void)
 	overlay->setVisible(lagItem, loaded && showLag);
 	overlay->setVisible(fpsItem, loaded && showFps);
 	overlay->setVisible(rerecordItem, loaded && showRerecord && (movieState != MOVIEMODE_INACTIVE));
+	overlay->setVisible(movieSymbolsItem, loaded && showMovieSymbols);
+
+	if (loaded && showMovieSymbols)
+	{
+		std::vector<RecordingStatusIcon> symbols;
+		// Match the legacy overlay, including a pause symbol without an active movie.
+		const bool paused = (EmulationPaused & (EMULATIONPAUSED_PAUSED | EMULATIONPAUSED_TIMER)) != 0;
+		if (paused)
+			symbols.push_back(RecordingStatusIcon::Pause);
+		if (movieState == MOVIEMODE_RECORD)
+			symbols.push_back(RecordingStatusIcon::Record);
+		else if ((movieState == MOVIEMODE_PLAY) || (movieState == MOVIEMODE_FINISHED))
+			symbols.push_back(RecordingStatusIcon::Play);
+		overlay->setSymbols(movieSymbolsItem, symbols);
+	}
 
 	if (!loaded)
 	{

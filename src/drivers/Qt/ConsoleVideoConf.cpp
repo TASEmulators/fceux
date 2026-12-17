@@ -23,6 +23,7 @@
 #include <QGuiApplication>
 #include <QMessageBox>
 #include <QSignalBlocker>
+#include <QStandardItemModel>
 
 #include "../../fceu.h"
 #include "../../input.h"
@@ -120,6 +121,9 @@ ConsoleVideoConfDialog_t::ConsoleVideoConfDialog_t(QWidget *parent)
 #ifdef FCEUX_HAS_QT_VULKAN
 	driverSelect->addItem( tr("Vulkan"), ConsoleViewerBase::VIDEO_DRIVER_VULKAN );
 #endif
+#ifdef FCEUX_HAS_QT_RHI
+	driverSelect->addItem( QStringLiteral("QRhi"), ConsoleViewerBase::VIDEO_DRIVER_QRHI );
+#endif
 	
 	hbox1 = new QHBoxLayout();
 
@@ -127,6 +131,52 @@ ConsoleVideoConfDialog_t::ConsoleVideoConfDialog_t(QWidget *parent)
 	hbox1->addWidget( driverSelect );
 
 	vbox1->addLayout( hbox1 );
+
+	rhiBackendSelect = nullptr;
+#ifdef FCEUX_HAS_QT_RHI
+	// QRhi Graphics API Select
+	lbl = tipLabel( tr("RHI Backend:"), tr("The graphics API the QRhi driver renders with.") );
+
+	rhiBackendSelect = new QComboBox();
+
+	for (int b = 0; b < ConsoleViewRhi_t::BACKEND_COUNT; b++)
+	{
+		if ( !ConsoleViewRhi_t::backendSupported(b) )
+		{
+			continue;
+		}
+		QString name = ConsoleViewRhi_t::backendName(b);
+
+		if ( b == ConsoleViewRhi_t::BACKEND_AUTO )
+		{
+			name = tr("Auto (%1)").arg( ConsoleViewRhi_t::backendName( ConsoleViewRhi_t::resolveBackend(b) ) );
+		}
+		rhiBackendSelect->addItem( name, b );
+
+		// Probe once so that backends this machine cannot initialize can't be picked
+		if ( !ConsoleViewRhi_t::backendAvailable( ConsoleViewRhi_t::resolveBackend(b) ) )
+		{
+			if ( QStandardItemModel *model = qobject_cast<QStandardItemModel*>(rhiBackendSelect->model()) )
+			{
+				if ( QStandardItem *item = model->item( rhiBackendSelect->count() - 1 ) )
+				{
+					item->setEnabled(false);
+					item->setToolTip( tr("Not available on this system") );
+				}
+			}
+		}
+	}
+	setComboBoxFromProperty( rhiBackendSelect, "SDL.RhiBackend");
+
+	connect(rhiBackendSelect, SIGNAL(currentIndexChanged(int)), this, SLOT(rhiBackendChanged(int)) );
+
+	hbox1 = new QHBoxLayout();
+
+	hbox1->addWidget( lbl );
+	hbox1->addWidget( rhiBackendSelect );
+
+	vbox1->addLayout( hbox1 );
+#endif
 
 	// Scaler Select
 	lbl = tipLabel( tr("Scaler:"), tr("The filter applied to the game image before it is scaled to the window.") );
@@ -236,6 +286,12 @@ ConsoleVideoConfDialog_t::ConsoleVideoConfDialog_t(QWidget *parent)
 	showRerecordCount_cbx  = new QCheckBox( tr("Rerecord Count") );
 	showRerecordCount_cbx->setChecked( rerecord_display );
 
+	showMovieSymbols_cbx = new QCheckBox( tr("Movie Status Symbols") );
+	showMovieSymbols_cbx->setChecked( showStatusIconOpt );
+	showMovieSymbols_cbx->setToolTip( tr("Draw play, record and pause symbols near the bottom right of the game image. "
+		"Pause is also shown without a movie. The same symbols are available in Window Text Overlay; "
+		"turning on both shows them twice.") );
+
 	// Text overlay items and update rate, independent of the video overlay checkboxes
 	for (int i = 0; i < TextOverlayDisplay_t::ITEM_COUNT; i++)
 	{
@@ -327,6 +383,7 @@ ConsoleVideoConfDialog_t::ConsoleVideoConfDialog_t(QWidget *parent)
 	connect(   showFrameCount_cbx, SIGNAL(toggled(bool)), this, SLOT(showFrameCountChanged(bool))   );
 	connect(     showLagCount_cbx, SIGNAL(toggled(bool)), this, SLOT(showLagCountChanged(bool))     );
 	connect(showRerecordCount_cbx, SIGNAL(toggled(bool)), this, SLOT(showRerecordCountChanged(bool)));
+	connect(showMovieSymbols_cbx, &QCheckBox::toggled, this, &ConsoleVideoConfDialog_t::showMovieSymbolsChanged);
 
 	connect(inputDisplaySel, SIGNAL(currentIndexChanged(int)), this, SLOT(inputDisplayChanged(int)) );
 
@@ -450,7 +507,7 @@ ConsoleVideoConfDialog_t::ConsoleVideoConfDialog_t(QWidget *parent)
 
 	{
 		QGroupBox *textGbox = new QGroupBox( tr("Window Text Overlay") );
-		textGbox->setToolTip( tr("Status text drawn by the video driver over the whole window, not into the game image. It stays sharp at any window size, "
+		textGbox->setToolTip( tr("Status text and symbols drawn by the video driver over the whole window, not into the game image. They stay sharp at any window size, "
 			"and it can use the empty bars beside or above the image. It is drawn inside the image when there is no room outside.\n"
 			"The frame counter and lag counter hotkeys do not change these items, only the ones in Video Overlay (Legacy).\n"
 			"If the same value is turned on in both overlays it is shown twice.") );
@@ -481,6 +538,7 @@ ConsoleVideoConfDialog_t::ConsoleVideoConfDialog_t(QWidget *parent)
 	vbox->addWidget( showFrameCount_cbx );
 	vbox->addWidget( showLagCount_cbx );
 	vbox->addWidget( showRerecordCount_cbx );
+	vbox->addWidget( showMovieSymbols_cbx );
 	vbox->addWidget( showFPS_cbx );
 
 	gbox  = new QGroupBox( tr("Show Controllers:") );
@@ -638,6 +696,7 @@ ConsoleVideoConfDialog_t::ConsoleVideoConfDialog_t(QWidget *parent)
 	setLayout( main_vbox );
 
 	setupToolTips();
+	updateDriverControls();
 
 #ifdef FCEUX_HAS_RETRO_ACHIEVEMENTS
 	if ( RetroAchievements::instance() != nullptr )
@@ -668,7 +727,19 @@ void ConsoleVideoConfDialog_t::setupToolTips(void)
 {
 	driverSelect->setToolTip( tr("The renderer that draws the game image.\n"
 		"OpenGL and Vulkan draw on the graphics card, SDL uses the SDL renderer and QPainter draws in software.\n"
+		"QRhi draws on the graphics card with Qt's rendering hardware interface, using the graphics API set in RHI Backend.\n"
+		"QPainter is the compatibility-first default: use it if other drivers fail or show a blank image. "
+		"Smooth, refresh-synchronized presentation is not guaranteed; some frames may not reach the display. "
+		"For smoother presentation, try OpenGL, Vulkan or SDL if supported.\n"
 		"SDL cannot be used on Wayland. A change takes effect right away.") );
+
+	if ( rhiBackendSelect != nullptr )
+	{
+		rhiBackendSelect->setToolTip( tr("The graphics API the QRhi driver renders with. Used only by the QRhi driver.\n"
+			"Auto uses the platform default. Backends that cannot start on this system are disabled. "
+			"Null draws nothing and is meant for debugging and benchmarking.\n"
+			"If the backend fails, FCEUX uses QPainter instead. A change takes effect right away.") );
+	}
 
 	scalerSelect->setToolTip( tr("The filter applied to the game image before it is scaled to the window.\n"
 		"hq2x, hq3x, Scale2x and Scale3x smooth the pixel art, NTSC 2x imitates composite video, "
@@ -696,6 +767,8 @@ void ConsoleVideoConfDialog_t::setupToolTips(void)
 
 	vsync_ena->setToolTip( tr("Wait for the screen refresh before showing each frame, which prevents tearing. "
 		"It can add a little input delay. The OpenGL driver restarts when this changes.\n"
+		"Not supported by QPainter; its saved value does not control synchronization. "
+		"The separate Video VSync emulation timing option remains available on Windows.\n"
 		"This is required for the Video VSync timing mechanism in the Timing Config, except on Windows; without it that mechanism "
 		"falls back to the sleep timer.") );
 
@@ -807,6 +880,10 @@ void ConsoleVideoConfDialog_t::periodicUpdate(void)
 	   showFrameCount_cbx->setChecked( frame_display );
 	     showLagCount_cbx->setChecked( lagCounterDisplay );
 	showRerecordCount_cbx->setChecked( rerecord_display );
+	{
+		QSignalBlocker blocker(showMovieSymbols_cbx);
+		showMovieSymbols_cbx->setChecked(showStatusIconOpt);
+	}
 
 	// Update Window Size Readouts
 	updateReadouts();
@@ -1214,6 +1291,49 @@ void ConsoleVideoConfDialog_t::driverChanged(int index)
 	{
 		consoleWindow->loadVideoDriver( driver );
 	}
+	updateDriverControls();
+}
+//----------------------------------------------------
+void ConsoleVideoConfDialog_t::rhiBackendChanged(int index)
+{
+	if ( rhiBackendSelect == nullptr )
+	{
+		return;
+	}
+	g_config->setOption ("SDL.RhiBackend", rhiBackendSelect->itemData(index).toInt() );
+	g_config->save ();
+
+	if ( consoleWindow && consoleWindow->viewport_Interface &&
+		(consoleWindow->viewport_Interface->driver() == ConsoleViewerBase::VIDEO_DRIVER_QRHI) )
+	{
+		consoleWindow->loadVideoDriver( ConsoleViewerBase::VIDEO_DRIVER_QRHI, true );
+	}
+	updateDriverControls();
+}
+//----------------------------------------------------
+void ConsoleVideoConfDialog_t::updateDriverControls(void)
+{
+	int driver = ConsoleViewerBase::VIDEO_DRIVER_QPAINTER;
+
+	// A driver that fails to start falls back to QPainter and updates the config
+	g_config->getOption ("SDL.VideoDriver", &driver);
+	{
+		QSignalBlocker blocker( driverSelect );
+
+		const int idx = driverSelect->findData( driver );
+
+		if ( idx >= 0 )
+		{
+			driverSelect->setCurrentIndex( idx );
+		}
+	}
+	// QPainter does not sync to vblank
+	vsync_ena->setEnabled( driver != ConsoleViewerBase::VIDEO_DRIVER_QPAINTER );
+
+	if ( rhiBackendSelect != nullptr )
+	{
+		rhiBackendSelect->setEnabled( driver == ConsoleViewerBase::VIDEO_DRIVER_QRHI );
+	}
 }
 //----------------------------------------------------
 void ConsoleVideoConfDialog_t::scalerChanged(int index)
@@ -1342,6 +1462,16 @@ void ConsoleVideoConfDialog_t::textOverlayItemChanged( int item, bool checked )
 	{
 		consoleWindow->getTextOverlayDisplay()->setEnabled( static_cast<TextOverlayDisplay_t::Item>(item), checked );
 	}
+}
+//----------------------------------------------------
+void ConsoleVideoConfDialog_t::showMovieSymbolsChanged( bool value )
+{
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+		showStatusIconOpt = value;
+	}
+	g_config->setOption("SDL.ShowMovieStatusSymbols", value ? 1 : 0);
+	g_config->save();
 }
 //----------------------------------------------------
 void ConsoleVideoConfDialog_t::textOverlayRateChanged( int index )

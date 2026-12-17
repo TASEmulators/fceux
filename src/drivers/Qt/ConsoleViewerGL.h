@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include <QColor>
+#include <QElapsedTimer>
 #include <QScreen>
 #include <QOpenGLWidget>
 #include <QOpenGLFunctions>
@@ -99,6 +100,7 @@ class ConsoleViewGL_t : public QOpenGLWidget, protected QOpenGLFunctions, public
 	unsigned int  mouseButtonMask;
 	QColor *bgColor;
 	QTimer *drawTimer;
+	QElapsedTimer lastDrawStart;
 
 	uint32_t  *localBuf;
 	uint32_t   localBufSize;

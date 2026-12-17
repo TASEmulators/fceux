@@ -88,6 +88,7 @@
 
 #ifdef __FCEU_TEST_SERVER_ENABLE__
 static std::atomic<bool> testModeEnabled{false};
+static std::atomic<bool> testRealtime{false};
 static std::atomic<uint64_t> testFramesRequested{0};
 static std::atomic<uint64_t> testFramesCompleted{0};
 static std::mutex testFrameMutex;
@@ -172,21 +173,7 @@ FILE *FCEUD_UTF8fopen(const char *fn, const char *mode)
  */
 EMUFILE_FILE* FCEUD_UTF8_fstream(const char *fn, const char *m)
 {
-	std::ios_base::openmode mode = std::ios_base::binary;
-	if(!strcmp(m,"r") || !strcmp(m,"rb"))
-		mode |= std::ios_base::in;
-	else if(!strcmp(m,"w") || !strcmp(m,"wb"))
-		mode |= std::ios_base::out | std::ios_base::trunc;
-	else if(!strcmp(m,"a") || !strcmp(m,"ab"))
-		mode |= std::ios_base::out | std::ios_base::app;
-	else if(!strcmp(m,"r+") || !strcmp(m,"r+b"))
-		mode |= std::ios_base::in | std::ios_base::out;
-	else if(!strcmp(m,"w+") || !strcmp(m,"w+b"))
-		mode |= std::ios_base::in | std::ios_base::out | std::ios_base::trunc;
-	else if(!strcmp(m,"a+") || !strcmp(m,"a+b"))
-		mode |= std::ios_base::in | std::ios_base::out | std::ios_base::app;
-    return new EMUFILE_FILE(fn, m);
-	//return new std::fstream(fn,mode);
+	return new EMUFILE_FILE(fn, m);
 }
 
 #if defined(MSVC)
@@ -702,6 +689,7 @@ void fceuWrapperTestModeEnable(void)
 		originalFrameAdvanceLagSkip = frameAdvanceLagSkip;
 	}
 	frameAdvanceLagSkip = false;
+	testRealtime.store(false);
 	testFramesRequested.store(0);
 	testFramesCompleted.store(0);
 	FCEUI_SetTestPadState(0, 0);
@@ -722,6 +710,7 @@ void fceuWrapperTestModeDisable(void)
 		frameAdvanceLagSkip = originalFrameAdvanceLagSkip;
 	}
 	FCEUI_SetTestInputOverride(false);
+	testRealtime.store(false);
 	testFramesRequested.store(testFramesCompleted.load());
 	testFrameCondition.notify_all();
 }
@@ -735,9 +724,17 @@ void fceuWrapperTestPause(void)
 	}
 }
 
+void fceuWrapperTestSetRealtime(bool enabled, bool paused)
+{
+	FCEU_WRAPPER_SCOPED_LOCK();
+	testRealtime.store(enabled);
+	scopedPauseOwned = false;
+	FCEUI_SetEmulationPaused(paused ? EMULATIONPAUSED_PAUSED : 0);
+}
+
 int fceuWrapperTestFrameAdvance(int frames, int timeoutMs)
 {
-	if (!testModeEnabled.load() || frames < 1 || timeoutMs < 1)
+	if (!testModeEnabled.load() || testRealtime.load() || frames < 1 || timeoutMs < 1)
 	{
 		return 0;
 	}
@@ -1073,6 +1070,7 @@ int  fceuWrapperInit( int argc, char *argv[] )
 	g_config->getOption ("SDL.CheatsDisableAutoLS", &disableAutoLSCheats);
 
 	g_config->getOption ("SDL.DrawInputAids", &drawInputAidsEnable);
+	g_config->getOption ("SDL.ShowMovieStatusSymbols", &showStatusIconOpt);
 
 	// Initialize Autofire Pattern
 	int autofireOnFrames=1, autofireOffFrames=1;
@@ -1772,7 +1770,7 @@ int  fceuWrapperUpdate( void )
 	FCEUI_SetNetPlayPause(netPlayPaused);
 
 #ifdef __FCEU_TEST_SERVER_ENABLE__
-	const bool testMode = testModeEnabled.load();
+	const bool testMode = testModeEnabled.load() && !testRealtime.load();
 	const bool testFramePending = testFramesRequested.load() > testFramesCompleted.load();
 
 	if ( GameInfo && (!testMode || testFramePending) )
@@ -2333,6 +2331,8 @@ int FCEUD_ShowStatusIcon(void)
 void FCEUD_ToggleStatusIcon(void)
 {
 	showStatusIconOpt = !showStatusIconOpt;
+	g_config->setOption("SDL.ShowMovieStatusSymbols", showStatusIconOpt ? 1 : 0);
+	g_config->save();
 }
 
 bool FCEUD_ShouldDrawInputAids(void)

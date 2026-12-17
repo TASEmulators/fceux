@@ -198,6 +198,7 @@ void ProfilerCaptureThread_t::run(void)
 
 	mgr->setExternalCollector(true);
 	mgr->setEnabled(true);
+	ready.store(true);
 
 	while (writeOk && !isInterruptionRequested())
 	{

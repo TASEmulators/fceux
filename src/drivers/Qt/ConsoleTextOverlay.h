@@ -1,6 +1,6 @@
 // ConsoleTextOverlay.h
 //
-// Shared text and frame-outcome overlay for all of the Qt video drivers.
+// Shared text, movie-symbol and frame-outcome overlay for all of the Qt video drivers.
 //
 // Text is kept as persistent items that any thread can create and update. A video
 // driver hands this object the size of its drawing surface (in device pixels) and
@@ -28,6 +28,9 @@
 #include <QRect>
 #include <QSize>
 #include <QString>
+
+#include "../../types.h"
+#include "../../drawing.h"
 
 class ConsoleTextOverlay
 {
@@ -75,6 +78,8 @@ public:
 
 	// Characters outside printable ASCII are drawn as '?'. One line per item.
 	void setText(Handle h, const QString &text);
+	// Uses the core's icon shapes instead of text, with the same layout and outline.
+	void setSymbols(Handle h, const std::vector<RecordingStatusIcon> &symbols);
 
 	// Only the RGB part is used, glyph pixels are always opaque
 	void setColor(Handle h, const QColor &color);
@@ -146,6 +151,7 @@ private:
 		bool    used = false;
 		bool    visible = true;
 		QString text;
+		std::vector<RecordingStatusIcon> symbols;
 		QColor  color = Qt::white;
 		int     scale = SCALE_AUTO;
 		bool    outline = true;

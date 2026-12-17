@@ -67,6 +67,7 @@ extern TASEDITOR_LUA *taseditor_lua;
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cerrno>
 #include <cctype>
 #include <cassert>
 #include <cstdlib>
@@ -175,24 +176,49 @@ extern int32 fps_scale;
 struct LuaSaveState {
 	std::string filename;
 	EMUFILE_MEMORY *data;
-	bool anonymous, persisted;
+	bool temporary;
 	LuaSaveState()
 		: data(0)
-		, anonymous(false)
-		, persisted(false)
+		, temporary(false)
 	{}
 	~LuaSaveState() {
+		if (temporary)
+			removeTempFile(filename);
 		if(data) delete data;
 	}
-	void persist() {
-		persisted = true;
+	bool persist() {
+		const size_t size = data->size();
+		if (filename.empty())
+		{
+			auto file = FCEU_TempFile::create("snlua");
+			if (!file)
+				return false;
+
+			const bool written = file->overwrite(data->buf(), size);
+			const bool closed = file->close();
+			if (!written || !closed)
+			{
+				removeTempFile(file->path());
+				return false;
+			}
+
+			filename = file->path();
+			temporary = true;
+			return true;
+		}
+
 		FILE* outf = fopen(filename.c_str(),"wb");
-		fwrite(data->buf(),1,data->size(),outf);
-		fclose(outf);
+		if (!outf)
+			return false;
+		const bool written = fwrite(data->buf(), 1, size, outf) == size;
+		return fclose(outf) == 0 && written;
+	}
+	static void removeTempFile(const std::string& path) {
+		if (remove(path.c_str()) != 0 && errno != ENOENT)
+			FCEU_printf("Warning: Could not remove temporary savestate '%s'.\n", path.c_str());
 	}
 	void ensureLoad() {
 		if(data) return;
-		persisted = true;
 		FILE* inf = fopen(filename.c_str(),"rb");
 		fseek(inf,0,SEEK_END);
 		long int len = ftell(inf);
@@ -441,7 +467,8 @@ static int emu_setrenderplanes(lua_State *L) {
 //   turbo renders only a few frames in order to speed up emulation,
 //   maximum renders no frames
 //   TODO: better enforcement, done in the same way as basicbot...
-static int emu_speedmode(lua_State *L) {
+static int emu_speedmode(lua_State *L)
+{
 	const char *mode = luaL_checkstring(L,1);
 
 	if (strcasecmp(mode, "normal")==0) {
@@ -452,20 +479,24 @@ static int emu_speedmode(lua_State *L) {
 		speedmode = SPEED_TURBO;
 	} else if (strcasecmp(mode, "maximum")==0) {
 		speedmode = SPEED_MAXIMUM;
-	} else
+	} else {
 		luaL_error(L, "Invalid mode %s to emu.speedmode",mode);
+	}
 
 	//printf("new speed mode:  %d\n", speedmode);
-		if (speedmode == SPEED_NORMAL)
-		{
-			FCEUD_SetEmulationSpeed(EMUSPEED_NORMAL);
-			FCEUD_TurboOff();
-		}
-		else if (speedmode == SPEED_TURBO)				//adelikat: Making turbo actually use turbo.
-			FCEUD_TurboOn();							//Turbo and max speed are two different results. Turbo employs frame skipping and sound bypassing if mute turbo option is enabled.
-												//This makes it faster but with frame skipping. Therefore, maximum is still a useful feature, in case the user is recording an avi or making screenshots (or something else that needs all frames)
-		else
-			FCEUD_SetEmulationSpeed(EMUSPEED_FASTEST);  //TODO: Make nothrottle turn off throttle, or remove the option
+	if (speedmode == SPEED_NORMAL)
+	{
+		FCEUD_SetEmulationSpeed(EMUSPEED_NORMAL);
+		FCEUD_TurboOff();
+	}
+	else if (speedmode == SPEED_TURBO)				//adelikat: Making turbo actually use turbo.
+	{
+		FCEUD_TurboOn();	//Turbo and max speed are two different results. Turbo employs frame skipping and sound bypassing if mute turbo option is enabled.
+	}						//This makes it faster but with frame skipping. Therefore, maximum is still a useful feature, in case the user is recording an avi or making screenshots (or something else that needs all frames)
+	else
+	{
+		FCEUD_SetEmulationSpeed(EMUSPEED_FASTEST);  //TODO: Make nothrottle turn off throttle, or remove the option
+	}
 	return 0;
 }
 
@@ -1756,21 +1787,25 @@ defcase:default: APPENDPRINT "%s:%p",luaL_typename(L,i),lua_topointer(L,i) END b
 					{
 						bool keyIsString = (lua_type(L, keyIndex) == LUA_TSTRING);
 						bool invalidLuaIdentifier = (!keyIsString || !isalphaorunderscore(*lua_tostring(L, keyIndex)));
-						if(invalidLuaIdentifier)
-							if(keyIsString)
+						if(invalidLuaIdentifier) {
+							if(keyIsString) {
 								APPENDPRINT "['" END
-							else
+							} else {
 								APPENDPRINT "[" END
+							}
+						}
 
 						toCStringConverter(L, keyIndex, ptr, remaining); // key
 
-						if(invalidLuaIdentifier)
-							if(keyIsString)
+						if(invalidLuaIdentifier) {
+							if(keyIsString) {
 								APPENDPRINT "']=" END
-							else
+							} else {
 								APPENDPRINT "]=" END
-						else
+							}
+						} else {
 							APPENDPRINT "=" END
+						}
 					}
 
 					bool valueIsString = (lua_type(L, valueIndex) == LUA_TSTRING);
@@ -3019,8 +3054,6 @@ static const char *savestateobj2filename(lua_State *L, int offset) {
 static int savestate_gc(lua_State *L) {
 
 	LuaSaveState *ss = (LuaSaveState *)lua_touserdata(L, 1);
-	if(ss->persisted && ss->anonymous)
-		remove(ss->filename.c_str());
 	ss->~LuaSaveState();
 
 	//// The object we're collecting is on top of the stack
@@ -3087,27 +3120,11 @@ static int savestate_create_aliased(lua_State *L, bool newnumbering) {
 			ss->ensureLoad();
 
 	}
-	else {
-		//char tempbuf[100] = "snluaXXXXXX";
-		//filename = mktemp(tempbuf);
-		//doesnt work -^
-
-		if(hasArg)
-		{
-			ss->filename = path;
-
-			EMUFILE_FILE inf(path,"rb");
-			if(!inf.fail())
-				ss->data = (EMUFILE_MEMORY*)inf.memwrap();
-		}
-		else
-		{
-			char* tmp = tempnam(NULL, "snlua");
-			ss->filename = tmp;
-			free(tmp);
-			ss->anonymous = true;
-		}
-
+	else if (hasArg) {
+		ss->filename = path;
+		EMUFILE_FILE inf(path,"rb");
+		if(!inf.fail())
+			ss->data = (EMUFILE_MEMORY*)inf.memwrap();
 	}
 
 
@@ -3188,7 +3205,15 @@ static int savestate_save(lua_State *L) {
 static int savestate_persist(lua_State *L) {
 
 	LuaSaveState *ss = (LuaSaveState *)lua_touserdata(L, 1);
-	ss->persist();
+	if (!ss || !ss->data)
+		return luaL_error(L, "savestate.persist requires an object with saved data");
+
+	if (!ss->persist())
+	{
+		if (ss->filename.empty())
+			return luaL_error(L, "Could not persist savestate to a temporary file");
+		return luaL_error(L, "Could not write savestate to '%s'", ss->filename.c_str());
+	}
 	return 0;
 }
 
@@ -4791,12 +4816,12 @@ static int gui_gdoverlay(lua_State *L) {
 	for(int i = 128; i < 256; i++)
 		opacMap[i] = 0; // what should we do for them, actually?
 
-	int colorsTotal = 0;
+	FCEU_MAYBE_UNUSED int colorsTotal = 0;
 	if (!trueColor) {
 		colorsTotal = *ptr++ << 8;
 		colorsTotal |= *ptr++;
 	}
-	int transparent = *ptr++ << 24;
+	FCEU_MAYBE_UNUSED int transparent = *ptr++ << 24;
 	transparent |= *ptr++ << 16;
 	transparent |= *ptr++ << 8;
 	transparent |= *ptr++;

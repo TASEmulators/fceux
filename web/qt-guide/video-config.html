@@ -85,6 +85,46 @@
 visible part of the picture and the mouse cursor. Open it with <strong>Options &gt; Video Config</strong>.
 Most options take effect immediately. The scaler and the scale values need <strong>Apply</strong>.</p>
 
+<h2 id="windows-recommendations">Recommended Windows settings</h2>
+<p>These are starting points; results depend on your graphics driver and display. For NTSC gameplay,
+prefer a 60&nbsp;Hz or 120&nbsp;Hz display mode when available. Integer 60&nbsp;FPS does not divide evenly
+into 144&nbsp;Hz; PAL gameplay benefits from a 50&nbsp;Hz-compatible refresh rate instead.</p>
+<ul>
+	<li><strong>Gameplay:</strong> try the <strong>QRhi</strong> driver with the <strong>Vulkan</strong> or
+	<strong>Direct3D 12</strong> RHI backend. Enable <strong>Use Integer Frame Rate</strong> and select
+	<strong>Video VSync</strong> in <strong>Options &gt; Timing Config</strong> to pace emulation against the
+	display rather than an independent timer. Integer frame rate uses 60&nbsp;FPS for NTSC instead of its
+	native rate of approximately 60.1&nbsp;FPS, a small timing change in exchange for an even nominal match
+	to 60/120&nbsp;Hz displays. Try <strong>Enable Vertical Sync</strong> both on and off, and enable it if
+	it reduces tearing or visibly improves presentation.</li>
+	<li><strong>Debugging and tool windows:</strong> retain <strong>Video VSync</strong> timing and
+	<strong>Use Integer Frame Rate</strong>, but turn <strong>Enable Vertical Sync</strong> off to give the
+	GUI more time to process tool-window events. This avoids the QRhi driver's explicit GUI-thread vblank
+	wait, although rendering and graphics-driver calls can still block. <strong>Direct3D 11</strong> is
+	also worth trying as a low-overhead QRhi backend.</li>
+</ul>
+<p>On Windows, <strong>Video VSync</strong> timing and the renderer's <strong>Enable Vertical Sync</strong>
+setting are separate: the display-monitor thread can pace emulation even when renderer VSync is off.
+See <a href="timing-config.html#timing-mechanism">Timing Mechanism</a> for details. These Windows
+recommendations do not imply that the same combination works identically on other platforms.</p>
+
+<h2 id="linux-recommendations">Recommended Linux settings</h2>
+<p>For NTSC gameplay on a 60&nbsp;Hz display, use <strong>OpenGL</strong>, <strong>Vulkan</strong> or
+<strong>QRhi</strong> with the <strong>OpenGL</strong> or <strong>Vulkan</strong> backend. In
+<strong>Options &gt; Video Config</strong>, turn on <strong>Enable Vertical Sync</strong> and
+<strong>Use Integer Frame Rate</strong>. In <strong>Options &gt; Timing Config</strong>, select
+<strong>Video VSync</strong>. Unlike Windows, Linux requires renderer VSync to be enabled when using
+Video VSync timing.</p>
+<p>In a 60&nbsp;Hz Wayland test, all four renderer configurations averaged about 16.67&nbsp;ms between
+submissions, with no dropped or repeated submissions during gameplay. The test measured application
+submissions, not what reached the screen. If motion looks uneven or tool windows feel sluggish on your
+setup, try another supported renderer before changing the timing settings.</p>
+
+<div class="note"><strong>Compatibility fallback:</strong> if GPU-accelerated renderers fail to initialize,
+crash or display a blank image, try <strong>QPainter</strong>, the software-based renderer. It prioritizes
+compatibility over refresh-synchronized presentation, so gameplay may not look as smooth as with a working
+GPU-accelerated renderer.</div>
+
 <h2 id="display">Driver and image</h2>
 <table>
 	<thead>
@@ -92,8 +132,21 @@ Most options take effect immediately. The scaler and the scale values need <stro
 	</thead>
 	<tbody>
 		<tr><td><strong>Driver</strong></td><td>The renderer that draws the game image: <strong>OpenGL</strong>,
-		<strong>SDL</strong>, <strong>QPainter</strong> (software drawing) or <strong>Vulkan</strong> (only in builds
-		with Vulkan support). The change takes effect at once (<code>SDL.VideoDriver</code>, default QPainter).</td></tr>
+		<strong>SDL</strong>, <strong>QPainter</strong> (software drawing), <strong>Vulkan</strong> (only in builds
+		with Vulkan support) or <strong>QRhi</strong> (only in builds with Qt 6.7 or later and Qt RHI support).
+		QPainter is the compatibility-first default: use it if other drivers fail to
+		initialize or show a blank image. It prioritizes getting an image on screen over smooth,
+		refresh-synchronized presentation; some frames may not reach the display. Try OpenGL, Vulkan or SDL
+		for smoother presentation if supported by your system.
+		The change takes effect at once (<code>SDL.VideoDriver</code>, default QPainter).</td></tr>
+		<tr><td><strong>RHI Backend</strong></td><td>Graphics API used by the QRhi driver: <strong>Auto</strong>
+		(the platform default: Direct3D 11 on Windows, Metal on macOS, OpenGL elsewhere), <strong>OpenGL</strong>,
+		<strong>Vulkan</strong>, <strong>Direct3D 11</strong>, <strong>Direct3D 12</strong>, <strong>Metal</strong> or
+		<strong>Null</strong> (renders nothing; for testing). Each backend is probed when the window opens and
+		unavailable entries are disabled. Enabled only while the QRhi driver is selected. The game image is drawn in
+		a native child window with its own swap chain. The change takes effect at once and restarts the driver.
+		If the QRhi driver cannot start, FCEUX falls back to QPainter (<code>SDL.RhiBackend</code>,
+		default Auto).</td></tr>
 		<tr><td><strong>Scaler</strong></td><td>Filter applied to the game image before it is scaled:
 		<strong>None</strong>, <strong>hq2x</strong>, <strong>scale2x</strong>, <strong>NTSC 2x</strong> (imitates
 		composite video), <strong>hq3x</strong>, <strong>scale3x</strong>, <strong>Prescale 2x</strong>,
@@ -115,7 +168,9 @@ makes one non-blocking draw attempt from the notification handler, avoiding an e
 Unavailable GPU fences or swapchain images
 are retried without waiting in the GUI thread. During fast-forward it uses the newest transferred frame
 instead of draining older frames; with vertical sync off, drawing is limited to approximately 60 Hz.
-Swapchain recreation during resize and driver submission calls can still take time.</p>
+Resizing, maximizing or restoring the Vulkan window schedules a redraw of the latest frame, even when
+emulation is paused. Out-of-date swapchains are recreated and retried without requiring a new emulated
+frame. Swapchain recreation during resize and driver submission calls can still take time.</p>
 
 <h2 id="emulation">Region and emulation</h2>
 <table>
@@ -134,8 +189,10 @@ Swapchain recreation during resize and driver submission calls can still take ti
 		(<code>SDL.Frameskip</code>). Frame skipping is not compiled into current builds, so this option has no
 		effect.</td></tr>
 		<tr><td><strong>Enable Vertical Sync</strong></td><td>Waits for the screen refresh before showing a frame,
-		which prevents tearing and can add a little input delay. The OpenGL driver restarts when it changes
-		(<code>SDL.VideoVsync</code>).</td></tr>
+		which prevents tearing and can add a little input delay. The OpenGL and QRhi drivers restart when it
+		changes (<code>SDL.VideoVsync</code>). Unsupported and disabled for QPainter; the saved setting has no
+		synchronization effect there. This does not disable the separate Windows Video VSync emulation
+		timing mechanism.</td></tr>
 		<tr><td><strong>Use Integer Frame Rate</strong></td><td>Runs at the nearest whole frame rate, for example
 		60 Hz instead of 60.0988 Hz, which can match a 60 Hz screen more smoothly with vertical sync. Sound
 		restarts when it changes (<code>SDL.IntFrameRate</code>).</td></tr>
@@ -189,6 +246,9 @@ are affected by the scaler and linear filter.</p>
 		(<code>SDL.ShowLagCount</code>).</td></tr>
 		<tr><td><strong>Rerecord Count</strong></td><td>Movie rerecord count while a movie is loaded
 		(<code>SDL.ShowRerecordCount</code>).</td></tr>
+		<tr><td><strong>Movie Status Symbols</strong></td><td>Play, record and pause symbols near the bottom right
+		of the game image. Pause is also shown without an active movie
+		(<code>SDL.ShowMovieStatusSymbols</code>, on by default).</td></tr>
 		<tr><td><strong>FPS</strong></td><td>Emulation speed in frames per second, in the upper right
 		(<code>SDL.ShowFPS</code>).</td></tr>
 		<tr><td><strong>Show Controllers</strong></td><td>Shows the pressed buttons of <strong>None</strong>,
@@ -200,18 +260,35 @@ are affected by the scaler and linear filter.</p>
 <a href="hotkeys.html">Hotkeys</a>.</p>
 
 <h2 id="text-overlay">Window Text Overlay</h2>
+<p><strong>Movie Status Symbols</strong> shows the same play, record and pause shapes as the legacy overlay,
+but at window resolution, centered together in one thin outlined square box with padding around their visible
+shape. Centering is rounded to the nearest overlay pixel. The box disappears when no symbols
+are visible. Symbols use an available side, top or bottom bar, falling back to the game image
+when needed. Play is green; record and pause are red. The box matches the symbols.
+When pause and play are both active, both symbols and the box are red.
+Pause is also shown without an active movie; a finished movie keeps its play symbol.
+This option (<code>SDL.TextOverlay.ShowMovieSymbols</code>, off by default) is independent of the legacy
+symbols and the text-based <strong>Movie State</strong> option. Enable either symbol overlay, both, or neither.
+Window symbols work with all Qt video drivers and are not included in screenshots or AVI recordings.
+Their state refreshes at the selected <strong>Update Rate</strong>.</p>
 <p><strong>Frame Outcomes</strong> adds a horizontal row of 32 boxes at the bottom of the viewport, matching
-the history in Frame Timing Statistics: green means a new frame was shown, yellow means the previous frame
-was repeated, and red means an emulated frame was dropped before it could be shown. Oldest outcomes are
+the history in Frame Timing Statistics: green means a new image reached the backend's outcome marker,
+yellow means the same image reached it again, and red means a published image was skipped. Oldest outcomes are
 on the left and newest on the right; empty slots are black. Narrow viewports shrink the boxes or show fewer
 of the newest outcomes. Enable it here or in <strong>Options &gt; Window Text Overlay</strong>
 (<code>SDL.TextOverlay.ShowFrameOutcomes</code>, off by default). It updates on each video draw, independent
 of the text update rate, and does not require timing statistics calculations or the timing window to be open.
-The boxes work with all video drivers and are not included in screenshots or AVI recordings.</p>
+Unloading a ROM clears the history back to black boxes without resetting the timing statistics counters.
+The boxes work with all video drivers and are not included in screenshots or AVI recordings.
+For QPainter the marker counts paint events only, before Qt and the desktop compositor finish delivering
+the image. As explained in the Frame Outcomes tooltip, displayed drops/repeats are unknown, and an
+all-green history does not guarantee smooth presentation. Other backends record presentation submissions,
+not physical monitor scanout. Do not compare QPainter's paint-level counts against other drivers as a
+ranking of display quality.</p>
 <p>This overlay is drawn by the video driver over the whole window, not into the game image. It stays sharp at
 any window size and uses the empty bars beside or above the image when there is room; otherwise it is drawn
 inside the image. The items are <strong>Frame Counter</strong> (with the movie length during a movie),
-<strong>Movie State</strong> (play, record or finished, record mode and read-only state),
+<strong>Movie State</strong> (optional text, off by default: play, record or finished, record mode and read-only state),
 <strong>Lag Counter</strong>, <strong>Rerecord Count</strong> and <strong>FPS</strong>
 (<code>SDL.TextOverlay.ShowFrame</code>, <code>ShowMovie</code>, <code>ShowLag</code>,
 <code>ShowRerecord</code>, <code>ShowFPS</code>). <strong>Update Rate</strong> sets how often the values are

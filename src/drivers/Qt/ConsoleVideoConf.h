@@ -34,6 +34,7 @@ class ConsoleVideoConfDialog_t : public QDialog
 
 		QTimer      *updateTimer;
 		QComboBox   *driverSelect;
+		QComboBox   *rhiBackendSelect;
 		QComboBox   *scalerSelect;
 		QComboBox   *regionSelect;
 		QComboBox   *cursorSelect;
@@ -57,6 +58,7 @@ class ConsoleVideoConfDialog_t : public QDialog
 		QCheckBox   *showFrameCount_cbx;
 		QCheckBox   *showLagCount_cbx;
 		QCheckBox   *showRerecordCount_cbx;
+		QCheckBox   *showMovieSymbols_cbx;
 		QCheckBox   *textOverlayCbx[TextOverlayDisplay_t::ITEM_COUNT];
 		QComboBox   *textOverlayRateSel;
 		#if defined(WIN32) && (QT_VERSION_MAJOR < 6)
@@ -86,6 +88,7 @@ class ConsoleVideoConfDialog_t : public QDialog
 		void  setupToolTips(void);
 		void  resetVideo(void);
 		void  updateReadouts(void);
+		void  updateDriverControls(void);
 		QSize calcNewScreenSize(void);
 
 	public slots:
@@ -109,6 +112,7 @@ class ConsoleVideoConfDialog_t : public QDialog
 		void  aspectChanged(int index);
 		void  regionChanged(int index);
 		void  driverChanged(int index);
+		void  rhiBackendChanged(int index);
 		void  scalerChanged(int index);
 		void  testPatternChanged(int index);
 		void  cursorShapeChanged(int index);
@@ -117,6 +121,7 @@ class ConsoleVideoConfDialog_t : public QDialog
 		void  showFrameCountChanged(bool value);
 		void  showLagCountChanged( bool value );
 		void  showRerecordCountChanged( bool value );
+		void  showMovieSymbolsChanged( bool value );
 		void  textOverlayItemChanged( int item, bool checked );
 		void  textOverlayRateChanged( int index );
 		void  updateTextOverlayControls(void);

@@ -61,6 +61,9 @@
 #include "../../state.h"
 #include "../../cheat.h"
 #include "../../profiler.h"
+#ifdef __FCEU_TEST_SERVER_ENABLE__
+#include "Qt/TestServer.h"
+#endif
 #include "../../version.h"
 #include "../../video.h"
 #include "common/os_utils.h"
@@ -196,6 +199,9 @@ consoleWin_t::consoleWin_t(QWidget *parent)
 #ifdef FCEUX_HAS_QT_VULKAN
 	viewport_Vulkan  = NULL;
 #endif
+#ifdef FCEUX_HAS_QT_RHI
+	viewport_Rhi     = nullptr;
+#endif
 	viewport_Interface = NULL;
 
 	viewportContainer = new QWidget(this);
@@ -293,7 +299,15 @@ consoleWin_t::consoleWin_t(QWidget *parent)
 		// (such as TAS Editor) still receive every frameFinished signal.
 		if (!frameFinishPending.exchange(true))
 		{
+#ifdef __FCEU_TEST_SERVER_ENABLE__
+			static uint32_t sent = 0;
+			testPresentationMark("signal-send", ++sent);
+#endif
 			QMetaObject::invokeMethod(this, [this]() {
+#ifdef __FCEU_TEST_SERVER_ENABLE__
+				static uint32_t received = 0;
+				testPresentationMark("signal-receive", ++received);
+#endif
 				frameFinishPending.store(false);
 				emuFrameFinish();
 			}, Qt::QueuedConnection);
@@ -394,8 +408,6 @@ consoleWin_t::consoleWin_t(QWidget *parent)
 
 	// Create AVI Recording Disk Thread
 	aviDiskThread = new AviRecordDiskThread_t(this);
-
-	scrHandlerConnected = false;
 
 	// Register State Load Callback with Emulation Core
 	auto stateLoadCallback = []( bool loadSuccess )
@@ -573,34 +585,29 @@ void consoleWin_t::videoReset(void)
 
 void consoleWin_t::initScreenHandler(void)
 {
-	if ( !scrHandlerConnected )
+	QWidget *w = this->window();
+
+	// This needs to be scheduled after window creation. Recreating the native
+	// window (video driver switch) replaces the QWindow, so connect to the new one.
+	if ( w != NULL)
 	{
-		QWidget *w;
-		
-		w = this->window();
+		QWindow *hdl = w->windowHandle();
 
-		// This needs to be scheduled after window creation.
-		if ( w != NULL)
+		if ( (hdl != NULL) && (hdl != scrHandlerWindow) )
 		{
-			QWindow *hdl = w->windowHandle();
+			scrHandlerWindow = hdl;
 
-			if (hdl != NULL)
+			vsyncMonitorSetWindow( (void*)hdl->winId() );
+
+			connect( hdl, &QWindow::screenChanged, this, [this](QScreen *scr)
 			{
-				scrHandlerConnected = true;
+				winScreenChanged( scr, true );
+			} );
+			winScreenChanged( hdl->screen(), false );
 
-				vsyncMonitorSetWindow( (void*)hdl->winId() );
-
-				connect( hdl, &QWindow::screenChanged, this, [this](QScreen *scr)
-				{
-					winScreenChanged( scr, true );
-				} );
-				winScreenChanged( hdl->screen(), false );
-
-				connect( hdl, SIGNAL(activeChanged(void)), this, SLOT(winActiveChanged(void)) );
-			}
+			connect( hdl, SIGNAL(activeChanged(void)), this, SLOT(winActiveChanged(void)) );
 		}
 	}
-
 }
 
 void consoleWin_t::winScreenChanged(QScreen *scr, bool showNotice)
@@ -642,6 +649,12 @@ void consoleWin_t::winScreenChanged(QScreen *scr, bool showNotice)
 	{
 		viewport_GL->screenChanged( scr );
 	}
+#ifdef FCEUX_HAS_QT_RHI
+	if ( viewport_Rhi != nullptr )
+	{
+		viewport_Rhi->screenChanged( scr );
+	}
+#endif
 }
 
 void consoleWin_t::winActiveChanged(void)
@@ -2779,7 +2792,7 @@ void consoleWin_t::onHardcoreChanged(bool active)
 	if ( active )
 	{
 		// Not from inside this call, which runs with the emulator lock held: a session is torn down with it released.
-		QMetaObject::invokeMethod( this, [this]()
+		QMetaObject::invokeMethod( this, []()
 		{
 			if ( !FCEU_HardcoreActive() )
 			{
@@ -2824,6 +2837,25 @@ void consoleWin_t::setViewportWidget(QWidget *w)
 	viewportLayout->addWidget(w);
 }
 //---------------------------------------------------------------------------
+#ifdef FCEUX_HAS_QT_RHI
+void consoleWin_t::rhiRenderFailed(void)
+{
+	if ( viewport_Rhi == nullptr )
+	{
+		return;
+	}
+	FCEU_printf("QRhi %s rendering failed, using QPainter video driver\n",
+		qUtf8Printable(ConsoleViewRhi_t::backendName(viewport_Rhi->backend())));
+	if (g_config)
+	{
+		g_config->setOption("SDL.VideoDriver", (int)ConsoleViewerBase::VIDEO_DRIVER_QPAINTER);
+		g_config->save();
+	}
+	unloadVideoDriver();
+	loadVideoDriver(ConsoleViewerBase::VIDEO_DRIVER_QPAINTER);
+}
+//---------------------------------------------------------------------------
+#endif
 void consoleWin_t::removeViewportWidget(QWidget *w)
 {
 	viewportLayout->removeWidget(w);
@@ -2864,6 +2896,17 @@ int consoleWin_t::unloadVideoDriver(void)
 		viewport_Vulkan->shutdown();
 		viewport_Vulkan->deleteLater();
 		viewport_Vulkan = NULL;
+	}
+#endif
+#ifdef FCEUX_HAS_QT_RHI
+	if (viewport_Rhi != nullptr)
+	{
+		// Delete now so the next QRhi viewport does not share the GPU with this one
+		ConsoleViewRhi_t *rhiView = viewport_Rhi;
+
+		viewport_Rhi = nullptr;
+		viewportLayout->removeWidget(rhiView);
+		delete rhiView;
 	}
 #endif
 	return 0;
@@ -2913,6 +2956,16 @@ void consoleWin_t::videoDriverDestroyed(QObject* obj)
 		viewport_Vulkan = NULL;
 	}
 #endif
+#ifdef FCEUX_HAS_QT_RHI
+	if (viewport_Rhi == obj)
+	{
+		if (viewport_Interface == static_cast<ConsoleViewerBase*>(viewport_Rhi))
+		{
+			viewport_Interface = nullptr;
+		}
+		viewport_Rhi = nullptr;
+	}
+#endif
 	printf("Video Driver Destroyed: %p\n", obj);
 	//printf("viewport_GL: %p\n", viewport_GL);
 	//printf("viewport_SDL: %p\n", viewport_SDL);
@@ -2936,6 +2989,13 @@ int consoleWin_t::loadVideoDriver( int driverId, bool force )
 			}
 		}
 	}
+#ifdef FCEUX_HAS_QT_RHI
+	// The QRhi viewport is deleted right away, never later
+	if (viewport_Rhi != nullptr)
+	{
+		unloadVideoDriver();
+	}
+#endif
 
 #if (defined(__linux__) || defined(__unix__)) && !defined(__APPLE__)
 	// Qt on Wayland gives QWidget::winId() that is not an X11 window. SDL2 is
@@ -3010,6 +3070,53 @@ int consoleWin_t::loadVideoDriver( int driverId, bool force )
 		}
 		break;
 #endif
+#ifdef FCEUX_HAS_QT_RHI
+		case ConsoleViewerBase::VIDEO_DRIVER_QRHI:
+		{
+			int backend = ConsoleViewRhi_t::BACKEND_AUTO;
+
+			if (g_config)
+			{
+				g_config->getOption("SDL.RhiBackend", &backend);
+			}
+			backend = ConsoleViewRhi_t::resolveBackend(backend);
+
+			if (!ConsoleViewRhi_t::backendAvailable(backend))
+			{
+				FCEU_printf("QRhi %s backend is not available, using QPainter video driver\n",
+					qUtf8Printable(ConsoleViewRhi_t::backendName(backend)));
+				if (g_config)
+				{
+					g_config->setOption("SDL.VideoDriver", (int)ConsoleViewerBase::VIDEO_DRIVER_QPAINTER);
+					g_config->save();
+				}
+				return loadVideoDriver(ConsoleViewerBase::VIDEO_DRIVER_QPAINTER);
+			}
+			unloadVideoDriver();
+
+			viewport_Rhi = new ConsoleViewRhi_t(this);
+
+			viewport_Interface = static_cast<ConsoleViewerBase*>(viewport_Rhi);
+
+			setViewportWidget(viewport_Rhi);
+
+			setViewportAspect();
+
+			connect( viewport_Rhi, SIGNAL(destroyed(QObject*)), this, SLOT(videoDriverDestroyed(QObject*)) );
+
+			if (viewport_Rhi->init() != 0)
+			{
+				unloadVideoDriver();
+				if (g_config)
+				{
+					g_config->setOption("SDL.VideoDriver", (int)ConsoleViewerBase::VIDEO_DRIVER_QPAINTER);
+					g_config->save();
+				}
+				return loadVideoDriver(ConsoleViewerBase::VIDEO_DRIVER_QPAINTER);
+			}
+		}
+		break;
+#endif
 		default:
 		case ConsoleViewerBase::VIDEO_DRIVER_QPAINTER:
 		{
@@ -3030,6 +3137,8 @@ int consoleWin_t::loadVideoDriver( int driverId, bool force )
 
 	// Reload Viewport Cursor Type and Visibility
 	loadCursor();
+
+	initScreenHandler();
 
 	if ( viewport_Interface )
 	{

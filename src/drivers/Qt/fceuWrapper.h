@@ -59,6 +59,7 @@ void fceuWrapperSetArchiveFileLoadIndex(int idx);
 void fceuWrapperTestModeEnable(void);
 void fceuWrapperTestModeDisable(void);
 void fceuWrapperTestPause(void);
+void fceuWrapperTestSetRealtime(bool enabled, bool paused);
 int fceuWrapperTestFrameAdvance(int frames, int timeoutMs);
 #endif
 

@@ -4,6 +4,7 @@
 #include "common/configSys.h"
 
 bool InitConfigLocation(bool forceSelection = false, const QString &directoryOverride = QString());
+QString FindExistingConfigDirectory(void);
 Config *InitConfig(void);
 void UpdateEMUCore(Config *);
 int LoadCPalette(const std::string &file);

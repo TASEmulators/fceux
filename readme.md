@@ -1,4 +1,4 @@
-# fceux [![Build status](https://ci.appveyor.com/api/projects/status/github/TASEmulators/fceux?branch=master&svg=true)](https://ci.appveyor.com/project/zeromus/fceux) [![macOS build](https://github.com/TASEmulators/fceux/actions/workflows/macos.yml/badge.svg?branch=master)](https://github.com/TASEmulators/fceux/actions/workflows/macos.yml) [![Linux build](https://github.com/TASEmulators/fceux/actions/workflows/linux.yml/badge.svg?branch=master)](https://github.com/TASEmulators/fceux/actions/workflows/linux.yml) [![Win64 Qt build](https://github.com/TASEmulators/fceux/actions/workflows/windows-qt.yml/badge.svg?branch=master)](https://github.com/TASEmulators/fceux/actions/workflows/windows-qt.yml)
+# fceux [![macOS build](https://github.com/TASEmulators/fceux/actions/workflows/macos.yml/badge.svg?branch=master)](https://github.com/TASEmulators/fceux/actions/workflows/macos.yml) [![Linux build](https://github.com/TASEmulators/fceux/actions/workflows/linux.yml/badge.svg?branch=master)](https://github.com/TASEmulators/fceux/actions/workflows/linux.yml) [![Win64 Qt build](https://github.com/TASEmulators/fceux/actions/workflows/windows-qt.yml/badge.svg?branch=master)](https://github.com/TASEmulators/fceux/actions/workflows/windows-qt.yml) [![Windows legacy build](https://github.com/TASEmulators/fceux/actions/workflows/windows-legacy.yml/badge.svg?branch=master)](https://github.com/TASEmulators/fceux/actions/workflows/windows-legacy.yml)
 
 An open source NES Emulator for Windows and Unix that features solid emulation accuracy and state of the art tools for power users. For some reason casual gamers use it too.
 
@@ -20,7 +20,7 @@ Interim builds are development snapshots for testing:
 * Ubuntu (Qt GUI): [fceux-ubuntu-x64.deb](https://github.com/TASEmulators/fceux/releases/download/interim-build/fceux-ubuntu-x64.deb)
 * Win64 (original Windows GUI): [fceux-win64.zip](https://github.com/TASEmulators/fceux/releases/download/interim-build/fceux-win64.zip)
 * Win32 (original Windows GUI): [fceux-win32.zip](https://github.com/TASEmulators/fceux/releases/download/interim-build/fceux-win32.zip)
-* Status: [AppVeyor](https://ci.appveyor.com/project/zeromus/fceux/) · [macOS GitHub Actions](https://github.com/TASEmulators/fceux/actions/workflows/macos.yml) · [Linux GitHub Actions](https://github.com/TASEmulators/fceux/actions/workflows/linux.yml) · [Win64 Qt GitHub Actions](https://github.com/TASEmulators/fceux/actions/workflows/windows-qt.yml)
+* Status: [macOS GitHub Actions](https://github.com/TASEmulators/fceux/actions/workflows/macos.yml) · [Linux GitHub Actions](https://github.com/TASEmulators/fceux/actions/workflows/linux.yml) · [Win64 Qt GitHub Actions](https://github.com/TASEmulators/fceux/actions/workflows/windows-qt.yml) · [Windows legacy GitHub Actions](https://github.com/TASEmulators/fceux/actions/workflows/windows-legacy.yml)
 
 But you might like Mesen more: https://github.com/SourMesen/Mesen2
 
@@ -51,6 +51,10 @@ generates the workspace under `build\qt-vs2022`. It does not install dependencie
 system-wide or permanently change PATH; Visual Studio and Git are prerequisites
 installed separately. Dependency tools may also use temporary files and
 per-user caches outside `build`.
+
+The managed Qt installation includes Qt Multimedia and Qt Shader Tools. Rerun
+the setup command to add Shader Tools to an existing managed Qt installation.
+If using `-QtRoot`, install both modules in that Qt installation beforehand.
 
 Open **`build\qt-vs2022\fceux.sln` in Visual Studio 2022**, select **Debug / x64**,
 and press **F5** to build and debug.

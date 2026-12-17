@@ -19,9 +19,11 @@ namespace ld65
 
 			const char *name(void){ return _name.c_str(); };
 
+			int id(void){ return _id; };
 			int addr(void){ return _startAddr; };
-
+			int size(void){ return _size; };
 			int ofs(void){ return _ofs; };
+			unsigned char type(void){ return _type; };
 
 		private:
 			std::string _name;   // Segment Name
@@ -41,6 +43,9 @@ namespace ld65
 			scope( int id, const char *name = nullptr, int size = 0, int parentID = -1);
 
 			const char *name(void){ return _name.c_str(); };
+			int id(void){ return _id; };
+			int size(void){ return _size; };
+			int parentID(void){ return _parentID; };
 
 			scope *getParent(void){ return _parent; };
 

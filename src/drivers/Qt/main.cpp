@@ -25,6 +25,9 @@
 #include <QElapsedTimer>
 #include <QEvent>
 #include <QMetaObject>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <map>
 #include <vector>
 #include <algorithm>
@@ -424,10 +427,14 @@ int main( int argc, char *argv[] )
 	int retval = 0;
 
 	#ifdef WIN32
+	const DWORD stdoutType = GetFileType(GetStdHandle(STD_OUTPUT_HANDLE));
+	const DWORD stderrType = GetFileType(GetStdHandle(STD_ERROR_HANDLE));
 	if (AttachConsole(ATTACH_PARENT_PROCESS))
 	{
-		freopen("CONOUT$", "w", stdout);
-		freopen("CONOUT$", "w", stderr);
+		if (stdoutType != FILE_TYPE_PIPE && stdoutType != FILE_TYPE_DISK)
+			freopen("CONOUT$", "w", stdout);
+		if (stderrType != FILE_TYPE_PIPE && stderrType != FILE_TYPE_DISK)
+			freopen("CONOUT$", "w", stderr);
 	}
 	#endif
 
@@ -437,6 +444,7 @@ int main( int argc, char *argv[] )
 	QString configDirectoryOverride;
 #ifdef __FCEU_TEST_SERVER_ENABLE__
 	int testServerPort = -1;
+	bool testDiscover = false;
 #endif
 	for (int i = 1; i < argc; )
 	{
@@ -467,6 +475,11 @@ int main( int argc, char *argv[] )
 			removeCount = 2;
 		}
 #ifdef __FCEU_TEST_SERVER_ENABLE__
+		else if (strcmp(argv[i], "--test-discover") == 0)
+		{
+			testDiscover = true;
+			removeCount = 1;
+		}
 		else if (strcmp(argv[i], "--test-server-port") == 0)
 		{
 			if (i + 1 >= argc || argv[i + 1][0] == '\0' ||
@@ -502,6 +515,53 @@ int main( int argc, char *argv[] )
 		fprintf(stderr, "Error: --config-dir cannot be combined with --choose-config-location.\n");
 		return 1;
 	}
+#ifdef __FCEU_TEST_SERVER_ENABLE__
+	if (testDiscover)
+	{
+		QCoreApplication app(argc, argv);
+		QCoreApplication::setOrganizationName(orgName);
+		QCoreApplication::setApplicationName(appName);
+		QJsonObject info;
+		QJsonObject build;
+		build.insert("configuration", QStringLiteral(FCEUX_BUILD_CONFIG));
+		build.insert("compiler", QStringLiteral(FCEUX_BUILD_COMPILER));
+		build.insert("qtVersion", QString::fromLatin1(qVersion()));
+		build.insert("pointerBits", static_cast<int>(sizeof(void *) * 8));
+#ifdef NDEBUG
+		build.insert("assertionsEnabled", false);
+#else
+		build.insert("assertionsEnabled", true);
+#endif
+		info.insert("build", build);
+		info.insert("configDirectory", configDirectoryOverride.isEmpty()
+			? FindExistingConfigDirectory() : configDirectoryOverride);
+		QJsonArray drivers{0, 1, 2};
+#ifdef FCEUX_HAS_QT_VULKAN
+		drivers.append(3);
+#endif
+#ifdef FCEUX_HAS_QT_RHI
+		drivers.append(4);
+#endif
+		info.insert("drivers", drivers);
+		QJsonArray timings{0, 3, 2};
+#ifdef __linux__
+		timings.append(1);
+#endif
+		info.insert("timings", timings);
+#ifdef WIN32
+		info.insert("windowsVsync", true);
+#else
+		info.insert("windowsVsync", false);
+#endif
+#ifdef __FCEU_PROFILER_ENABLE__
+		info.insert("profiler", true);
+#else
+		info.insert("profiler", false);
+#endif
+		printf("FCEUX_TEST_DISCOVERY %s\n", QJsonDocument(info).toJson(QJsonDocument::Compact).constData());
+		return 0;
+	}
+#endif
 	if (!InitQtSettings())
 	{
 		return 1;

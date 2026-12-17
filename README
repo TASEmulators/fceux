@@ -88,6 +88,12 @@ is through your distribution's package manager. For example, on Debian/Ubuntu:
 Distribution packages can lag behind the latest FCEUX release. To get the latest version, build
 from source as described below. Windows and macOS binaries are available from https://fceux.com.
 
+macOS CI treats compiler warnings as errors. It mounts the generated DMG read-only and verifies
+the app's Mach-O dependencies and code signature before uploading it. Packaging also resolves
+Homebrew dependencies left behind by macdeployqt, including frameworks required by bundled Qt
+plugins. CPack, verbose macdeployqt, and validation logs are available in the separate
+fceux-macos-diagnostics workflow artifact, including on failure.
+
 Installing build dependencies
 -----------------------------
 On Debian/Ubuntu, the following installs everything needed for a full featured Qt6 build:
@@ -108,7 +114,7 @@ The .github/workflows/linux.yml file contains the dependency list used for the U
 Building
 --------
 The old scons build system is no longer supported.
-Fceux can be compiled and built using the cmake build system.  To compile, run:
+The CMake build requires a C++17 or newer compiler. To compile, run:
 
 	mkdir build; cd build;
    cmake  -DCMAKE_INSTALL_PREFIX=/usr  -DCMAKE_BUILD_TYPE=Release  ..    # For a release build
@@ -195,8 +201,8 @@ The Qt GUI is required and automatically builds as part of the build. The Qt GUI
 Qt6 is used when found, otherwise Qt5. Use -DQT=6 or -DQT=5 on the cmake command line to select
 the version explicitly. See above build instructions.
 OpenGL options:
-For Linux builds, the OpenGL library preference can be either GLVND or LEGACY (default). 
-To use GLVND OpenGL, add a -DGLVND=1 on the cmake command line.
+Linux builds prefer GLVND OpenGL by default. To prefer legacy OpenGL instead,
+add -DGLVND=OFF on the cmake command line.
 
 Documentation options:
 The GUI opens the Qt/SDL Guide from Help -> Documentation, either online or from the local copy

@@ -10,6 +10,22 @@ if (${PUBLIC_RELEASE})
 	add_definitions( -DPUBLIC_RELEASE=1 )
 endif()
 
+if (NOT WIN32)
+	if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+		option(GLVND "Prefer GLVND OpenGL libraries" ON)
+	endif()
+
+	set(FCEUX_OPENGL_PREFERENCE LEGACY)
+	if (GLVND)
+		set(FCEUX_OPENGL_PREFERENCE GLVND)
+	endif()
+
+	# Keep Qt's OpenGL lookup and FCEUX's later lookup on the same preference.
+	if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+		set(OpenGL_GL_PREFERENCE "${FCEUX_OPENGL_PREFERENCE}")
+	endif()
+endif()
+
 if ( ${QT6} )
 	set( QT 6 )
 endif()
@@ -170,13 +186,8 @@ else(WIN32)
   # Non Windows System
   # UNIX (Linux or Mac OSX)
 
-	if ( ${GLVND} )
-		message( STATUS "OpenGL preference: GLVND")
-		set (OpenGL_GL_PREFERENCE  GLVND)
-	else()
-		message( STATUS "OpenGL preference: LEGACY")
-		set (OpenGL_GL_PREFERENCE  LEGACY)
-	endif()
+  set(OpenGL_GL_PREFERENCE "${FCEUX_OPENGL_PREFERENCE}")
+  message(STATUS "OpenGL preference: ${OpenGL_GL_PREFERENCE}")
 
   # Use the built-in cmake find_package functions to find dependencies
   # Use package PkgConfig to detect headers/library what find_package cannot find.
@@ -187,16 +198,6 @@ else(WIN32)
   add_definitions( -Wall  -Wno-write-strings  -Wno-parentheses  -Wno-unused-local-typedefs  -fPIC )
   #add_definitions( -Wno-sign-compare )  # Integer comparison sign mismatch warnings
   add_definitions( -DFCEUDEF_DEBUGGER )
-
-  #if ( ${QT6} )
-  #	find_package( Qt6 COMPONENTS Widgets OpenGL OpenGLWidgets REQUIRED)
-  #	add_definitions( ${Qt6Widgets_DEFINITIONS} ${Qt6OpenGLWidgets_DEFINITIONS} )
-  #	include_directories( ${Qt6Widgets_INCLUDE_DIRS} ${QtOpenGLWidgets_INCLUDE_DIRS} )
-  #else()
-  #	find_package( Qt5 COMPONENTS Widgets OpenGL REQUIRED)
-  #	add_definitions( ${Qt5Widgets_DEFINITIONS}  )
-  #	include_directories( ${Qt5Widgets_INCLUDE_DIRS} )
-  #endif()
   add_definitions( -D__QT_DRIVER__  -DQT_DEPRECATED_WARNINGS )
 
   if ( ${GPROF_ENABLE} )
@@ -773,6 +774,41 @@ if (Vulkan_FOUND AND FCEUX_QT_HAS_VULKAN)
 	list(APPEND SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/ConsoleViewerVulkan.cpp)
 endif()
 
+# QRhiWidget video driver: needs Qt 6.7 or newer, the QRhi headers and Qt Shader Tools.
+# Some distributions (Debian, Ubuntu) ship rhi/qrhi.h with the Qt GUI private headers.
+set(FCEUX_QT_RHI_ENABLED OFF)
+set(FCEUX_QT_RHI_PRIVATE OFF)
+if ( ${QT} EQUAL 6 )
+	if (Qt6Widgets_VERSION VERSION_LESS 6.7)
+		message( STATUS "Qt ${Qt6Widgets_VERSION} has no QRhiWidget (needs 6.7); disabling QRhi video renderer")
+	else()
+		find_package( Qt6 COMPONENTS ShaderTools QUIET)
+		set(_fceux_rhi_check_source "#include <rhi/qrhi.h>\n#include <QRhiWidget>\nint main() { QRhiNullInitParams params; return QRhi::probe(QRhi::Null, &params) ? 0 : 1; }")
+		set(CMAKE_REQUIRED_LIBRARIES Qt6::Gui Qt6::Widgets)
+		check_cxx_source_compiles("${_fceux_rhi_check_source}" FCEUX_QT_HAS_RHI)
+		if (NOT FCEUX_QT_HAS_RHI)
+			# QRhi is a semi-public API that Qt ships with the private headers on some distributions
+			set(QT_NO_PRIVATE_MODULE_WARNING ON)
+			find_package( Qt6 COMPONENTS GuiPrivate QUIET)
+			if (TARGET Qt6::GuiPrivate)
+				set(CMAKE_REQUIRED_LIBRARIES Qt6::Gui Qt6::GuiPrivate Qt6::Widgets)
+				check_cxx_source_compiles("${_fceux_rhi_check_source}" FCEUX_QT_HAS_RHI_PRIVATE)
+				set(FCEUX_QT_RHI_PRIVATE ${FCEUX_QT_HAS_RHI_PRIVATE})
+			endif()
+		endif()
+		unset(CMAKE_REQUIRED_LIBRARIES)
+		if (NOT (FCEUX_QT_HAS_RHI OR FCEUX_QT_RHI_PRIVATE))
+			message( STATUS "Qt QRhi headers not found; disabling QRhi video renderer (on Debian/Ubuntu install qt6-base-private-dev)")
+		elseif (NOT Qt6ShaderTools_FOUND)
+			message( STATUS "Qt Shader Tools not found; disabling QRhi video renderer (on Debian/Ubuntu install qt6-shadertools-dev)")
+		else()
+			message( STATUS "Qt QRhi support found; enabling QRhi video renderer")
+			set(FCEUX_QT_RHI_ENABLED ON)
+			list(APPEND SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/ConsoleViewerRhi.cpp)
+		endif()
+	endif()
+endif()
+
 if (${Qt}Multimedia_FOUND)
 	message( STATUS "${Qt} Multimedia Module Found; enabling Qt audio driver")
 	list(APPEND SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/AudioDriverQt.cpp)
@@ -857,6 +893,7 @@ set_source_files_properties( ${APP_ICON} PROPERTIES MACOSX_PACKAGE_LOCATION "Res
 
 add_executable(  ${APP_NAME}  MACOSX_BUNDLE ${APP_ICON} ${SOURCES} ../resources.qrc 
 	${CMAKE_CURRENT_BINARY_DIR}/fceux_git_info.cpp)
+target_compile_definitions(${APP_NAME} PRIVATE GL_SILENCE_DEPRECATION)
 elseif (WIN32)
 
 add_executable(  ${APP_NAME}  ${SOURCES} ../resources.qrc 
@@ -866,6 +903,8 @@ else()
 add_executable(  ${APP_NAME}  ${SOURCES} ../resources.qrc 
 	${CMAKE_CURRENT_BINARY_DIR}/fceux_git_info.cpp)
 endif()
+
+target_compile_features(${APP_NAME} PRIVATE cxx_std_17)
 
 target_link_libraries( ${APP_NAME}
    ${ASAN_LDFLAGS} ${TSAN_LDFLAGS} ${GPROF_LDFLAGS}
@@ -883,10 +922,33 @@ target_link_libraries( ${APP_NAME}
 )
 
 if (FCEU_TEST_SERVER)
+	target_compile_definitions(${APP_NAME} PRIVATE
+		FCEUX_BUILD_CONFIG="$<CONFIG>"
+		FCEUX_BUILD_COMPILER="${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}"
+	)
 	if (BUILD_TESTING)
-		add_executable(timing_sample_average_test ${CMAKE_SOURCE_DIR}/tests/unit/timing_sample_average.cpp)
-		add_test(NAME timing_sample_average COMMAND timing_sample_average_test)
 		find_package(Python3 REQUIRED COMPONENTS Interpreter)
+		add_test(
+			NAME presentation_analyzer
+			COMMAND ${Python3_EXECUTABLE} -m unittest discover
+				-s ${CMAKE_SOURCE_DIR}/tests/gui -p test_presentation.py
+		)
+		option(FCEUX_PRESENTATION_TEST "Register the visible desktop presentation matrix (uses the user's most recent ROM)" OFF)
+		if (FCEUX_PRESENTATION_TEST)
+			if (NOT FCEU_PROFILER_ENABLE)
+				message(FATAL_ERROR "FCEUX_PRESENTATION_TEST requires FCEU_PROFILER_ENABLE")
+			endif()
+			add_test(
+				NAME gui_frame_presentation
+				COMMAND ${Python3_EXECUTABLE}
+					${CMAKE_SOURCE_DIR}/tests/gui/run_presentation.py
+					--fceux $<TARGET_FILE:${APP_NAME}>
+					--build-config $<CONFIG>
+			)
+			set_tests_properties(gui_frame_presentation PROPERTIES
+				TIMEOUT 3600 RUN_SERIAL TRUE LABELS "desktop;presentation"
+			)
+		endif()
 		add_test(
 			NAME gui_blargg_instr_test_v5
 			COMMAND ${Python3_EXECUTABLE}
@@ -921,6 +983,21 @@ endif()
 if (Vulkan_FOUND AND FCEUX_QT_HAS_VULKAN)
 	target_compile_definitions(${APP_NAME} PRIVATE FCEUX_HAS_QT_VULKAN)
 	target_link_libraries(${APP_NAME} Vulkan::Vulkan)
+endif()
+
+if (FCEUX_QT_RHI_ENABLED)
+	target_compile_definitions(${APP_NAME} PRIVATE FCEUX_HAS_QT_RHI)
+	target_link_libraries(${APP_NAME} Qt6::Gui)
+	if (FCEUX_QT_RHI_PRIVATE)
+		target_link_libraries(${APP_NAME} Qt6::GuiPrivate)
+	endif()
+	qt_add_shaders(${APP_NAME} "fceux_rhi_shaders"
+		PREFIX "/shaders"
+		BASE ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/shaders
+		FILES
+			${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/shaders/rhiquad.vert
+			${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/shaders/rhiquad.frag
+	)
 endif()
 
 if (${Qt}Multimedia_FOUND)
@@ -1002,7 +1079,7 @@ endif()
 
 set(CPACK_PACKAGE_ICON ${CMAKE_SOURCE_DIR}/fceux.icns )
 set(CPACK_GENERATOR "DragNDrop")
-include(CPACK)
+include(CPack)
 
 # macdeployqt tool that comes with Qt: https://doc.qt.io/qt-5/macos-deployment.html#macdeploy
 # Compared to fixup_bundle, correctly finds and installs Qt-specific resources as well as non-Qt dependencies
@@ -1015,7 +1092,15 @@ find_package(Perl REQUIRED)
 
 install( CODE "
 	message(STATUS \"Deploying and fixing up dependencies in app: ${APP}\")
-	execute_process(COMMAND \"${MACDEPLOYQT}\" \"${APP}\" -verbose=1
+	set(_deploy_verbosity 1)
+	set(_deploy_output)
+	if(DEFINED ENV{FCEUX_MACDEPLOYQT_LOG})
+		set(_deploy_verbosity 3)
+		set(_deploy_output OUTPUT_FILE \"\$ENV{FCEUX_MACDEPLOYQT_LOG}\"
+		                   ERROR_FILE \"\$ENV{FCEUX_MACDEPLOYQT_LOG}\")
+	endif()
+	execute_process(COMMAND \"${MACDEPLOYQT}\" \"${APP}\" -verbose=\${_deploy_verbosity}
+	                \${_deploy_output}
 	                RESULT_VARIABLE MACDEPLOYQT_RESULT)
 	if(NOT \"\${MACDEPLOYQT_RESULT}\" STREQUAL \"0\")
 		message(FATAL_ERROR \"macdeployqt failed: \${MACDEPLOYQT_RESULT}\")

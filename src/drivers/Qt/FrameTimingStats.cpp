@@ -19,6 +19,8 @@
  */
 #include "Qt/FrameTimingStats.h"
 #include "Qt/FramePresentHistory.h"
+#include "Qt/ConsoleWindow.h"
+#include "Qt/ConsoleViewerInterface.h"
 
 #include <algorithm>
 #include <array>
@@ -270,7 +272,7 @@ private:
 			label("Frame pacing: sleep timer fallback. Video VSync is selected but no display vblanks arrive; "
 			      "the display may be asleep or disconnected."),
 			label("Frame pacing: sleep timer fallback. Video VSync is selected but no video swaps arrive; "
-			      "it needs the OpenGL or Vulkan driver with Enable Vertical Sync turned on."),
+			      "it needs the QRhi driver, or the OpenGL or Vulkan driver with Enable Vertical Sync turned on."),
 			label("Frame pacing: sleep timer")
 		};
 		int pacingHeight = 0;
@@ -431,6 +433,10 @@ FrameTimingDialog_t::FrameTimingDialog_t(QWidget *parent) : QDialog(parent)
 	controls->addWidget(timingEnable);
 	controls->addWidget(resetBtn);
 	mainLayout->addLayout(controls);
+	paintOutcomeNote = new QLabel(tr("QPainter: outcomes count paint events only. Displayed drops/repeats "
+		"are unknown; green outcomes do not guarantee smooth presentation."), this);
+	paintOutcomeNote->setWordWrap(true);
+	mainLayout->addWidget(paintOutcomeNote);
 
 	QHBoxLayout *sampleControls = new QHBoxLayout();
 	QLabel *sampleLabel = new QLabel(tr("Samples per average:"));
@@ -536,6 +542,8 @@ void FrameTimingDialog_t::updatePeriodic(void)
 	frameTimingStat_t stats;
 	getFrameTimingStats(&stats);
 	char pattern[64];
+	paintOutcomeNote->setVisible(consoleWindow && consoleWindow->viewport_Interface &&
+		consoleWindow->viewport_Interface->driver() == ConsoleViewerBase::VIDEO_DRIVER_QPAINTER);
 	getFramePresentPattern(pattern, sizeof(pattern));
 	statsDisplay->setStats(stats, pacingText(), QString::fromLatin1(pattern));
 }
@@ -562,7 +570,7 @@ QString FrameTimingDialog_t::pacingText(void) const
 				          "the display may be asleep or disconnected.");
 			else
 				text = tr("Frame pacing: sleep timer fallback. Video VSync is selected but no video swaps arrive; "
-				          "it needs the OpenGL or Vulkan driver with Enable Vertical Sync turned on.");
+				          "it needs the QRhi driver, or the OpenGL or Vulkan driver with Enable Vertical Sync turned on.");
 			break;
 		default:
 			text = tr("Frame pacing: sleep timer");

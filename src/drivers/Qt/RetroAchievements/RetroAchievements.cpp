@@ -250,7 +250,7 @@ void RetroAchievements::initClient(void)
 
 #if defined(Q_OS_WIN)
 	const QString OS_STRING = "Windows";
-#elif defined(Q_OS_MACOS) || defined(Q_OS_MAC)
+#elif defined(Q_OS_MACOS)
 	const QString OS_STRING = "macOS";
 #elif defined(Q_OS_LINUX)
 	const QString OS_STRING = "Linux";

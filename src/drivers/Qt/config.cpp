@@ -488,7 +488,7 @@ static bool CheckConfigDirectory(const QString &dir, QString &error)
 
 static QString PortableConfigRelativePath(const QDir &executableDir)
 {
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
 	QDir bundleDir(executableDir);
 	if (bundleDir.dirName() == QStringLiteral("MacOS") &&
 		bundleDir.cdUp() && bundleDir.dirName() == QStringLiteral("Contents") &&
@@ -500,6 +500,38 @@ static QString PortableConfigRelativePath(const QDir &executableDir)
 	Q_UNUSED(executableDir);
 #endif
 	return QStringLiteral("../config");
+}
+
+QString FindExistingConfigDirectory(void)
+{
+	if (qEnvironmentVariableIsSet("FCEUX_CONFIG_DIR"))
+		return qEnvironmentVariable("FCEUX_CONFIG_DIR");
+	if (qEnvironmentVariableIsSet("FCEUX_HOME"))
+		return QDir(qEnvironmentVariable("FCEUX_HOME")).filePath(QStringLiteral(".fceux"));
+
+	QSettings settings(QSettings::IniFormat, QSettings::UserScope,
+		QStringLiteral("TasEmulators"), QStringLiteral("fceux"));
+	const QDir executableDir(QCoreApplication::applicationDirPath());
+	const QString portableDir = QDir::cleanPath(executableDir.absoluteFilePath(PortableConfigRelativePath(executableDir)));
+	const QString legacyDir = QDir::home().filePath(QStringLiteral(".fceux"));
+	QStringList candidates;
+	const QString rememberedDir = settings.value("Application/StorageDirectory").toString();
+	if (!rememberedDir.isEmpty())
+		candidates << QDir::cleanPath(executableDir.absoluteFilePath(rememberedDir));
+#ifdef WIN32
+	candidates << portableDir << legacyDir;
+#else
+	candidates << legacyDir << portableDir;
+#endif
+	candidates << QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
+		<< QStandardPaths::standardLocations(QStandardPaths::AppConfigLocation);
+	candidates.removeDuplicates();
+	for (const QString &candidate : candidates)
+	{
+		if (!candidate.isEmpty() && QFileInfo(QDir(candidate).filePath(QStringLiteral("fceux.cfg"))).isFile())
+			return candidate;
+	}
+	return QString();
 }
 
 bool InitConfigLocation(bool forceSelection, const QString &directoryOverride)
@@ -531,27 +563,7 @@ bool InitConfigLocation(bool forceSelection, const QString &directoryOverride)
 	const QString legacyDir = QDir::home().filePath(QStringLiteral(".fceux"));
 	if (!forceSelection && !explicitLocation)
 	{
-		QStringList candidates;
-		const QString rememberedDir = settings.value("Application/StorageDirectory").toString();
-		if (!rememberedDir.isEmpty())
-		{
-			candidates << QDir::cleanPath(executableDir.absoluteFilePath(rememberedDir));
-		}
-#ifdef WIN32
-		candidates << portableDir << legacyDir;
-#else
-		candidates << legacyDir << portableDir;
-#endif
-		candidates << userDir << QStandardPaths::standardLocations(QStandardPaths::AppConfigLocation);
-		candidates.removeDuplicates();
-		for (const QString &candidate : candidates)
-		{
-			if (!candidate.isEmpty() && QFileInfo(QDir(candidate).filePath(QStringLiteral("fceux.cfg"))).isFile())
-			{
-				dir = candidate;
-				break;
-			}
-		}
+		dir = FindExistingConfigDirectory();
 	}
 
 	if (!dir.isEmpty())
@@ -713,6 +725,7 @@ InitConfig()
 	// video controls
 	config->addOption('f', "fullscreen", "SDL.Fullscreen", 0);
 	config->addOption("videoDriver", "SDL.VideoDriver", static_cast<int>(ConsoleViewerBase::VIDEO_DRIVER_QPAINTER));
+	config->addOption("rhiBackend", "SDL.RhiBackend", 0);
 	config->addOption("SDL.VideoBgColor", "#000000");
 	config->addOption("SDL.UseBgPaletteForVideo", false);
 	config->addOption("SDL.VideoVsync", 1);
@@ -748,14 +761,16 @@ InitConfig()
 	config->addOption("SDL.ShowLagCount", 0);
 	config->addOption("SDL.ShowRerecordCount", 0);
 	config->addOption("SDL.ShowGuiMessages", 1);
+	config->addOption("SDL.ShowMovieStatusSymbols", 1);
 
 	// Text overlay displays (shared text overlay drawn by the video driver)
 	config->addOption("SDL.TextOverlay.ShowFrame", 0);
-	config->addOption("SDL.TextOverlay.ShowMovie", 1);
+	config->addOption("SDL.TextOverlay.ShowMovie", 0);
 	config->addOption("SDL.TextOverlay.ShowFPS", 0);
 	config->addOption("SDL.TextOverlay.ShowLag", 0);
 	config->addOption("SDL.TextOverlay.ShowRerecord", 0);
 	config->addOption("SDL.TextOverlay.ShowFrameOutcomes", 0);
+	config->addOption("SDL.TextOverlay.ShowMovieSymbols", 0);
 	config->addOption("SDL.TextOverlay.UpdateRate", 10);
 
 	// OpenGL options

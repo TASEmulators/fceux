@@ -27,6 +27,8 @@
 #include <QMutex>
 #include <QColor>
 #include <QTemporaryDir>
+#include <QPointer>
+#include <QWindow>
 #if QT_VERSION >= QT_VERSION_CHECK(6,0,0)
 #include <QRecursiveMutex>
 #endif
@@ -38,6 +40,9 @@
 #include "Qt/ConsoleViewerQWidget.h"
 #ifdef FCEUX_HAS_QT_VULKAN
 #include "Qt/ConsoleViewerVulkan.h"
+#endif
+#ifdef FCEUX_HAS_QT_RHI
+#include "Qt/ConsoleViewerRhi.h"
 #endif
 #include "Qt/GamePadConf.h"
 #include "Qt/AviRecord.h"
@@ -145,6 +150,9 @@ class  consoleWin_t : public QMainWindow
 		ConsoleViewQWidget_t  *viewport_QWidget;
 #ifdef FCEUX_HAS_QT_VULKAN
 		ConsoleViewVulkan_t   *viewport_Vulkan;
+#endif
+#ifdef FCEUX_HAS_QT_RHI
+		ConsoleViewRhi_t      *viewport_Rhi;
 #endif
 		ConsoleViewerBase     *viewport_Interface;
 
@@ -322,7 +330,7 @@ class  consoleWin_t : public QMainWindow
 		std::map<QMenu *, std::unique_ptr<fceuScopedPause>> mainMenuPauses;
 		bool        gamePadMenuActive;
 		bool        menuAccessPauseEnabled;
-		bool        scrHandlerConnected;
+		QPointer<QWindow> scrHandlerWindow;
 		bool        contextMenuEnable;
 		bool        soundUseGlobalFocus;
 		bool        autoHideMenuFullscreen;
@@ -545,6 +553,9 @@ class  consoleWin_t : public QMainWindow
 		void videoBgColorChanged( QColor &c );
 		void loadRomRequestCB( QString s );
 		void videoDriverDestroyed( QObject *obj );
+#ifdef FCEUX_HAS_QT_RHI
+		void rhiRenderFailed(void);
+#endif
 		void toggleMenuToolTips(bool);
 
 };

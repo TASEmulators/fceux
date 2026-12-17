@@ -56,6 +56,7 @@ public:
 
 	uint64_t getMarkerCount(void) const { return markerCount; }
 	uint64_t getBytesWritten(void) const { return bytesWritten; }
+	bool isReady(void) const { return ready.load(); }
 
 	// Ask the thread to flush remaining markers, finalize the file and exit.
 	void stopCapture(void);
@@ -75,6 +76,7 @@ private:
 
 	std::atomic<uint64_t> markerCount{0};
 	std::atomic<uint64_t> bytesWritten{0};
+	std::atomic<bool> ready{false};
 
 	// Only accessed from the collector thread
 	QByteArray outBuf;

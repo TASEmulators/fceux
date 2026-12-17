@@ -2,7 +2,10 @@
 
 use strict;
 use warnings;
+use Cwd qw(abs_path);
 use File::Basename qw(dirname basename);
+use File::Glob qw(bsd_glob);
+use File::Spec;
 
 my $INSTALL_PREFIX="/tmp/fceux";
 
@@ -29,15 +32,15 @@ else
 {
    $INSTALL_PREFIX="$INSTALL_PREFIX/fceux.app";
 }
+$INSTALL_PREFIX = abs_path($INSTALL_PREFIX);
+die "Could not locate fceux.app\n" unless defined($INSTALL_PREFIX) && -d $INSTALL_PREFIX;
 print "INSTALL PREFIX: $INSTALL_PREFIX\n";
 
 # The Homebrew version of ffmpeg (and libarchive, etc.) references its own dependencies
 # using paths relative to the Homebrew cellar, such as:
 #   @loader_path/../../../../opt/zstd/lib/libzstd.1.dylib
-# macdeployqt does not follow these references, so the dependent libraries never make
-# it into the app bundle and the app aborts at launch with "Library not loaded".
-# This script finds every such dependency, copies it into the bundle, and rewrites the
-# install names so that the bundle is self contained.
+# macdeployqt can miss these references and @rpath dependencies whose original
+# runpaths no longer work after deployment. Bundle them and rewrite the load paths.
 my $LIBPATH="$INSTALL_PREFIX/Contents/Frameworks";
 my $FWREF='@executable_path/../Frameworks';
 
@@ -76,13 +79,14 @@ sub brewPrefixes
    return grep { -d $_ && !$uniq{$_}++ } @roots;
 }
 
-# Returns every Mach-O file (executables, dylibs, framework binaries, plugins) in the bundle
+# Returns the Mach-O files under the requested bundle directories.
 sub findMachOFiles
 {
-   my $app = $_[0];
+   my ($app, @dirs) = @_;
+   @dirs = ("Contents/MacOS", "Contents/Frameworks", "Contents/PlugIns") unless @dirs;
    my @result;
 
-   foreach my $dir ( "Contents/MacOS", "Contents/Frameworks", "Contents/PlugIns" )
+   foreach my $dir (@dirs)
    {
       next if ( ! -d "$app/$dir" );
 
@@ -127,13 +131,16 @@ sub isSystemOrResolved
    my ($file, $dep) = @_;
 
    return 1 if ( $dep =~ m{^/usr/lib/} || $dep =~ m{^/System/} );
-   return 1 if ( $dep =~ m{^\@rpath/} );  # Qt frameworks, handled by macdeployqt
-   return 1 if ( index($dep, "$FWREF/") == 0 );
+   if ( $dep =~ m{^\Q$FWREF\E/(.+)$} )
+   {
+      return -f "$LIBPATH/$1";
+   }
 
    if ( $dep =~ m{^\@loader_path/(.*)$} )
    {
       my $local = dirname($file) . "/$1";
-      return 1 if ( -e $local );
+      my $target = abs_path($local);
+      return 1 if ( defined($target) && -f $target && index($target, "$INSTALL_PREFIX/") == 0 );
    }
    return 0;
 }
@@ -141,8 +148,7 @@ sub isSystemOrResolved
 # Locate the real library on the build machine that corresponds to a dependency reference
 sub resolveSource
 {
-   my $dep = $_[0];
-   my $name = basename($dep);
+   my ($dep, $relative) = @_;
    my @candidates;
 
    if ( $dep =~ m{^/} )
@@ -160,13 +166,13 @@ sub resolveSource
       {
          push @candidates, "$root/opt/$1/$2";
       }
-      push @candidates, "$root/lib/$name";
-      push @candidates, glob("$root/opt/*/lib/$name");
+      push @candidates, "$root/lib/$relative";
+      push @candidates, bsd_glob("$root/opt/*/lib/$relative");
    }
 
    foreach my $cand (@candidates)
    {
-      return $cand if ( -e $cand );
+      return $cand if ( -f $cand );
    }
    return undef;
 }
@@ -190,12 +196,18 @@ sub fixFile
    {
       next if ( isSystemOrResolved($file, $dep) );
 
-      my $name = basename($dep);
-      my $dest = "$LIBPATH/$name";
-
-      if ( ! -e $dest )
+      my $relative = basename($dep);
+      my $framework;
+      if ( $dep =~ m{^\@rpath/([^/]+\.framework)/Versions/[^/]+/[^/]+$} )
       {
-         my $src = resolveSource($dep);
+         $framework = $1;
+         $relative = substr($dep, length('@rpath/'));
+      }
+      my $dest = "$LIBPATH/$relative";
+
+      if ( ! -f $dest )
+      {
+         my $src = resolveSource($dep, $relative);
 
          if ( !defined($src) )
          {
@@ -204,19 +216,35 @@ sub fixFile
          print "\tBUNDLING LIB: '$src'\n";
 
          system('mkdir', '-p', $LIBPATH) == 0 or die "Failed to create $LIBPATH\n";
-         system('cp', '-L', $src, $dest) == 0 or die "Failed to copy $src\n";
-         system('chmod', 'u+w', $dest) == 0 or die "Failed to chmod $dest\n";
-         system('install_name_tool', '-id', "$FWREF/$name", $dest) == 0
-            or die "Failed to set install name of $dest\n";
+         if ( defined($framework) )
+         {
+            # Keep the framework's versioned binary, symlinks, and signing resources together.
+            my $sourceFramework = dirname(dirname(dirname($src)));
+            system('ditto', $sourceFramework, "$LIBPATH/$framework") == 0
+               or die "Failed to copy framework $sourceFramework\n";
+            die "Framework copy did not provide '$dest'\n" unless -f $dest;
+            foreach my $binary ( findMachOFiles($INSTALL_PREFIX, "Contents/Frameworks/$framework") )
+            {
+               push @queue, $binary unless $seen{$binary}++;
+            }
+         }
+         else
+         {
+            system('cp', '-L', $src, $dest) == 0 or die "Failed to copy $src\n";
+            system('chmod', 'u+w', $dest) == 0 or die "Failed to chmod $dest\n";
+            system('install_name_tool', '-id', "$FWREF/$relative", $dest) == 0
+               or die "Failed to set install name of $dest\n";
+         }
       }
-      if ( !$seen{$dest} )
-      {
-         $seen{$dest} = 1;
-         push @queue, $dest;
-      }
+      my $target = abs_path($dest);
+      push @queue, $target unless $seen{$target}++;
 
-      print "\tFIXING LIB LINK: '$dep'\n";
-      system('install_name_tool', '-change', $dep, "$FWREF/$name", $file) == 0
+      my $link = $dep =~ m{^\@rpath/}
+         ? '@loader_path/' . File::Spec->abs2rel($target, dirname($file))
+         : "$FWREF/$relative";
+      print "\tFIXING LIB LINK: '$dep' -> '$link'\n";
+      system('chmod', 'u+w', $file) == 0 or die "Failed to chmod $file\n";
+      system('install_name_tool', '-change', $dep, $link, $file) == 0
          or die "Failed to fix library dependency: $dep\n";
    }
 }

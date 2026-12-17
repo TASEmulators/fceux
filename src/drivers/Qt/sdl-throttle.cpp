@@ -25,8 +25,12 @@
 #include "Qt/throttle.h"
 #include "Qt/VsyncMonitor.h"
 #include "Qt/TimingSampleAverage.h"
+#ifdef __FCEU_TEST_SERVER_ENABLE__
+#include "Qt/TestServer.h"
+#endif
 #include "utils/timeStamp.h"
 #include "utils/preciseSleep.h"
+#include "../../profiler.h"
 
 #if defined(__linux__) || defined(__APPLE__) || defined(__unix__)
 #include <time.h>
@@ -552,6 +556,9 @@ void resetFrameTiming(void)
 
 void videoFrameTransferMark(uint32_t frameId)
 {
+#ifdef __FCEU_TEST_SERVER_ENABLE__
+	testPresentationMark("transfer", frameId);
+#endif
 	// The blit count restarts when the video is reinitialized; start a new baseline
 	if ( presentHaveLatest && (frameId < presentLatestId) )
 	{
@@ -611,6 +618,9 @@ void videoFramePresentMark(void)
 		}
 	}
 	presentSwapCount++;
+#ifdef __FCEU_TEST_SERVER_ENABLE__
+	testPresentationMark("present", presentLatestId);
+#endif
 	presentPattern[presentPatternHead] = c;
 	presentPatternHead = (presentPatternHead + 1) % presentPatternLen;
 }
@@ -933,6 +943,7 @@ static int vsyncThrottle( FCEU::timeStampRecord &cur_time, FCEU::timeStampRecord
 int
 SpeedThrottle(void)
 {
+	FCEU_PROFILE_FUNC("EMU frame pacing wait");
 	bool isEmuPaused = FCEUI_EmulationPaused() ? true : false;
 	bool noWaitActive = (NoWaiting & 0x01) ? true : false;
 	bool turboActive = (turbo || noWaitActive || NetPlaySkipWait());
