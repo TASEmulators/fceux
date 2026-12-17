@@ -19,7 +19,7 @@ jobs:
     outputs:
       release_tag: ${{ steps.version.outputs.release_tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Determine build type
         id: version
@@ -96,7 +96,7 @@ jobs:
 
       - name: Upload macOS packaging diagnostics
         if: ${{ !cancelled() && steps.package.outcome != 'skipped' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: fceux-macos-diagnostics
           path: |
@@ -104,7 +104,7 @@ jobs:
             build/macdeployqt.log
             build/dmg-validation.log
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: fceux-macos
           path: fceux-*.dmg
@@ -120,7 +120,7 @@ jobs:
       group: interim-build-macos
       cancel-in-progress: true
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: fceux-macos
 
@@ -144,7 +144,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: fceux-macos
 

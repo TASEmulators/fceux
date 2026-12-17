@@ -31,7 +31,7 @@ jobs:
       zip_filename: ${{ steps.version.outputs.zip_filename }}
       release_tag: ${{ steps.version.outputs.release_tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ inputs.release_tag != '' && format('refs/tags/{0}', inputs.release_tag) || '' }}
 
@@ -66,9 +66,28 @@ jobs:
           "image_version=$env:ImageVersion" >> $env:GITHUB_OUTPUT
           Write-Host "Zip: $zip  PUBLIC_RELEASE=$publicRelease  Runner image: $env:ImageVersion"
 
-      - uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
+      - name: Set up the x64 MSVC environment
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if ($LASTEXITCODE -ne 0 -or !$vs) {
+            throw 'Visual Studio with the x64 C++ toolchain was not found.'
+          }
+
+          $vsDevCmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
+          $devEnv = cmd.exe /d /c "call `"$vsDevCmd`" -arch=x64 -host_arch=x64 >nul && set"
+          if ($LASTEXITCODE -ne 0) {
+            throw "VsDevCmd.bat failed with exit code $LASTEXITCODE."
+          }
+
+          # Persist the compiler environment for later vcpkg and CMake steps.
+          foreach ($line in $devEnv) {
+            if ($line -match '^([^=]+)=(.*)$' -and
+                [Environment]::GetEnvironmentVariable($Matches[1]) -cne $Matches[2]) {
+              $line >> $env:GITHUB_ENV
+            }
+          }
 
       - name: Install Qt
         uses: jurplel/install-qt-action@v4
@@ -82,7 +101,7 @@ jobs:
 
       - name: Cache Vulkan SDK
         id: vulkan-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: C:\VulkanSDK\${{ env.VULKAN_SDK_VERSION }}
           key: vulkan-sdk-${{ env.VULKAN_SDK_VERSION }}-windows
@@ -109,7 +128,7 @@ jobs:
 
       - name: Cache SDL2 and FFmpeg
         id: deps-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: deps
           key: deps-sdl-${{ env.SDL_VERSION }}-ffmpeg-${{ env.FFMPEG_VERSION }}-windows
@@ -131,7 +150,7 @@ jobs:
           Remove-Item sdl2.zip, ffmpeg.zip
 
       - name: Cache vcpkg binaries
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ${{ runner.temp }}\vcpkg-binary-cache
           key: vcpkg-${{ steps.version.outputs.image_version }}-${{ hashFiles('vcpkg/vcpkg.json', 'vcpkg/vcpkg-configuration.json', 'vcpkg/custom-triplets/**') }}
@@ -209,7 +228,7 @@ jobs:
           xcopy /E /I /Y /Q %PROJECT_ROOT%\build\qt-guide doc\qt-guide || exit /b 1
           %PROJECT_ROOT%\vc\zip -X -9 -u -r %PROJECT_ROOT%\%ZIP_FILENAME% doc || exit /b 1
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: fceux-win64-QtSDL
           path: ${{ steps.version.outputs.zip_filename }}
@@ -225,7 +244,7 @@ jobs:
       group: interim-build-win64-qt
       cancel-in-progress: true
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: fceux-win64-QtSDL
 
@@ -241,7 +260,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: fceux-win64-QtSDL
 

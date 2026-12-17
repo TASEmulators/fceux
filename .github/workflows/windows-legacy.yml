@@ -33,7 +33,7 @@ jobs:
     outputs:
       release_tag: ${{ steps.version.outputs.release_tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ inputs.release_tag != '' && format('refs/tags/{0}', inputs.release_tag) || '' }}
 
@@ -67,9 +67,9 @@ jobs:
           if ($version) { "FCEU_RELEASE_VERSION=$version" >> $env:GITHUB_ENV }
           Write-Host "Zip: $zip  Release tag: '$releaseTag'"
 
-      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: microsoft/setup-msbuild@v3
         with:
-          arch: x64
+          msbuild-architecture: x64
 
       - name: Build and package
         shell: cmd
@@ -84,7 +84,7 @@ jobs:
           }
           Move-Item "vc\$env:ZIP_FILENAME" .
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: fceux-${{ matrix.name }}
           path: fceux*-${{ matrix.name }}.zip
@@ -103,7 +103,7 @@ jobs:
       group: interim-build-${{ matrix.name }}
       cancel-in-progress: true
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: fceux-${{ matrix.name }}
 
@@ -122,7 +122,7 @@ jobs:
       matrix:
         name: [win32, win64]
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: fceux-${{ matrix.name }}
 

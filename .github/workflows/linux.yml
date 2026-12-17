@@ -14,7 +14,7 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Show runner info
         run: |
@@ -34,7 +34,7 @@ jobs:
             libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev
 
       - name: Cache ccache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/.cache/ccache
           key: ccache-linux-${{ github.sha }}
@@ -69,7 +69,7 @@ jobs:
       - name: Prepare artifact
         run: cp /tmp/fceux-*.deb fceux-ubuntu-x64.deb
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: fceux-ubuntu-x64
           path: fceux-ubuntu-x64.deb
@@ -81,13 +81,13 @@ jobs:
       QT_QPA_PLATFORM: offscreen
       SDL_AUDIODRIVER: dummy
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # External test ROMs are fetched at job time only; they must never be
       # committed to this repository. Update the manifest SHA-256 values when
       # changing this ref.
       - name: Fetch NES test ROMs
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: christopherpow/nes-test-roms
           ref: 95d8f621ae55cee0d09b91519a8989ae0e64753b
@@ -105,7 +105,7 @@ jobs:
             libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev
 
       - name: Cache ccache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/.cache/ccache
           key: ccache-linux-gui-tests-${{ github.sha }}
@@ -137,7 +137,7 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: gui-tests-log
@@ -154,7 +154,7 @@ jobs:
       group: interim-build-linux
       cancel-in-progress: true
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: fceux-ubuntu-x64
 
