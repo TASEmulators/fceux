@@ -1,0 +1,142 @@
+name: Windows Legacy
+
+on:
+  push:
+    branches:
+      - master
+    tags:
+      - 'fceux-*.*.*'
+      - '*.*.*'
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Existing release tag to build and publish (e.g. fceux-2.7.1). Leave empty for a normal build.'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.name }}
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: win32
+            script: win32_build.bat
+          - name: win64
+            script: win64_build.bat
+    outputs:
+      release_tag: ${{ steps.version.outputs.release_tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag != '' && format('refs/tags/{0}', inputs.release_tag) || '' }}
+
+      - name: Determine build type
+        id: version
+        shell: pwsh
+        env:
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          $tag = ''
+          if ($env:INPUT_RELEASE_TAG) {
+            $tag = $env:INPUT_RELEASE_TAG
+          } elseif ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $tag = $env:GITHUB_REF_NAME
+          }
+
+          $releaseTag = ''
+          $version = ''
+          $zip = "fceux-${{ matrix.name }}.zip"
+          if ($tag -match '(\d+\.\d+\.\d+)') {
+            $version = $Matches[1]
+            $zip = "fceux-$version-${{ matrix.name }}.zip"
+            $releaseTag = $tag
+          } elseif ($env:INPUT_RELEASE_TAG) {
+            Write-Error "release_tag '$tag' does not contain an X.Y.Z version"
+            exit 1
+          }
+          "release_tag=$releaseTag" >> $env:GITHUB_OUTPUT
+          "ZIP_FILENAME=$zip" >> $env:GITHUB_ENV
+          # The build scripts select the PublicRelease configuration when this is set.
+          if ($version) { "FCEU_RELEASE_VERSION=$version" >> $env:GITHUB_ENV }
+          Write-Host "Zip: $zip  Release tag: '$releaseTag'"
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build and package
+        shell: cmd
+        run: call pipelines\${{ matrix.script }}
+
+      - name: Collect zip
+        shell: pwsh
+        run: |
+          if (!(Test-Path "vc\$env:ZIP_FILENAME")) {
+            Write-Error "vc\$env:ZIP_FILENAME was not produced"
+            exit 1
+          }
+          Move-Item "vc\$env:ZIP_FILENAME" .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fceux-${{ matrix.name }}
+          path: fceux*-${{ matrix.name }}.zip
+          if-no-files-found: error
+
+  publish-interim:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    strategy:
+      matrix:
+        name: [win32, win64]
+    concurrency:
+      group: interim-build-${{ matrix.name }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: fceux-${{ matrix.name }}
+
+      - name: Upload to interim-build release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload interim-build fceux-${{ matrix.name }}.zip --clobber --repo "$GITHUB_REPOSITORY"
+
+  publish-release:
+    needs: build
+    if: needs.build.outputs.release_tag != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    strategy:
+      matrix:
+        name: [win32, win64]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: fceux-${{ matrix.name }}
+
+      - name: Upload to tagged release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.release_tag }}
+        run: |
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "Release $TAG not found; creating it."
+            # Other workflows may create the release at the same time, so only fail if it still doesn't exist.
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" \
+              --notes "Release Builds - commit: $(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" \
+              || gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null
+          fi
+          # No --clobber: never replace an asset already published on a release.
+          gh release upload "$TAG" fceux-*-${{ matrix.name }}.zip --repo "$GITHUB_REPOSITORY"
