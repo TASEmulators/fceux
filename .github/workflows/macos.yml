@@ -55,6 +55,7 @@ jobs:
 
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_COMPILE_WARNING_AS_ERROR=ON \
             -DCMAKE_PREFIX_PATH="$(brew --prefix qt6)" \
             -DQT6=1 \
             -DRETRO_ACHIEVEMENTS=ON \
