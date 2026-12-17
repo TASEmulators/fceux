@@ -19,6 +19,7 @@
  */
 
 #include <cstdio>
+#include <cerrno>
 #include <climits>
 #include <cstdlib>
 #include <cstring>
@@ -55,6 +56,14 @@
 #include "driver.h"
 #include "utils/xstring.h"
 
+#ifdef _WIN32
+#include <windows.h>
+#include <fcntl.h>
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+
 using namespace std;
 
 bool bindSavestate = true;	//Toggle that determines if a savestate filename will include the movie filename
@@ -62,6 +71,130 @@ static std::string BaseDirectory;
 static char FileExt[2048];	//Includes the . character, as in ".nes"
 char FileBase[2048];
 static char FileBaseDirectory[2048];
+
+FCEU_TempFile::~FCEU_TempFile()
+{
+	if (!close())
+		FCEU_printf("Warning: Could not close or remove temporary file '%s'.\n", filename.c_str());
+}
+
+bool FCEU_TempFile::close()
+{
+	if (!stream)
+		return true;
+
+	bool removed = true;
+#ifndef _WIN32
+	if (deleteOnClose)
+		removed = unlink(filename.c_str()) == 0 || errno == ENOENT;
+#endif
+	const bool closed = fclose(stream) == 0;
+	stream = nullptr;
+	return closed && removed;
+}
+
+bool FCEU_TempFile::overwrite(const void* data, size_t size)
+{
+	if (!stream)
+		return false;
+	clearerr(stream);
+	if (fseek(stream, 0, SEEK_SET) != 0 ||
+		fwrite(data, 1, size, stream) != size ||
+		fflush(stream) != 0)
+		return false;
+
+	// Writing through the existing stream does not discard old trailing bytes.
+#ifdef _WIN32
+	const auto end = _ftelli64(stream);
+	return end >= 0 && _chsize_s(_fileno(stream), end) == 0;
+#else
+	const auto end = ftello(stream);
+	return end >= 0 && ftruncate(fileno(stream), end) == 0;
+#endif
+}
+
+std::unique_ptr<FCEU_TempFile> FCEU_TempFile::create(const char* prefix, bool deleteOnClose)
+{
+	if ( (prefix == nullptr) || std::strpbrk(prefix, "/\\:"))
+	{
+		FCEU_printf("Invalid temporary filename prefix: expected a non-null prefix without path separators or colons.\n");
+		return nullptr;
+	}
+
+	std::unique_ptr<FCEU_TempFile> file(new FCEU_TempFile(deleteOnClose));
+#ifdef _WIN32
+	char directory[MAX_PATH];
+	const DWORD length = GetTempPathA(MAX_PATH, directory);
+	if (length == 0 || length >= MAX_PATH)
+		return nullptr;
+
+	char path[MAX_PATH];
+	for (int attempt = 0; attempt < 10; ++attempt)
+	{
+		const int len = snprintf(path, sizeof(path), "%s%sXXXXXX", directory, prefix);
+		if (len < 0 || static_cast<size_t>(len) >= sizeof(path))
+		{
+			FCEU_printf("Temporary filename is too long.\n");
+			return nullptr;
+		}
+		if (_mktemp_s(path, sizeof(path)) != 0)
+			return nullptr;
+		file->filename = path;
+
+		// _O_EXCL reserves the name atomically; _O_TEMPORARY deletes it on close.
+		const int fd = _open(file->filename.c_str(),
+			_O_CREAT | _O_EXCL | _O_RDWR | _O_BINARY | _O_NOINHERIT |
+				(file->deleteOnClose ? _O_TEMPORARY : 0),
+			_S_IREAD | _S_IWRITE);
+		if (fd == -1)
+		{
+			if (errno == EEXIST)
+				continue;
+			return nullptr;
+		}
+
+		file->stream = _fdopen(fd, "w+b");
+		if (!file->stream)
+		{
+			_close(fd);
+			if (!file->deleteOnClose)
+				remove(file->filename.c_str());
+			return nullptr;
+		}
+		return file;
+	}
+	return nullptr;
+#else
+	const char* directory = std::getenv("TMPDIR");
+	if ( (directory == nullptr) || (*directory == 0) )
+		directory = "/tmp";
+
+	char path[PATH_MAX];
+	const char* separator = directory[strlen(directory) - 1] == '/' ? "" : "/";
+	const int len = snprintf(path, sizeof(path), "%s%s%sXXXXXX", directory, separator, prefix);
+	if (len < 0 || static_cast<size_t>(len) >= sizeof(path))
+	{
+		FCEU_printf("Temporary filename is too long.\n");
+		return nullptr;
+	}
+
+	const int fd = mkstemp(path);
+	if (fd == -1)
+		return nullptr;
+
+	file->stream = fdopen(fd, "w+b");
+	if (!file->stream)
+	{
+		unlink(path);
+		::close(fd);
+		return nullptr;
+	}
+
+	file->filename.reserve(len);
+	file->filename = path;
+	return file;
+#endif
+}
 
 
 void ApplyIPS(FILE *ips, FCEUFILE* fp)

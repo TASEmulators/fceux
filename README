@@ -108,7 +108,7 @@ The .github/workflows/linux.yml file contains the dependency list used for the U
 Building
 --------
 The old scons build system is no longer supported.
-Fceux can be compiled and built using the cmake build system.  To compile, run:
+The CMake build requires a C++17 or newer compiler. To compile, run:
 
 	mkdir build; cd build;
    cmake  -DCMAKE_INSTALL_PREFIX=/usr  -DCMAKE_BUILD_TYPE=Release  ..    # For a release build

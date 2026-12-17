@@ -6,6 +6,8 @@
 #include "types.h"
 #include "emufile.h"
 
+#include <cstdio>
+#include <memory>
 #include <string>
 #include <iostream>
 
@@ -141,6 +143,29 @@ void GetFileBase(const char *f);
 std::string FCEU_GetPath(int type);
 std::string FCEU_MakePath(int type, const char* filebase);
 std::string FCEU_MakeFName(int type, int id1, const char *cd1);
+class FCEU_TempFile
+{
+public:
+	// Appends a unique suffix to a non-null filename prefix without path separators or colons.
+	// Returns an open temporary file, or nullptr on failure. By default, the file remains after close.
+	static std::unique_ptr<FCEU_TempFile> create(const char* prefix = "fce", bool deleteOnClose = false);
+
+	~FCEU_TempFile();
+	FCEU_TempFile(const FCEU_TempFile&) = delete;
+	FCEU_TempFile& operator=(const FCEU_TempFile&) = delete;
+
+	const std::string& path() const { return filename; }
+	bool overwrite(const void* data, size_t size);
+	bool close();
+
+private:
+	explicit FCEU_TempFile(bool deleteOnClose) : deleteOnClose(deleteOnClose) {}
+
+	std::string filename;
+	FILE* stream = nullptr;
+	bool deleteOnClose;
+};
+
 std::string GetMfn();
 void FCEU_SplitArchiveFilename(std::string src, std::string& archive, std::string& file, std::string& fileToOpen);
 

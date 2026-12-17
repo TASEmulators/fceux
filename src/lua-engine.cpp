@@ -67,6 +67,7 @@ extern TASEDITOR_LUA *taseditor_lua;
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cerrno>
 #include <cctype>
 #include <cassert>
 #include <cstdlib>
@@ -175,24 +176,49 @@ extern int32 fps_scale;
 struct LuaSaveState {
 	std::string filename;
 	EMUFILE_MEMORY *data;
-	bool anonymous, persisted;
+	bool temporary;
 	LuaSaveState()
 		: data(0)
-		, anonymous(false)
-		, persisted(false)
+		, temporary(false)
 	{}
 	~LuaSaveState() {
+		if (temporary)
+			removeTempFile(filename);
 		if(data) delete data;
 	}
-	void persist() {
-		persisted = true;
+	bool persist() {
+		const size_t size = data->size();
+		if (filename.empty())
+		{
+			auto file = FCEU_TempFile::create("snlua");
+			if (!file)
+				return false;
+
+			const bool written = file->overwrite(data->buf(), size);
+			const bool closed = file->close();
+			if (!written || !closed)
+			{
+				removeTempFile(file->path());
+				return false;
+			}
+
+			filename = file->path();
+			temporary = true;
+			return true;
+		}
+
 		FILE* outf = fopen(filename.c_str(),"wb");
-		fwrite(data->buf(),1,data->size(),outf);
-		fclose(outf);
+		if (!outf)
+			return false;
+		const bool written = fwrite(data->buf(), 1, size, outf) == size;
+		return fclose(outf) == 0 && written;
+	}
+	static void removeTempFile(const std::string& path) {
+		if (remove(path.c_str()) != 0 && errno != ENOENT)
+			FCEU_printf("Warning: Could not remove temporary savestate '%s'.\n", path.c_str());
 	}
 	void ensureLoad() {
 		if(data) return;
-		persisted = true;
 		FILE* inf = fopen(filename.c_str(),"rb");
 		fseek(inf,0,SEEK_END);
 		long int len = ftell(inf);
@@ -3019,8 +3045,6 @@ static const char *savestateobj2filename(lua_State *L, int offset) {
 static int savestate_gc(lua_State *L) {
 
 	LuaSaveState *ss = (LuaSaveState *)lua_touserdata(L, 1);
-	if(ss->persisted && ss->anonymous)
-		remove(ss->filename.c_str());
 	ss->~LuaSaveState();
 
 	//// The object we're collecting is on top of the stack
@@ -3087,27 +3111,11 @@ static int savestate_create_aliased(lua_State *L, bool newnumbering) {
 			ss->ensureLoad();
 
 	}
-	else {
-		//char tempbuf[100] = "snluaXXXXXX";
-		//filename = mktemp(tempbuf);
-		//doesnt work -^
-
-		if(hasArg)
-		{
-			ss->filename = path;
-
-			EMUFILE_FILE inf(path,"rb");
-			if(!inf.fail())
-				ss->data = (EMUFILE_MEMORY*)inf.memwrap();
-		}
-		else
-		{
-			char* tmp = tempnam(NULL, "snlua");
-			ss->filename = tmp;
-			free(tmp);
-			ss->anonymous = true;
-		}
-
+	else if (hasArg) {
+		ss->filename = path;
+		EMUFILE_FILE inf(path,"rb");
+		if(!inf.fail())
+			ss->data = (EMUFILE_MEMORY*)inf.memwrap();
 	}
 
 
@@ -3188,7 +3196,15 @@ static int savestate_save(lua_State *L) {
 static int savestate_persist(lua_State *L) {
 
 	LuaSaveState *ss = (LuaSaveState *)lua_touserdata(L, 1);
-	ss->persist();
+	if (!ss || !ss->data)
+		return luaL_error(L, "savestate.persist requires an object with saved data");
+
+	if (!ss->persist())
+	{
+		if (ss->filename.empty())
+			return luaL_error(L, "Could not persist savestate to a temporary file");
+		return luaL_error(L, "Could not write savestate to '%s'", ss->filename.c_str());
+	}
 	return 0;
 }
 

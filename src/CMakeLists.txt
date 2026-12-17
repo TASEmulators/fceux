@@ -903,6 +903,8 @@ add_executable(  ${APP_NAME}  ${SOURCES} ../resources.qrc
 	${CMAKE_CURRENT_BINARY_DIR}/fceux_git_info.cpp)
 endif()
 
+target_compile_features(${APP_NAME} PRIVATE cxx_std_17)
+
 target_link_libraries( ${APP_NAME}
    ${ASAN_LDFLAGS} ${TSAN_LDFLAGS} ${GPROF_LDFLAGS}
    ${${Qt}Widgets_LIBRARIES}
