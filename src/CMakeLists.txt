@@ -1078,7 +1078,7 @@ endif()
 
 set(CPACK_PACKAGE_ICON ${CMAKE_SOURCE_DIR}/fceux.icns )
 set(CPACK_GENERATOR "DragNDrop")
-include(CPACK)
+include(CPack)
 
 # macdeployqt tool that comes with Qt: https://doc.qt.io/qt-5/macos-deployment.html#macdeploy
 # Compared to fixup_bundle, correctly finds and installs Qt-specific resources as well as non-Qt dependencies
