@@ -467,7 +467,8 @@ static int emu_setrenderplanes(lua_State *L) {
 //   turbo renders only a few frames in order to speed up emulation,
 //   maximum renders no frames
 //   TODO: better enforcement, done in the same way as basicbot...
-static int emu_speedmode(lua_State *L) {
+static int emu_speedmode(lua_State *L)
+{
 	const char *mode = luaL_checkstring(L,1);
 
 	if (strcasecmp(mode, "normal")==0) {
@@ -478,20 +479,24 @@ static int emu_speedmode(lua_State *L) {
 		speedmode = SPEED_TURBO;
 	} else if (strcasecmp(mode, "maximum")==0) {
 		speedmode = SPEED_MAXIMUM;
-	} else
+	} else {
 		luaL_error(L, "Invalid mode %s to emu.speedmode",mode);
+	}
 
 	//printf("new speed mode:  %d\n", speedmode);
-		if (speedmode == SPEED_NORMAL)
-		{
-			FCEUD_SetEmulationSpeed(EMUSPEED_NORMAL);
-			FCEUD_TurboOff();
-		}
-		else if (speedmode == SPEED_TURBO)				//adelikat: Making turbo actually use turbo.
-			FCEUD_TurboOn();							//Turbo and max speed are two different results. Turbo employs frame skipping and sound bypassing if mute turbo option is enabled.
-												//This makes it faster but with frame skipping. Therefore, maximum is still a useful feature, in case the user is recording an avi or making screenshots (or something else that needs all frames)
-		else
-			FCEUD_SetEmulationSpeed(EMUSPEED_FASTEST);  //TODO: Make nothrottle turn off throttle, or remove the option
+	if (speedmode == SPEED_NORMAL)
+	{
+		FCEUD_SetEmulationSpeed(EMUSPEED_NORMAL);
+		FCEUD_TurboOff();
+	}
+	else if (speedmode == SPEED_TURBO)				//adelikat: Making turbo actually use turbo.
+	{
+		FCEUD_TurboOn();	//Turbo and max speed are two different results. Turbo employs frame skipping and sound bypassing if mute turbo option is enabled.
+	}						//This makes it faster but with frame skipping. Therefore, maximum is still a useful feature, in case the user is recording an avi or making screenshots (or something else that needs all frames)
+	else
+	{
+		FCEUD_SetEmulationSpeed(EMUSPEED_FASTEST);  //TODO: Make nothrottle turn off throttle, or remove the option
+	}
 	return 0;
 }
 
