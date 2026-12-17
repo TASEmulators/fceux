@@ -198,16 +198,6 @@ else(WIN32)
   add_definitions( -Wall  -Wno-write-strings  -Wno-parentheses  -Wno-unused-local-typedefs  -fPIC )
   #add_definitions( -Wno-sign-compare )  # Integer comparison sign mismatch warnings
   add_definitions( -DFCEUDEF_DEBUGGER )
-
-  #if ( ${QT6} )
-  #	find_package( Qt6 COMPONENTS Widgets OpenGL OpenGLWidgets REQUIRED)
-  #	add_definitions( ${Qt6Widgets_DEFINITIONS} ${Qt6OpenGLWidgets_DEFINITIONS} )
-  #	include_directories( ${Qt6Widgets_INCLUDE_DIRS} ${QtOpenGLWidgets_INCLUDE_DIRS} )
-  #else()
-  #	find_package( Qt5 COMPONENTS Widgets OpenGL REQUIRED)
-  #	add_definitions( ${Qt5Widgets_DEFINITIONS}  )
-  #	include_directories( ${Qt5Widgets_INCLUDE_DIRS} )
-  #endif()
   add_definitions( -D__QT_DRIVER__  -DQT_DEPRECATED_WARNINGS )
 
   if ( ${GPROF_ENABLE} )
