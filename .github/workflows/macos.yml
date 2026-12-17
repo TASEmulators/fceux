@@ -68,7 +68,40 @@ jobs:
           cmake --build build --parallel
 
       - name: Package DMG
-        run: cpack --config build/CPackConfig.cmake -G DragNDrop
+        id: package
+        shell: bash
+        env:
+          FCEUX_MACDEPLOYQT_LOG: ${{ github.workspace }}/build/macdeployqt.log
+        run: cpack --verbose --config build/CPackConfig.cmake -G DragNDrop 2>&1 | tee build/cpack.log
+
+      - name: Validate DMG
+        shell: bash
+        run: |
+          (
+            shopt -s nullglob
+            dmgs=(fceux-*.dmg)
+            if [ "${#dmgs[@]}" -ne 1 ]; then
+              echo "Expected exactly one DMG, found ${#dmgs[@]}: ${dmgs[*]}"
+              exit 1
+            fi
+            mount_dir="$(mktemp -d "$RUNNER_TEMP/fceux-dmg.XXXXXX")"
+            trap 'rmdir "$mount_dir"' EXIT
+            hdiutil attach -readonly -nobrowse -mountpoint "$mount_dir" "${dmgs[0]}"
+            trap 'hdiutil detach "$mount_dir" && rmdir "$mount_dir"' EXIT
+            app="$mount_dir/fceux.app"
+            perl scripts/macOSX_ValidateBundle.pl "$app"
+            codesign --verify --deep --strict --verbose=2 "$app"
+          ) 2>&1 | tee build/dmg-validation.log
+
+      - name: Upload macOS packaging diagnostics
+        if: ${{ !cancelled() && steps.package.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: fceux-macos-diagnostics
+          path: |
+            build/cpack.log
+            build/macdeployqt.log
+            build/dmg-validation.log
 
       - uses: actions/upload-artifact@v4
         with:

@@ -1092,7 +1092,15 @@ find_package(Perl REQUIRED)
 
 install( CODE "
 	message(STATUS \"Deploying and fixing up dependencies in app: ${APP}\")
-	execute_process(COMMAND \"${MACDEPLOYQT}\" \"${APP}\" -verbose=1
+	set(_deploy_verbosity 1)
+	set(_deploy_output)
+	if(DEFINED ENV{FCEUX_MACDEPLOYQT_LOG})
+		set(_deploy_verbosity 3)
+		set(_deploy_output OUTPUT_FILE \"\$ENV{FCEUX_MACDEPLOYQT_LOG}\"
+		                   ERROR_FILE \"\$ENV{FCEUX_MACDEPLOYQT_LOG}\")
+	endif()
+	execute_process(COMMAND \"${MACDEPLOYQT}\" \"${APP}\" -verbose=\${_deploy_verbosity}
+	                \${_deploy_output}
 	                RESULT_VARIABLE MACDEPLOYQT_RESULT)
 	if(NOT \"\${MACDEPLOYQT_RESULT}\" STREQUAL \"0\")
 		message(FATAL_ERROR \"macdeployqt failed: \${MACDEPLOYQT_RESULT}\")

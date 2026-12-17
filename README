@@ -88,6 +88,10 @@ is through your distribution's package manager. For example, on Debian/Ubuntu:
 Distribution packages can lag behind the latest FCEUX release. To get the latest version, build
 from source as described below. Windows and macOS binaries are available from https://fceux.com.
 
+macOS CI mounts the generated DMG read-only and verifies the app's Mach-O dependencies and
+code signature before uploading it. CPack, verbose macdeployqt, and validation logs are
+available in the separate fceux-macos-diagnostics workflow artifact, including on failure.
+
 Installing build dependencies
 -----------------------------
 On Debian/Ubuntu, the following installs everything needed for a full featured Qt6 build:
