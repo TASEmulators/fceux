@@ -850,7 +850,12 @@ int main(int argc,char *argv[])
 	if (RomFile)
 	{
 		ALoad(RomFile);
-	} else
+	}
+	else if (t)
+	{
+		ALoad(t);
+	}
+	else
 	{
 		if (AutoResumePlay && romNameWhenClosingEmulator && romNameWhenClosingEmulator[0])
 			ALoad(romNameWhenClosingEmulator, 0, true);
@@ -858,7 +863,7 @@ int main(int argc,char *argv[])
 			LoadNewGamey(hAppWnd, 0);
 	}
 
-	if (RunInFullscreen) {
+	if (RunInFullscreen && !fullscreen) {
 		extern void ToggleFullscreen();
 		ToggleFullscreen();
 	}

@@ -84,5 +84,5 @@ char *ParseArgies(int argc, char *argv[])
 
     int used = ParseArguments(argc-1, &argv[1], FCEUArgs);
 
-    return(argv[used+1]);
+    return RomFile ? RomFile : argv[used+1];
 }
