@@ -10,6 +10,22 @@ if (${PUBLIC_RELEASE})
 	add_definitions( -DPUBLIC_RELEASE=1 )
 endif()
 
+if (NOT WIN32)
+	if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+		option(GLVND "Prefer GLVND OpenGL libraries" ON)
+	endif()
+
+	set(FCEUX_OPENGL_PREFERENCE LEGACY)
+	if (GLVND)
+		set(FCEUX_OPENGL_PREFERENCE GLVND)
+	endif()
+
+	# Keep Qt's OpenGL lookup and FCEUX's later lookup on the same preference.
+	if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+		set(OpenGL_GL_PREFERENCE "${FCEUX_OPENGL_PREFERENCE}")
+	endif()
+endif()
+
 if ( ${QT6} )
 	set( QT 6 )
 endif()
@@ -170,13 +186,8 @@ else(WIN32)
   # Non Windows System
   # UNIX (Linux or Mac OSX)
 
-	if ( ${GLVND} )
-		message( STATUS "OpenGL preference: GLVND")
-		set (OpenGL_GL_PREFERENCE  GLVND)
-	else()
-		message( STATUS "OpenGL preference: LEGACY")
-		set (OpenGL_GL_PREFERENCE  LEGACY)
-	endif()
+  set(OpenGL_GL_PREFERENCE "${FCEUX_OPENGL_PREFERENCE}")
+  message(STATUS "OpenGL preference: ${OpenGL_GL_PREFERENCE}")
 
   # Use the built-in cmake find_package functions to find dependencies
   # Use package PkgConfig to detect headers/library what find_package cannot find.

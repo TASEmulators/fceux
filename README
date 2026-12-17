@@ -195,8 +195,8 @@ The Qt GUI is required and automatically builds as part of the build. The Qt GUI
 Qt6 is used when found, otherwise Qt5. Use -DQT=6 or -DQT=5 on the cmake command line to select
 the version explicitly. See above build instructions.
 OpenGL options:
-For Linux builds, the OpenGL library preference can be either GLVND or LEGACY (default). 
-To use GLVND OpenGL, add a -DGLVND=1 on the cmake command line.
+Linux builds prefer GLVND OpenGL by default. To prefer legacy OpenGL instead,
+add -DGLVND=OFF on the cmake command line.
 
 Documentation options:
 The GUI opens the Qt/SDL Guide from Help -> Documentation, either online or from the local copy
