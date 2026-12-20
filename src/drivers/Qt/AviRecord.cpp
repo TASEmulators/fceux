@@ -48,12 +48,6 @@
 #include "profiler.h"
 #include "common/os_utils.h"
 
-#ifdef _USE_X264
-#include "x264.h"
-#endif
-#ifdef _USE_X265
-#include "x265.h"
-#endif
 #ifdef _USE_LIBAV
 #ifdef __cplusplus
 extern "C"
@@ -114,6 +108,7 @@ static const AVChannelLayout *avCodecChLayouts(const AVCodec *codec){ return cod
 #endif
 
 #include "Qt/AviRecord.h"
+#include "Qt/AviEncoders.h"
 #include "Qt/avi/gwavi.h"
 #include "Qt/nes_shm.h"
 #include "Qt/throttle.h"
@@ -306,283 +301,6 @@ static void Convert_4byte_To_I420Frame(const uint32_t* __restrict src,
         }
     }
 }
-//**************************************************************************************
-#ifdef _USE_X264
-
-namespace X264
-{
-static x264_param_t param;
-static x264_picture_t pic;
-static x264_picture_t pic_out;
-static x264_t *hdl = NULL;
-static x264_nal_t *nal = NULL;
-static int i_nal = 0;
-static int i_frame = 0;
-
-static int init( int width, int height )
-{
-	/* Get default params for preset/tuning */
-	if( x264_param_default_preset( &param, "medium", NULL ) < 0 )
-	{
-	    goto x264_init_fail;
-	}
-	
-	/* Configure non-default params */
-	param.i_bitdepth = 8;
-	param.i_csp = X264_CSP_I420;
-	param.i_width  = width;
-	param.i_height = height;
-	param.b_vfr_input = 0;
-	param.b_repeat_headers = 1;
-	param.b_annexb = 1;
-	
-	/* Apply profile restrictions. */
-	if( x264_param_apply_profile( &param, "high" ) < 0 )
-	{
-	    goto x264_init_fail;
-	}
-	
-	x264_picture_init( &pic );
-	pic.img.i_csp = X264_CSP_I420;
-	pic.img.i_plane = 3;
-	pic.img.i_stride[0] = width;
-	pic.img.i_stride[1] = width / 2;
-	pic.img.i_stride[2] = width / 2;
-
-	hdl = x264_encoder_open( &param );
-	if ( hdl == NULL )
-	{
-		goto x264_init_fail;
-	}
-	i_frame = 0;
-
-	return 0;
-
-x264_init_fail:
-	return -1;
-}
-
-static int encode_frame( unsigned char *inBuf, int width, int height )
-{
-	int luma_size = width * height;
-	int chroma_size = luma_size / 4;
-	int i_frame_size = 0;
-	unsigned int flags = 0;
-
-	pic.img.plane[0] = inBuf;
-	pic.img.plane[1] = inBuf + luma_size;
-	pic.img.plane[2] = inBuf + luma_size + chroma_size;
-
-	pic.i_pts = i_frame++;
-
-	i_frame_size = x264_encoder_encode( hdl, &nal, &i_nal, &pic, &pic_out );
-
-	if ( i_frame_size < 0 )
-	{
-		return -1;
-	}
-	else if ( i_frame_size )
-	{
-		if ( pic_out.b_keyframe )
-		{
-			flags |= gwavi_t::IF_KEYFRAME;
-		}
-		gwavi->add_frame( nal->p_payload, i_frame_size, flags );
-	}
-	return i_frame_size;
-}
-
-static int close(void)
-{
-	int i_frame_size;
-	unsigned int flags = 0;
-
-	/* Flush delayed frames */
-	while( x264_encoder_delayed_frames( hdl ) )
-	{
-	    i_frame_size = x264_encoder_encode( hdl, &nal, &i_nal, NULL, &pic_out );
-
-	    if ( i_frame_size < 0 )
-	    {
-	        break;
-	    }
-	    else if ( i_frame_size )
-	    {
-		flags = 0;
-
-		if ( pic_out.b_keyframe )
-		{
-			flags |= gwavi_t::IF_KEYFRAME;
-		}
-		gwavi->add_frame( nal->p_payload, i_frame_size, flags );
-	    }
-	}
-	
-	x264_encoder_close( hdl );
-
-	return 0;
-}
-
-}; // End X264 namespace
-#endif
-//**************************************************************************************
-#ifdef _USE_X265
-
-namespace X265
-{
-static x265_param *param = NULL;
-static x265_picture *pic = NULL;
-static x265_picture pic_out;
-static x265_encoder *hdl = NULL;
-static x265_nal *nal = NULL;
-static unsigned int i_nal = 0;
-
-static int init( int width, int height )
-{
-	double fps;
-	unsigned int usec;
-
-	fps = getBaseFrameRate();
-
-	usec = (unsigned int)((1000000.0 / fps)+0.50);
-	
-	param = x265_param_alloc();
-
-	x265_param_default( param);
-
-	/* Get default params for preset/tuning */
-	//if( x265_param_default_preset( param, "medium", NULL ) < 0 )
-	//{
-	//    goto x265_init_fail;
-	//}
-	
-	/* Configure non-default params */
-	param->internalCsp = X265_CSP_I420;
-	param->sourceWidth  = width;
-	param->sourceHeight = height;
-	param->bRepeatHeaders = 1;
-	param->fpsNum   = 1000000;
-	param->fpsDenom = usec;
-	
-	/* Apply profile restrictions. */
-	//if( x265_param_apply_profile( param, "high" ) < 0 )
-	//{
-	//    goto x265_init_fail;
-	//}
-	
-	if( (pic = x265_picture_alloc()) == NULL )
-	{
-	    goto x265_init_fail;
-	}
-	x265_picture_init( param, pic );
-
-	hdl = x265_encoder_open( param );
-	if ( hdl == NULL )
-	{
-		goto x265_init_fail;
-	}
-
-	return 0;
-
-x265_init_fail:
-	return -1;
-}
-
-static int encode_frame( unsigned char *inBuf, int width, int height )
-{
-	int luma_size = width * height;
-	int chroma_size = luma_size / 4;
-	int ret = 0;
-	int ofs;
-	unsigned int flags = 0, totalPayload = 0;
-
-	ofs = 0;
-	pic->planes[0] = &inBuf[ofs]; ofs += luma_size;
-	pic->planes[1] = &inBuf[ofs]; ofs += chroma_size;
-	pic->planes[2] = &inBuf[ofs]; ofs += chroma_size;
-	pic->stride[0] = width;
-	pic->stride[1] = width/2;
-	pic->stride[2] = width/2;
-
-#if defined(MAX_SCALABLE_LAYERS) && (X265_BUILD >= 210) && (X265_BUILD < 213)
-	/* Handle API changes for scalable layers output in x265 4.0 */
-	x265_picture *pics[MAX_SCALABLE_LAYERS] = {NULL};
-	pics[0] = pic;
-	ret = x265_encoder_encode( hdl, &nal, &i_nal, pic, pics );
-#else
-	ret = x265_encoder_encode( hdl, &nal, &i_nal, pic, &pic_out );
-#endif
-
-	if ( ret <= 0 )
-	{
-		return -1;
-	}
-	else if ( i_nal > 0 )
-	{
-		flags = 0;
-		totalPayload = 0;
-
-		if ( IS_X265_TYPE_I(pic_out.sliceType) )
-		{
-			flags |= gwavi_t::IF_KEYFRAME;
-		}
-
-		for (unsigned int i=0; i<i_nal; i++)
-		{
-			totalPayload += nal[i].sizeBytes;
-		}
-		gwavi->add_frame( nal[0].payload, totalPayload, flags );
-	}
-	return ret;
-}
-
-static int close(void)
-{
-	int ret;
-	unsigned int flags = 0, totalPayload = 0;
-
-	/* Flush delayed frames */
-	while( hdl != NULL )
-	{
-#if defined(MAX_SCALABLE_LAYERS) && (X265_BUILD >= 210) && (X265_BUILD < 213)
-	    /* Handle API changes for scalable layers output in x265 4.0 */
-	    x265_picture *pics[MAX_SCALABLE_LAYERS] = {NULL};
-	    pics[0] = pic;
-	    ret = x265_encoder_encode( hdl, &nal, &i_nal, pic, pics );
-#else
-	    ret = x265_encoder_encode( hdl, &nal, &i_nal, NULL, &pic_out );
-#endif
-
-	    if ( ret <= 0 )
-	    {
-	        break;
-	    }
-	    else if ( i_nal > 0 )
-	    {
-		totalPayload = 0;
-		flags = 0;
-
-		if ( IS_X265_TYPE_I(pic_out.sliceType) )
-		{
-			flags |= gwavi_t::IF_KEYFRAME;
-		}
-		for (unsigned int i=0; i<i_nal; i++)
-		{
-			totalPayload += nal[i].sizeBytes;
-		}
-		gwavi->add_frame( nal[0].payload, totalPayload, flags );
-	    }
-	}
-	
-	x265_encoder_close( hdl );
-	x265_picture_free( pic ); 
-	x265_param_free( param );
-
-	return 0;
-}
-
-}; // End X265 namespace
-#endif
 //**************************************************************************************
 // Windows VFW Interface
 #ifdef WIN32
@@ -2780,14 +2498,14 @@ void AviRecordDiskThread_t::run(void)
 			else if ( localVideoFormat == AVI_X264)
 			{
 				Convert_4byte_To_I420Frame(videoOut,rgb24,numPixels,width);
-				X264::encode_frame( rgb24, width, height );
+				X264::encode_frame( *gwavi, rgb24, width, height );
 			}
 			#endif
 			#ifdef _USE_X265
 			else if ( localVideoFormat == AVI_X265)
 			{
 				Convert_4byte_To_I420Frame(videoOut,rgb24,numPixels,width);
-				X265::encode_frame( rgb24, width, height );
+				X265::encode_frame( *gwavi, rgb24, width, height );
 			}
 			#endif
 			#ifdef WIN32
@@ -2918,13 +2636,13 @@ void AviRecordDiskThread_t::run(void)
 #ifdef _USE_X264
 	if ( localVideoFormat == AVI_X264)
 	{
-		X264::close();
+		X264::close( *gwavi );
 	}
 #endif
 #ifdef _USE_X265
 	if ( localVideoFormat == AVI_X265)
 	{
-		X265::close();
+		X265::close( *gwavi );
 	}
 #endif
 #ifdef _USE_LIBAV
