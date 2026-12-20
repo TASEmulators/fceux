@@ -1125,6 +1125,8 @@ install( CODE "
 
 else(APPLE)
 
+configure_file(${CMAKE_SOURCE_DIR}/fceux.desktop.in ${CMAKE_BINARY_DIR}/fceux.desktop)
+
 install( TARGETS  ${APP_NAME}  
 	RUNTIME  DESTINATION  bin )
 
@@ -1132,7 +1134,7 @@ install( FILES     ${CMAKE_CURRENT_SOURCE_DIR}/auxlib.lua                DESTINA
 install( DIRECTORY ${CMAKE_SOURCE_DIR}/output/.                          DESTINATION share/fceux  )
 install( DIRECTORY ${FCEUX_QT_GUIDE_DIR}/                                DESTINATION ${CMAKE_INSTALL_DOCDIR}/qt-guide  )
 install( FILES     ${CMAKE_SOURCE_DIR}/fceux1.png                        DESTINATION share/pixmaps  )
-install( FILES     ${CMAKE_SOURCE_DIR}/fceux.desktop                     DESTINATION share/applications  )
+install( FILES     ${CMAKE_BINARY_DIR}/fceux.desktop                     DESTINATION share/applications  )
 install( FILES     ${CMAKE_SOURCE_DIR}/documentation/fceux.6             DESTINATION ${CMAKE_INSTALL_MANDIR}/man6  )
 install( FILES     ${CMAKE_SOURCE_DIR}/documentation/fceux-net-server.6  DESTINATION ${CMAKE_INSTALL_MANDIR}/man6  )
 
