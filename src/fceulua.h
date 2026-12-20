@@ -78,6 +78,10 @@ bool FCEU_LuaRerecordCountSkip();
 void FCEU_LuaGui(uint8 *XBuf);
 void FCEU_LuaUpdatePalette();
 
+// Runs Lua callbacks for widget signals queued by the Qt ui library. Call with
+// the emulator lock held; does nothing while the script is busy elsewhere.
+void FCEU_LuaUiDispatchEvents(void);
+
 struct lua_State* FCEU_GetLuaState();
 char* FCEU_GetLuaScriptName();
 

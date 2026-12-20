@@ -685,6 +685,7 @@ set(SRC_DRIVERS_SDL
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/LuaControl.cpp  
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/LuaConsoleOutput.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/LuaSourceDebugger.cpp  
+  ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/LuaUi.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/CheatsConf.cpp  
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/GameGenie.cpp  
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/HexEditor.cpp  
@@ -982,6 +983,17 @@ if (FCEU_TEST_SERVER)
 		set_tests_properties(gui_blargg_rom_suite PROPERTIES
 			SKIP_RETURN_CODE 77
 			TIMEOUT 1800
+			ENVIRONMENT "${_fceux_gui_test_environment}"
+		)
+		add_test(
+			NAME gui_lua_ui
+			COMMAND ${Python3_EXECUTABLE}
+				${CMAKE_SOURCE_DIR}/tests/gui/test_lua_ui.py
+				--fceux $<TARGET_FILE:${APP_NAME}>
+		)
+		set_tests_properties(gui_lua_ui PROPERTIES
+			SKIP_RETURN_CODE 77
+			TIMEOUT 300
 			ENVIRONMENT "${_fceux_gui_test_environment}"
 		)
 	endif()

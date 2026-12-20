@@ -46,6 +46,7 @@
 #include "Qt/LuaControl.h"
 #include "Qt/LuaConsoleOutput.h"
 #include "Qt/LuaSourceDebugger.h"
+#include "Qt/LuaUi.h"
 #include "Qt/main.h"
 #include "Qt/input.h"
 #include "Qt/config.h"
@@ -426,6 +427,8 @@ void WinLuaOnStop(intptr_t hDlgAsInt)
 	luaScriptRunning = false;
 
 	//printf("Lua Script Running: %i \n", luaScriptRunning );
+
+	LuaUi::destroyAll();
 
 	updateLuaDisplay = true;
 }

@@ -5,6 +5,7 @@
 		{"id": "menu-file", "title": "File Menu", "children": [
 			{"id": "lua-scripting", "title": "Lua Scripting"},
 			{"id": "lua-api", "title": "Lua API Reference"},
+			{"id": "lua-ui", "title": "Lua Dialogs (ui library)"},
 			{"id": "javascript", "title": "JavaScript"},
 			{"id": "javascript-api", "title": "JavaScript API Reference"}
 		]},

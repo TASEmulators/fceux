@@ -45,6 +45,8 @@ bool fceuWrapperTryLock(const char *filename, int line, const char *func, int ti
 bool fceuWrapperIsLocked(void);
 void fceuWrapperUnLock(void);
 void fceuWrapperYieldLock(void);
+int  fceuWrapperReleaseLock(void);
+void fceuWrapperReacquireLock(int depth);
 int  fceuWrapperSoftReset(void);
 int  fceuWrapperHardReset(void);
 int  fceuWrapperTogglePause(void);

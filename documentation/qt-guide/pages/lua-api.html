@@ -16,6 +16,7 @@ signature mark optional arguments; they are not part of the Lua syntax. Function
 	<li>Debugging: <a href="#debugger"><code>debugger</code></a>, <a href="#cdlog"><code>cdlog</code></a></li>
 	<li><a href="#taseditor">TAS Editor</a>: <code>taseditor</code></li>
 	<li><a href="#bit">Bit operations</a>: <code>bit</code></li>
+	<li>Qt dialogs: <a href="lua-ui.html"><code>ui</code></a> (separate page)</li>
 	<li><a href="#globals">Global helpers</a></li>
 </ul>
 
@@ -113,8 +114,8 @@ They do not take CPU addresses and should not be used as a general reader for ar
 	<thead><tr><th>Function</th><th>Behavior</th></tr></thead>
 	<tbody>
 		<tr><td><code>input.get()</code>, <code>input.read()</code></td><td>Return named fields for held keys and mouse buttons (including <code>leftclick</code>, <code>rightclick</code> and <code>middleclick</code>), plus numeric <code>xmouse</code>, <code>ymouse</code> and <code>click</code> fields. Coordinates are in game pixels. Qt/SDL derives key names from SDL, with spaces stripped and punctuation names such as <code>LeftBracket</code>; do not assume legacy Win32 key names. Use <code>print(input.get())</code> to check a key name.</td></tr>
-		<tr><td><code>input.popup(message [, buttons [, icon]])</code>, <code>gui.popup(message [, buttons [, icon]])</code></td><td>Legacy prompts, not native Qt dialogs. The Qt/SDL build can require a terminal and ignores <code>icon</code>. The <code>"ok"</code> prompt returns no value; <code>"yesno"</code> and <code>"yesnocancel"</code> return <code>"yes"</code>, <code>"no"</code> or <code>"cancel"</code> as applicable. The default is <code>"yesno"</code> for <code>input.popup</code> and <code>"ok"</code> for <code>gui.popup</code>. Avoid these calls in unattended scripts.</td></tr>
-		<tr><td><code>input.openfilepopup()</code>, <code>input.savefilepopup()</code></td><td>In Qt/SDL these prompt on the process terminal, not in a file dialog. The result is a table with the input line at index 1, including the newline if present. Prefer <code>arg</code> or another way of passing a path to the script.</td></tr>
+		<tr><td><code>input.popup(message [, buttons [, icon]])</code>, <code>gui.popup(message [, buttons [, icon]])</code></td><td>Show a modal Qt message box and return the button pressed as <code>"ok"</code>, <code>"cancel"</code>, <code>"yes"</code>, <code>"no"</code>, <code>"abort"</code>, <code>"retry"</code> or <code>"ignore"</code>. <code>buttons</code> is <code>"ok"</code>, <code>"yesno"</code>, <code>"yesnocancel"</code>, <code>"okcancel"</code> or <code>"abortretryignore"</code>; the default is <code>"yesno"</code> for <code>input.popup</code> and <code>"ok"</code> for <code>gui.popup</code>. <code>icon</code> is <code>"message"</code>, <code>"question"</code>, <code>"warning"</code> or <code>"error"</code>. The script blocks until the box closes. Avoid these calls in unattended scripts; for richer prompts see the <a href="lua-ui.html"><code>ui</code> library</a>.</td></tr>
+		<tr><td><code>input.openfilepopup()</code>, <code>input.savefilepopup()</code></td><td>Show a Qt file dialog. The result is a table with the chosen path at index 1, or an empty table if the dialog was cancelled.</td></tr>
 	</tbody>
 </table>
 

@@ -64,6 +64,7 @@
 #include "Qt/ConsoleUtilities.h"
 #include "Qt/LuaConsoleOutput.h"
 #include "Qt/LuaControl.h"
+#include "Qt/LuaUi.h"
 #include "Qt/TasEditor/TasEditorWindow.h"
 #include "Qt/fceux_git_info.h"
 
@@ -953,6 +954,7 @@ int  fceuWrapperInit( int argc, char *argv[] )
 
 	// Create the Lua output service on the GUI thread, before any script runs.
 	LuaConsoleOutput::instance();
+	LuaUi::init();
 #ifdef _S9XLUA_H
 	FCEU_LuaSetYieldHandler(LuaYieldToGui);
 #endif
@@ -1743,6 +1745,27 @@ void fceuWrapperYieldLock(void)
 	QThread::yieldCurrentThread();
 
 	// On the emulation thread, the first relock waits for pending GUI requests.
+	for (int i = 0; i < depth; i++)
+	{
+		fceuWrapperLock();
+	}
+}
+
+// Releases every lock level owned by the current thread and returns the
+// count, for code that must block on the GUI thread without holding the lock.
+int fceuWrapperReleaseLock(void)
+{
+	const int depth = wrapperMutexLockDepth;
+
+	for (int i = 0; i < depth; i++)
+	{
+		fceuWrapperUnLock();
+	}
+	return depth;
+}
+
+void fceuWrapperReacquireLock(int depth)
+{
 	for (int i = 0; i < depth; i++)
 	{
 		fceuWrapperLock();

@@ -56,12 +56,22 @@ extern TASEDITOR_LUA taseditor_lua;
 #include "drivers/Qt/main.h"
 #include "drivers/Qt/input.h"
 #include "drivers/Qt/fceuWrapper.h"
+#include "drivers/Qt/LuaUi.h"
 #include "drivers/Qt/TasEditor/selection.h"
 #include "drivers/Qt/TasEditor/laglog.h"
 #include "drivers/Qt/TasEditor/markers.h"
 #include "drivers/Qt/TasEditor/snapshot.h"
 #include "drivers/Qt/TasEditor/taseditor_lua.h"
 extern TASEDITOR_LUA *taseditor_lua;
+
+// Brackets a call that blocks on the GUI thread; defined with the ui library below.
+struct LuaUiGuiCall
+{
+	int lockDepth = 0;
+};
+static void luaUiGuiCallBegin(LuaUiGuiCall &c);
+static void luaUiGuiCallEnd(LuaUiGuiCall &c);
+static void luaUiCheckAbort(lua_State *Ls);
 #endif
 
 #include <cstdio>
@@ -5707,6 +5717,23 @@ static int doPopup(lua_State *L, const char* deftype, const char* deficon) {
 
 	lua_pushstring(L, answer);
 	return 1;
+#elif defined(__QT_DRIVER__)
+	{
+		static const char * const typeNames[] = {"ok", "yesno", "yesnocancel", "okcancel", "abortretryignore"};
+		static const char * const iconNames[] = {"message", "question", "warning", "error"};
+		char answer[16];
+		{
+			std::string a;
+			LuaUiGuiCall call;
+			luaUiGuiCallBegin(call);
+			a = LuaUi::messageBox(str, typeNames[itype], iconNames[iicon]);
+			luaUiGuiCallEnd(call);
+			snprintf(answer, sizeof(answer), "%s", a.c_str());
+		}
+		luaUiCheckAbort(L);
+		lua_pushstring(L, answer);
+		return 1;
+	}
 #else
 
 	const char *t;
@@ -5892,6 +5919,23 @@ static int doOpenFilePopup(lua_State *L, bool saveFile) {
 	BOOL bResult = saveFile ? GetSaveFileName(&ofn) : GetOpenFileName(&ofn);
 	lua_newtable(L);
 	if (bResult)
+	{
+		lua_pushstring(L, filename);
+		lua_rawseti(L, -2, 1);
+	}
+#elif defined(__QT_DRIVER__)
+	char filename[PATH_MAX];
+	{
+		std::string path;
+		LuaUiGuiCall call;
+		luaUiGuiCallBegin(call);
+		path = LuaUi::fileDialog(saveFile, "");
+		luaUiGuiCallEnd(call);
+		snprintf(filename, sizeof(filename), "%s", path.c_str());
+	}
+	luaUiCheckAbort(L);
+	lua_newtable(L);
+	if (filename[0] != 0)
 	{
 		lua_pushstring(L, filename);
 		lua_rawseti(L, -2, 1);
@@ -7307,6 +7351,820 @@ bool FCEU_LuaDbgSetValue(const LuaDbgVar &var, const std::string &expr, std::str
 	return ok;
 }
 
+//---------------------------------------------------------------------------
+// ui library: Qt dialogs built from Lua tables or Qt Designer .ui files.
+// Widgets live on the GUI thread (see drivers/Qt/LuaUi.h). Each call below
+// blocks until the GUI thread has handled it; widget signals are queued and
+// delivered to Lua callbacks at the frame boundary or from a GUI timer while
+// emulation is paused.
+//---------------------------------------------------------------------------
+#ifdef __QT_DRIVER__
+static const char *luaUiHandleMeta = "FCEU.UiHandle";
+static const char *luaUiMethodsKey = "FCEU.UiMethods";
+
+// Marks the script busy so a Stop request is deferred (FCEU_LuaStop asks the
+// script to unwind itself instead) and, off the GUI thread, releases the
+// emulator lock so GUI slots can take it while this thread waits.
+static void luaUiGuiCallBegin(LuaUiGuiCall &c)
+{
+	luaYieldingToGui = true;
+	if (!LuaUi::onGuiThread())
+	{
+		c.lockDepth = fceuWrapperReleaseLock();
+	}
+}
+
+static void luaUiGuiCallEnd(LuaUiGuiCall &c)
+{
+	if (c.lockDepth > 0)
+	{
+		fceuWrapperReacquireLock(c.lockDepth);
+		c.lockDepth = 0;
+	}
+	luaYieldingToGui = false;
+	luaSliceStart = std::chrono::steady_clock::now();
+}
+
+// Raises if a stop was requested during the GUI call. Only call when no C++
+// objects with destructors are live in the calling frame.
+static void luaUiCheckAbort(lua_State *Ls)
+{
+	if (luaDbgAbortReq)
+	{
+		luaAbortScript(Ls, "script stopped");
+	}
+}
+
+static void luaUiPushValue(lua_State *Ls, const LuaUi::Value &v)
+{
+	switch (v.type)
+	{
+		case LuaUi::Value::Nil:
+			lua_pushnil(Ls);
+			break;
+		case LuaUi::Value::Bool:
+			lua_pushboolean(Ls, v.boolean);
+			break;
+		case LuaUi::Value::Number:
+			lua_pushnumber(Ls, v.number);
+			break;
+		case LuaUi::Value::String:
+			lua_pushlstring(Ls, v.string.data(), v.string.size());
+			break;
+		case LuaUi::Value::List:
+		case LuaUi::Value::Map:
+			lua_newtable(Ls);
+			for (size_t i = 0; i < v.list.size(); i++)
+			{
+				luaUiPushValue(Ls, v.list[i]);
+				lua_rawseti(Ls, -2, static_cast<int>(i + 1));
+			}
+			for (const auto &kv : v.map)
+			{
+				lua_pushlstring(Ls, kv.first.data(), kv.first.size());
+				luaUiPushValue(Ls, kv.second);
+				lua_rawset(Ls, -3);
+			}
+			break;
+	}
+}
+
+static void luaUiToValue(lua_State *Ls, int idx, LuaUi::Value &out, int depth = 0)
+{
+	idx = idx < 0 ? lua_gettop(Ls) + idx + 1 : idx;
+
+	switch (lua_type(Ls, idx))
+	{
+		case LUA_TBOOLEAN:
+			out = LuaUi::Value(lua_toboolean(Ls, idx) != 0);
+			return;
+		case LUA_TNUMBER:
+			out = LuaUi::Value(static_cast<double>(lua_tonumber(Ls, idx)));
+			return;
+		case LUA_TSTRING:
+		{
+			size_t len = 0;
+			const char *s = lua_tolstring(Ls, idx, &len);
+			out = LuaUi::Value(std::string(s, len));
+			return;
+		}
+		case LUA_TTABLE:
+		{
+			if (depth > 16)
+			{
+				out = LuaUi::Value();
+				return;
+			}
+			const size_t n = lua_objlen(Ls, idx);
+			LuaUi::Value map = LuaUi::Value::newMap();
+			map.list.resize(n);
+			bool hasKeys = false;
+
+			lua_pushnil(Ls);
+			while (lua_next(Ls, idx) != 0)
+			{
+				if (lua_type(Ls, -2) == LUA_TNUMBER)
+				{
+					const double k = lua_tonumber(Ls, -2);
+					if (k >= 1 && k <= static_cast<double>(n) && std::floor(k) == k)
+					{
+						luaUiToValue(Ls, -1, map.list[static_cast<size_t>(k) - 1], depth + 1);
+					}
+				}
+				else if (lua_type(Ls, -2) == LUA_TSTRING)
+				{
+					LuaUi::Value item;
+					luaUiToValue(Ls, -1, item, depth + 1);
+					map.map.emplace_back(lua_tostring(Ls, -2), item);
+					hasKeys = true;
+				}
+				lua_pop(Ls, 1);
+			}
+			if (!hasKeys)
+			{
+				map.type = LuaUi::Value::List;
+			}
+			out = map;
+			return;
+		}
+		default:
+			out = LuaUi::Value();
+			return;
+	}
+}
+
+static void luaUiPushHandle(lua_State *Ls, int id)
+{
+	lua_newtable(Ls);
+	lua_pushinteger(Ls, id);
+	lua_setfield(Ls, -2, "_id");
+	luaL_getmetatable(Ls, luaUiHandleMeta);
+	lua_setmetatable(Ls, -2);
+}
+
+static int luaUiHandleId(lua_State *Ls, int idx)
+{
+	if (!lua_istable(Ls, idx))
+	{
+		return 0;
+	}
+	lua_pushstring(Ls, "_id");
+	lua_rawget(Ls, idx);
+	const int id = static_cast<int>(lua_tointeger(Ls, -1));
+	lua_pop(Ls, 1);
+	return id;
+}
+
+static int luaUiCheckHandle(lua_State *Ls, int idx)
+{
+	const int id = luaUiHandleId(Ls, idx);
+	if (id <= 0)
+	{
+		luaL_typerror(Ls, idx, "ui widget");
+	}
+	return id;
+}
+
+static int luaUiRequireAvailable(lua_State *Ls)
+{
+	if (!LuaUi::available())
+	{
+		return luaL_error(Ls, "FCEUX was built without the Qt UiTools module; the ui library is unavailable");
+	}
+	return 0;
+}
+
+struct LuaUiPendingConnection
+{
+	std::string widgetName;
+	std::string signal;
+	int callbackRef;
+	bool root;
+};
+
+// Converts a dialog spec, pulling out "on = { signal = fn }" tables into
+// pending connections since functions cannot travel through LuaUi::Value.
+static void luaUiSpecToValue(lua_State *Ls, int idx, LuaUi::Value &out,
+	std::vector<LuaUiPendingConnection> &pending, int &autoName, bool root, int depth = 0)
+{
+	idx = idx < 0 ? lua_gettop(Ls) + idx + 1 : idx;
+	luaL_checktype(Ls, idx, LUA_TTABLE);
+
+	luaUiToValue(Ls, idx, out, depth);
+	if (out.type == LuaUi::Value::List)
+	{
+		out.type = LuaUi::Value::Map;
+	}
+	for (auto it = out.map.begin(); it != out.map.end(); ++it)
+	{
+		if (it->first == "on")
+		{
+			out.map.erase(it);
+			break;
+		}
+	}
+
+	lua_getfield(Ls, idx, "on");
+	if (lua_istable(Ls, -1))
+	{
+		std::string name;
+		const LuaUi::Value *nameVal = out.find("name");
+		if (nameVal != nullptr && nameVal->isString())
+		{
+			name = nameVal->string;
+		}
+		else if (!root)
+		{
+			name = "luaui_" + std::to_string(++autoName);
+			out.set("name", LuaUi::Value(name));
+		}
+		lua_pushnil(Ls);
+		while (lua_next(Ls, -2) != 0)
+		{
+			if (lua_type(Ls, -2) == LUA_TSTRING && lua_isfunction(Ls, -1))
+			{
+				lua_pushvalue(Ls, -1);
+				LuaUiPendingConnection pc;
+				pc.widgetName = name;
+				pc.signal = lua_tostring(Ls, -3);
+				pc.callbackRef = luaL_ref(Ls, LUA_REGISTRYINDEX);
+				pc.root = root;
+				pending.push_back(pc);
+			}
+			lua_pop(Ls, 1);
+		}
+	}
+	lua_pop(Ls, 1);
+
+	// Children were converted generically; redo them so nested "on" tables work.
+	const size_t n = lua_objlen(Ls, idx);
+	for (size_t i = 0; i < n && i < out.list.size(); i++)
+	{
+		lua_rawgeti(Ls, idx, static_cast<int>(i + 1));
+		if (lua_istable(Ls, -1))
+		{
+			luaUiSpecToValue(Ls, -1, out.list[i], pending, autoName, false, depth + 1);
+		}
+		lua_pop(Ls, 1);
+	}
+}
+
+static void luaUiUnrefPending(lua_State *Ls, std::vector<LuaUiPendingConnection> &pending)
+{
+	for (const auto &pc : pending)
+	{
+		luaL_unref(Ls, LUA_REGISTRYINDEX, pc.callbackRef);
+	}
+	pending.clear();
+}
+
+// Connects "on" callbacks collected from the spec. Returns an error message or empty.
+static std::string luaUiConnectPending(int rootId, std::vector<LuaUiPendingConnection> &pending)
+{
+	std::string err;
+	for (const auto &pc : pending)
+	{
+		const int id = pc.root ? rootId : LuaUi::findChild(rootId, pc.widgetName);
+		if (id == 0)
+		{
+			err = "widget '" + pc.widgetName + "' not found for signal '" + pc.signal + "'";
+			break;
+		}
+		if (!LuaUi::connectSignal(id, pc.signal, pc.callbackRef, err))
+		{
+			break;
+		}
+	}
+	pending.clear();
+	return err;
+}
+
+// ui.dialog(spec) -> widget
+static int ui_dialog(lua_State *Ls)
+{
+	luaUiRequireAvailable(Ls);
+	luaL_checktype(Ls, 1, LUA_TTABLE);
+
+	int rootId = 0;
+	int autoName = 0;
+	char errBuf[1024];
+	errBuf[0] = 0;
+	{
+		LuaUi::Value spec;
+		std::vector<LuaUiPendingConnection> pending;
+		std::string err;
+
+		luaUiSpecToValue(Ls, 1, spec, pending, autoName, true);
+
+		LuaUiGuiCall call;
+		luaUiGuiCallBegin(call);
+		rootId = LuaUi::createDialog(spec, err);
+		if (rootId > 0)
+		{
+			err = luaUiConnectPending(rootId, pending);
+			if (!err.empty())
+			{
+				std::string ignored;
+				LuaUi::widgetAction(rootId, "destroy", ignored);
+				rootId = 0;
+			}
+		}
+		luaUiGuiCallEnd(call);
+
+		if (rootId == 0)
+		{
+			luaUiUnrefPending(Ls, pending);
+			snprintf(errBuf, sizeof(errBuf), "ui.dialog: %s", err.c_str());
+		}
+	}
+	luaUiCheckAbort(Ls);
+	if (rootId == 0)
+	{
+		return luaL_error(Ls, "%s", errBuf);
+	}
+	luaUiPushHandle(Ls, rootId);
+	return 1;
+}
+
+// ui.load(path) -> widget
+static int ui_load(lua_State *Ls)
+{
+	luaUiRequireAvailable(Ls);
+	const char *path = luaL_checkstring(Ls, 1);
+
+	int rootId = 0;
+	char errBuf[1024];
+	errBuf[0] = 0;
+	{
+		std::string err;
+		LuaUiGuiCall call;
+		luaUiGuiCallBegin(call);
+		rootId = LuaUi::loadUiFile(path, err);
+		luaUiGuiCallEnd(call);
+		if (rootId == 0)
+		{
+			snprintf(errBuf, sizeof(errBuf), "ui.load: %s", err.c_str());
+		}
+	}
+	luaUiCheckAbort(Ls);
+	if (rootId == 0)
+	{
+		return luaL_error(Ls, "%s", errBuf);
+	}
+	luaUiPushHandle(Ls, rootId);
+	return 1;
+}
+
+// ui.available() -> boolean
+static int ui_available(lua_State *Ls)
+{
+	lua_pushboolean(Ls, LuaUi::available());
+	return 1;
+}
+
+// ui.closeall()
+static int ui_closeall(lua_State *Ls)
+{
+	LuaUi::destroyAll();
+	return 0;
+}
+
+// widget:get(property) -> value
+static int ui_widget_get(lua_State *Ls)
+{
+	const int id = luaUiCheckHandle(Ls, 1);
+	const char *prop = luaL_checkstring(Ls, 2);
+	bool ok = false;
+	char errBuf[512];
+	errBuf[0] = 0;
+	{
+		LuaUi::Value out;
+		std::string err;
+		LuaUiGuiCall call;
+		luaUiGuiCallBegin(call);
+		ok = LuaUi::getProperty(id, prop, out, err);
+		luaUiGuiCallEnd(call);
+		if (ok)
+		{
+			luaUiPushValue(Ls, out);
+		}
+		else
+		{
+			snprintf(errBuf, sizeof(errBuf), "%s", err.c_str());
+		}
+	}
+	luaUiCheckAbort(Ls);
+	if (!ok)
+	{
+		return luaL_error(Ls, "%s", errBuf);
+	}
+	return 1;
+}
+
+// widget:set(property, value) -> widget
+static int ui_widget_set(lua_State *Ls)
+{
+	const int id = luaUiCheckHandle(Ls, 1);
+	const char *prop = luaL_checkstring(Ls, 2);
+	luaL_checkany(Ls, 3);
+	bool ok = false;
+	char errBuf[512];
+	errBuf[0] = 0;
+	{
+		LuaUi::Value val;
+		std::string err;
+		luaUiToValue(Ls, 3, val);
+		LuaUiGuiCall call;
+		luaUiGuiCallBegin(call);
+		ok = LuaUi::setProperty(id, prop, val, err);
+		luaUiGuiCallEnd(call);
+		if (!ok)
+		{
+			snprintf(errBuf, sizeof(errBuf), "%s", err.c_str());
+		}
+	}
+	luaUiCheckAbort(Ls);
+	if (!ok)
+	{
+		return luaL_error(Ls, "%s", errBuf);
+	}
+	lua_settop(Ls, 1);
+	return 1;
+}
+
+// widget:call(method, ...) -> value
+static int ui_widget_call(lua_State *Ls)
+{
+	const int id = luaUiCheckHandle(Ls, 1);
+	const char *method = luaL_checkstring(Ls, 2);
+	const int nargs = lua_gettop(Ls) - 2;
+	bool ok = false;
+	int nret = 0;
+	char errBuf[512];
+	errBuf[0] = 0;
+	{
+		std::vector<LuaUi::Value> args(nargs > 0 ? nargs : 0);
+		LuaUi::Value ret;
+		std::string err;
+		for (int i = 0; i < nargs; i++)
+		{
+			luaUiToValue(Ls, 3 + i, args[i]);
+		}
+		LuaUiGuiCall call;
+		luaUiGuiCallBegin(call);
+		ok = LuaUi::callMethod(id, method, args, ret, err);
+		luaUiGuiCallEnd(call);
+		if (ok)
+		{
+			if (!ret.isNil())
+			{
+				luaUiPushValue(Ls, ret);
+				nret = 1;
+			}
+		}
+		else
+		{
+			snprintf(errBuf, sizeof(errBuf), "%s", err.c_str());
+		}
+	}
+	luaUiCheckAbort(Ls);
+	if (!ok)
+	{
+		return luaL_error(Ls, "%s", errBuf);
+	}
+	return nret;
+}
+
+// widget:on(signal, fn) -> widget
+static int ui_widget_on(lua_State *Ls)
+{
+	const int id = luaUiCheckHandle(Ls, 1);
+	const char *signal = luaL_checkstring(Ls, 2);
+	luaL_checktype(Ls, 3, LUA_TFUNCTION);
+
+	lua_pushvalue(Ls, 3);
+	const int ref = luaL_ref(Ls, LUA_REGISTRYINDEX);
+	bool ok = false;
+	char errBuf[512];
+	errBuf[0] = 0;
+	{
+		std::string err;
+		LuaUiGuiCall call;
+		luaUiGuiCallBegin(call);
+		ok = LuaUi::connectSignal(id, signal, ref, err);
+		luaUiGuiCallEnd(call);
+		if (!ok)
+		{
+			snprintf(errBuf, sizeof(errBuf), "%s", err.c_str());
+		}
+	}
+	if (!ok)
+	{
+		luaL_unref(Ls, LUA_REGISTRYINDEX, ref);
+	}
+	luaUiCheckAbort(Ls);
+	if (!ok)
+	{
+		return luaL_error(Ls, "%s", errBuf);
+	}
+	lua_settop(Ls, 1);
+	return 1;
+}
+
+// widget:widget(name) -> widget or nil
+static int ui_widget_child(lua_State *Ls)
+{
+	const int id = luaUiCheckHandle(Ls, 1);
+	const char *name = luaL_checkstring(Ls, 2);
+	int childId = 0;
+	{
+		LuaUiGuiCall call;
+		luaUiGuiCallBegin(call);
+		childId = LuaUi::findChild(id, name);
+		luaUiGuiCallEnd(call);
+	}
+	luaUiCheckAbort(Ls);
+	if (childId == 0)
+	{
+		lua_pushnil(Ls);
+	}
+	else
+	{
+		luaUiPushHandle(Ls, childId);
+	}
+	return 1;
+}
+
+static int luaUiWidgetAction(lua_State *Ls, const char *action)
+{
+	const int id = luaUiCheckHandle(Ls, 1);
+	bool ok = false;
+	char errBuf[512];
+	errBuf[0] = 0;
+	{
+		std::string err;
+		LuaUiGuiCall call;
+		luaUiGuiCallBegin(call);
+		ok = LuaUi::widgetAction(id, action, err);
+		luaUiGuiCallEnd(call);
+		if (!ok)
+		{
+			snprintf(errBuf, sizeof(errBuf), "%s", err.c_str());
+		}
+	}
+	luaUiCheckAbort(Ls);
+	if (!ok)
+	{
+		return luaL_error(Ls, "%s", errBuf);
+	}
+	lua_settop(Ls, 1);
+	return 1;
+}
+
+static int ui_widget_show(lua_State *Ls) { return luaUiWidgetAction(Ls, "show"); }
+static int ui_widget_hide(lua_State *Ls) { return luaUiWidgetAction(Ls, "hide"); }
+static int ui_widget_close(lua_State *Ls) { return luaUiWidgetAction(Ls, "close"); }
+static int ui_widget_raise(lua_State *Ls) { return luaUiWidgetAction(Ls, "raise"); }
+static int ui_widget_destroy(lua_State *Ls) { return luaUiWidgetAction(Ls, "destroy"); }
+static int ui_widget_adjustsize(lua_State *Ls) { return luaUiWidgetAction(Ls, "adjustSize"); }
+
+// dialog:exec() -> integer result code (blocks until the dialog closes)
+static int ui_widget_exec(lua_State *Ls)
+{
+	const int id = luaUiCheckHandle(Ls, 1);
+	int result = -1;
+	char errBuf[512];
+	errBuf[0] = 0;
+	{
+		std::string err;
+		LuaUiGuiCall call;
+		luaUiGuiCallBegin(call);
+		result = LuaUi::execDialog(id, err);
+		luaUiGuiCallEnd(call);
+		if (result < 0)
+		{
+			snprintf(errBuf, sizeof(errBuf), "%s", err.c_str());
+		}
+	}
+	luaUiCheckAbort(Ls);
+	if (result < 0)
+	{
+		return luaL_error(Ls, "%s", errBuf);
+	}
+	lua_pushinteger(Ls, result);
+	return 1;
+}
+
+// widget:valid() -> boolean
+static int ui_widget_valid(lua_State *Ls)
+{
+	const int id = luaUiHandleId(Ls, 1);
+	bool valid = false;
+	if (id > 0)
+	{
+		LuaUiGuiCall call;
+		luaUiGuiCallBegin(call);
+		valid = LuaUi::isValid(id);
+		luaUiGuiCallEnd(call);
+	}
+	luaUiCheckAbort(Ls);
+	lua_pushboolean(Ls, valid);
+	return 1;
+}
+
+// widget:name() -> string, widget:class() -> string
+static int luaUiWidgetInfo(lua_State *Ls, bool className)
+{
+	const int id = luaUiCheckHandle(Ls, 1);
+	{
+		std::string s;
+		LuaUiGuiCall call;
+		luaUiGuiCallBegin(call);
+		s = className ? LuaUi::className(id) : LuaUi::objectName(id);
+		luaUiGuiCallEnd(call);
+		lua_pushlstring(Ls, s.data(), s.size());
+	}
+	luaUiCheckAbort(Ls);
+	return 1;
+}
+
+static int ui_widget_name(lua_State *Ls) { return luaUiWidgetInfo(Ls, false); }
+static int ui_widget_class(lua_State *Ls) { return luaUiWidgetInfo(Ls, true); }
+
+static int ui_widget_tostring(lua_State *Ls)
+{
+	const int id = luaUiHandleId(Ls, 1);
+	lua_pushfstring(Ls, "ui widget %d", id);
+	return 1;
+}
+
+// handle.key: method, then child widget by objectName (cached), then property.
+static int ui_widget_index(lua_State *Ls)
+{
+	lua_getfield(Ls, LUA_REGISTRYINDEX, luaUiMethodsKey);
+	lua_pushvalue(Ls, 2);
+	lua_rawget(Ls, -2);
+	if (!lua_isnil(Ls, -1))
+	{
+		return 1;
+	}
+	lua_pop(Ls, 2);
+
+	if (lua_type(Ls, 2) != LUA_TSTRING)
+	{
+		lua_pushnil(Ls);
+		return 1;
+	}
+	const int id = luaUiHandleId(Ls, 1);
+	const char *key = lua_tostring(Ls, 2);
+	if (id <= 0)
+	{
+		lua_pushnil(Ls);
+		return 1;
+	}
+
+	int childId = 0;
+	bool haveProp = false;
+	{
+		LuaUi::Value out;
+		std::string err;
+		LuaUiGuiCall call;
+		luaUiGuiCallBegin(call);
+		childId = LuaUi::findChild(id, key);
+		if (childId == 0)
+		{
+			haveProp = LuaUi::getProperty(id, key, out, err);
+		}
+		luaUiGuiCallEnd(call);
+		if (childId != 0)
+		{
+			luaUiPushHandle(Ls, childId);
+			lua_pushvalue(Ls, 2);
+			lua_pushvalue(Ls, -2);
+			lua_rawset(Ls, 1);
+		}
+		else if (haveProp)
+		{
+			luaUiPushValue(Ls, out);
+		}
+		else
+		{
+			lua_pushnil(Ls);
+		}
+	}
+	luaUiCheckAbort(Ls);
+	return 1;
+}
+
+// handle.key = value sets a property.
+static int ui_widget_newindex(lua_State *Ls)
+{
+	luaL_checktype(Ls, 2, LUA_TSTRING);
+	lua_settop(Ls, 3);
+	return ui_widget_set(Ls);
+}
+
+static const struct luaL_reg uilib[] = {
+	{"dialog", ui_dialog},
+	{"load", ui_load},
+	{"available", ui_available},
+	{"closeall", ui_closeall},
+	{NULL, NULL}
+};
+
+static const struct luaL_reg uiWidgetMethods[] = {
+	{"get", ui_widget_get},
+	{"set", ui_widget_set},
+	{"call", ui_widget_call},
+	{"on", ui_widget_on},
+	{"onsignal", ui_widget_on},
+	{"widget", ui_widget_child},
+	{"child", ui_widget_child},
+	{"show", ui_widget_show},
+	{"hide", ui_widget_hide},
+	{"close", ui_widget_close},
+	{"raise", ui_widget_raise},
+	{"destroy", ui_widget_destroy},
+	{"adjustsize", ui_widget_adjustsize},
+	{"exec", ui_widget_exec},
+	{"valid", ui_widget_valid},
+	{"name", ui_widget_name},
+	{"class", ui_widget_class},
+	{NULL, NULL}
+};
+
+static void luaUiRegister(lua_State *Ls)
+{
+	luaL_register(Ls, "ui", uilib);
+	lua_pop(Ls, 1);
+
+	lua_newtable(Ls);
+	luaL_register(Ls, NULL, uiWidgetMethods);
+	lua_setfield(Ls, LUA_REGISTRYINDEX, luaUiMethodsKey);
+
+	luaL_newmetatable(Ls, luaUiHandleMeta);
+	lua_pushcfunction(Ls, ui_widget_index);
+	lua_setfield(Ls, -2, "__index");
+	lua_pushcfunction(Ls, ui_widget_newindex);
+	lua_setfield(Ls, -2, "__newindex");
+	lua_pushcfunction(Ls, ui_widget_tostring);
+	lua_setfield(Ls, -2, "__tostring");
+	lua_pop(Ls, 1);
+}
+
+// Runs queued widget signal callbacks: fn(widget, signalArgs...).
+static void luaUiDispatchEvents(void)
+{
+	if (L == nullptr || !LuaUi::hasPendingEvents())
+	{
+		return;
+	}
+	std::vector<LuaUi::Event> events = LuaUi::takeEvents();
+
+	for (const LuaUi::Event &ev : events)
+	{
+		if (L == nullptr)
+		{
+			break;
+		}
+		lua_settop(L, 0);
+		lua_rawgeti(L, LUA_REGISTRYINDEX, ev.callbackRef);
+		if (!lua_isfunction(L, -1))
+		{
+			lua_pop(L, 1);
+			continue;
+		}
+		luaUiPushHandle(L, ev.widgetId);
+		for (const LuaUi::Value &arg : ev.args)
+		{
+			luaUiPushValue(L, arg);
+		}
+		luaSliceStart = std::chrono::steady_clock::now();
+		const int rc = lua_pcall(L, 1 + static_cast<int>(ev.args.size()), 0, 0);
+		if (rc != 0)
+		{
+			HandleCallbackError(L, true);
+			break;
+		}
+	}
+	if (L != nullptr)
+	{
+		lua_settop(L, 0);
+	}
+}
+#endif // __QT_DRIVER__
+
+void FCEU_LuaUiDispatchEvents(void)
+{
+#ifdef __QT_DRIVER__
+	if (L == nullptr || luaYieldingToGui || luaDbgPaused || luaCallbackErrorCounter > 0)
+	{
+		return;
+	}
+	luaUiDispatchEvents();
+#endif
+}
+
 void FCEU_LuaFrameBoundary()
 {
 	//printf("Lua Frame\n");
@@ -7329,6 +8187,14 @@ void FCEU_LuaFrameBoundary()
 		FCEU_LuaStop();
 		return;
 	}
+#ifdef __QT_DRIVER__
+	// Widget signal callbacks run before the script's coroutine resumes.
+	luaUiDispatchEvents();
+	if (L == nullptr)
+	{
+		return;
+	}
+#endif
 	if (!luaRunning)
 	{
 		return;
@@ -7490,6 +8356,9 @@ int FCEU_LoadLuaCode(const char *filename, const char *arg)
 		luaL_register(L, "taseditor", taseditorlib);
 		luaL_register(L, "bit", bit_funcs); // LuaBitOp library
 		lua_settop(L, 0);
+#ifdef __QT_DRIVER__
+		luaUiRegister(L);
+#endif
 
 		// register a few utility functions outside of libraries (in the global namespace)
 		lua_register(L, "print", print);
