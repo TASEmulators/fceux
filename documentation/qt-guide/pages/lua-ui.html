@@ -11,7 +11,7 @@ methods and react to widget signals. Any widget class from the Qt Widgets module
 	<li><a href="#uifile">Loading a Qt Designer file</a></li>
 	<li><a href="#handles">Widget handles</a></li>
 	<li><a href="#properties">Properties and values</a></li>
-	<li><a href="#signals">Signals and callbacks</a></li>
+	<li><a href="#signals">Signals and callbacks</a>, <a href="#update">periodic GUI thread function</a></li>
 	<li><a href="#methods">Calling widget methods</a></li>
 	<li><a href="#lifecycle">Threads and lifecycle</a></li>
 	<li><a href="#example">Example</a></li>
@@ -76,7 +76,8 @@ handle once found), then a property of the widget. Assigning to a handle field s
 	</tbody>
 </table>
 <p><code>ui.closeall()</code> destroys every window the script created. Reading a field of a handle whose
-widget was destroyed returns <code>nil</code>; writing raises an error.</p>
+widget was destroyed returns <code>nil</code>; writing raises an error. <code>ui.available()</code>,
+<code>ui.onguithread()</code> and <code>ui.registerupdate(fn)</code> are described below.</p>
 
 <h2 id="properties">Properties and values</h2>
 <p>Any <code>Q_PROPERTY</code> of the widget can be read or written. Values convert as follows:</p>
@@ -105,10 +106,26 @@ the widget. Give a bare name to use the first signal with that name, or a full s
 arguments, converted like properties. Item pointers (<code>QListWidgetItem*</code>,
 <code>QTreeWidgetItem*</code>) arrive as the item text; <code>QTableWidgetItem*</code> as a table with
 <code>row</code>, <code>column</code> and <code>text</code>; other pointer arguments as <code>nil</code>.</p>
-<p>Callbacks do not run the moment the user acts. They are queued and run at the next frame boundary,
-or from a timer while emulation is paused or no game is loaded. Keep them short, do not call
-<code>emu.frameadvance()</code> in them, and use the main script loop for per-frame work. An error in a
+<p>When the user operates a widget, the callback runs at once on the GUI thread, as soon as the
+emulator thread has finished its current frame, with the emulator lock held. Widget access inside it is
+therefore direct, and emulator state (memory, registers, save states) can be used as in
+<code>emu.registerafter</code>. A signal raised by the script itself (for example
+<code>h:call("click")</code> or a property write that emits <code>valueChanged</code>) is queued instead
+and delivered when the current ui call returns, at the latest at the next frame boundary.</p>
+<p>Callbacks cannot call <code>emu.frameadvance()</code>. This applies to every FCEUX callback, since
+only the main script runs as a coroutine that can yield; a callback that tries it raises an error and
+the script stops. Record what happened in a variable and let the main loop act on it. An error in a
 callback stops the script, as with other callbacks.</p>
+
+<h3 id="update">Periodic GUI thread function: <code>ui.registerupdate(fn)</code></h3>
+<p><code>fn</code> runs about every 20 ms on the GUI thread with the emulator lock held, like a signal
+callback without a triggering widget. Use it to refresh widgets from emulator state without paying a
+round trip per access, or to poll widget values. It returns the previously registered function;
+pass <code>nil</code> to clear. It keeps running after the main script has returned, until the script is
+stopped. Keep it short: the emulator thread waits while it runs.</p>
+<p><code>ui.onguithread()</code> returns whether the calling code is on the GUI thread, which is the case
+inside signal callbacks, inside the update function and before the script's first
+<code>emu.frameadvance()</code>.</p>
 
 <h2 id="methods">Calling widget methods</h2>
 <p><code>h:call(name, ...)</code> reaches every slot and <code>Q_INVOKABLE</code> method of the widget:
@@ -131,15 +148,23 @@ Plain C++ methods are not reachable this way, so these are added for the common 
 
 <h2 id="lifecycle">Threads and lifecycle</h2>
 <ul>
-	<li>Widgets belong to the GUI thread. Every <code>ui</code> call from the script waits for the GUI
-	thread to perform it, so property reads return the current state. The emulator lock is released while
-	waiting; this is the same mechanism that keeps the GUI responsive during long scripts.</li>
+	<li>Widgets belong to the GUI thread. A <code>ui</code> call made on the GUI thread (signal callbacks,
+	the update function, the script before its first <code>emu.frameadvance()</code>) runs directly. A call
+	from the main loop on the emulator thread waits for the GUI thread to perform it; the emulator lock is
+	released while waiting, the same mechanism that keeps the GUI responsive during long scripts. Either
+	way, property reads return the current state. A few calls per frame from the main loop are cheap;
+	for heavy widget traffic use <code>ui.registerupdate</code>.</li>
+	<li><code>ui</code> functions cannot be used inside a memory hook callback
+	(<code>memory.registerread/write/exec</code>), which runs in the middle of a CPU instruction. Such a
+	call raises an error and stops the script.</li>
 	<li>Script windows are children of the main window unless the GUI option for separate taskbar entries
 	is set. Closing one with its title bar button hides it.</li>
 	<li>All windows created by a script are destroyed when the script stops, errors out or is restarted.
-	A script may return after creating a dialog; its callbacks keep running until it is stopped.</li>
-	<li><code>gui.popup</code>, <code>input.popup</code>, <code>input.openfilepopup</code> and
-	<code>input.savefilepopup</code> show native Qt dialogs in this build.</li>
+	A script may return after creating a dialog; its callbacks and update function keep running until it
+	is stopped.</li>
+	<li><code>h:exec()</code>, <code>gui.popup</code>, <code>input.popup</code>,
+	<code>input.openfilepopup</code> and <code>input.savefilepopup</code> show native Qt dialogs. Called
+	from a GUI thread callback they pause emulation while the dialog is open.</li>
 </ul>
 
 <h2 id="example">Example</h2>

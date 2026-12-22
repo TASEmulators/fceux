@@ -103,8 +103,11 @@ def run(fceux, root):
 
         client.call("rom.load", {"path": str(rom)})
         client.call("emu.setExecution", {"mode": "realtime", "paused": False})
-        wait_for(result, ["FRAME_OK", "CLICK 2 apply", "VALUE 9", "HIDDEN", "DONE 2 9 false"], 30, process)
-        print("PASS: emulator-thread widget access and frame-boundary callbacks", flush=True)
+        wait_for(result, ["FRAME_OK", "CLICK 2 apply", "VALUE 9", "MEMHOOK_BLOCKED true",
+                          "UPDATE_THREAD true", "UPDATES_RAN", "ASYNC_CLICK_THREAD true", "CLICK 3 apply",
+                          "HIDDEN", "DONE 3 9 false", "FRAMEADVANCE_BLOCKED true"], 30, process)
+        print("PASS: emulator-thread widget access, GUI-thread update and synchronous callbacks", flush=True)
+        print("PASS: illegal operations (frameadvance in callback, ui in memory hook) are rejected", flush=True)
 
         # A callback error must stop the script (reported on stderr) and leave FCEUX running.
         deadline = time.monotonic() + 20

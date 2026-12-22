@@ -854,6 +854,7 @@ public:
 		roots.clear();
 		entries.clear();
 		idOf.clear();
+		updateRegistered.store(false);
 		timer->stop();
 	}
 
@@ -882,7 +883,7 @@ public:
 				++e;
 			}
 		}
-		if (roots.empty())
+		if (roots.empty() && !updateRegistered.load())
 		{
 			timer->stop();
 		}
@@ -920,10 +921,28 @@ public:
 
 	void pollEvents(void)
 	{
-		if (pending.load() > 0)
+		if (pending.load() > 0 || updateRegistered.load())
 		{
 			FCEU_WRAPPER_SCOPED_LOCK();
-			FCEU_LuaUiDispatchEvents();
+			FCEU_LuaUiGuiTick();
+		}
+	}
+
+	// Called on the GUI thread right after a signal was queued. Runs the
+	// callback now unless Lua is busy, in which case the timer or the next
+	// frame boundary delivers it.
+	void dispatchNow(void)
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+		FCEU_LuaUiDispatchEvents();
+	}
+
+	void setUpdateRegistered(bool enabled)
+	{
+		updateRegistered.store(enabled);
+		if (enabled && !timer->isActive())
+		{
+			QMetaObject::invokeMethod(timer, [this]() { timer->start(); }, Qt::QueuedConnection);
 		}
 	}
 
@@ -936,6 +955,7 @@ public:
 	std::deque<Event> events;
 	std::atomic<int> pending{0};
 	std::atomic<unsigned> generation{1};
+	std::atomic<bool> updateRegistered{false};
 	QTimer *timer = nullptr;
 };
 
@@ -983,6 +1003,11 @@ void SignalRelay::deliver(const Conn &c, void **args)
 		}
 	}
 	mgr->pushEvent(std::move(ev), generation);
+
+	if (Manager::onGuiThread())
+	{
+		mgr->dispatchNow();
+	}
 }
 
 //----------------------------------------------------
@@ -2096,6 +2121,14 @@ void destroyAll(void)
 bool hasPendingEvents(void)
 {
 	return mgr != nullptr && mgr->pending.load() > 0;
+}
+
+void setUpdateRegistered(bool enabled)
+{
+	if (mgr != nullptr)
+	{
+		mgr->setUpdateRegistered(enabled);
+	}
 }
 
 std::vector<Event> takeEvents(void)

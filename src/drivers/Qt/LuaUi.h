@@ -109,6 +109,10 @@ namespace LuaUi
 	bool hasPendingEvents(void);
 	std::vector<Event> takeEvents(void);
 
+	// Keeps the GUI timer running so the script's ui.registerupdate function
+	// is called even when no window exists.
+	void setUpdateRegistered(bool enabled);
+
 	// Blocking message box. type: ok|yesno|yesnocancel|okcancel|abortretryignore,
 	// icon: message|question|warning|error. Returns the button name pressed.
 	std::string messageBox(const std::string &text, const std::string &type, const std::string &icon);

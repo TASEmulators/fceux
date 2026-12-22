@@ -335,6 +335,9 @@ static std::atomic<bool> luaYieldingToGui(false); // the GUI is running inside t
 // number of registered memory functions (1 per hooked byte)
 static unsigned int numMemHooks;
 
+// > 0 while a memory hook callback runs (mid-instruction on the emulator thread).
+static int luaMemHookDepth = 0;
+
 // Look in fceu.h for macros named like JOY_UP to determine the order.
 static const char *button_mappings[] = {
 	"A", "B", "select", "start", "up", "down", "left", "right"
@@ -552,6 +555,17 @@ static int emu_softreset(lua_State *L) {
 //  when we break out.
 static int emu_frameadvance(lua_State *L) {
 	// We're going to sleep for a frame-advance. Take notes.
+
+	// Callbacks run on the main state through lua_pcall and cannot yield; only
+	// the script's own coroutine can.
+	if (lua_pushthread(L))
+	{
+		lua_pop(L, 1);
+		return luaL_error(L, "emu.frameadvance() cannot be called from a callback "
+			"(ui signal, ui.registerupdate, gui.register, emu.registerbefore/after or a memory hook). "
+			"Record what happened in a variable and act on it from the main script loop.");
+	}
+	lua_pop(L, 1);
 
 	if (frameAdvanceWaiting)
 		return luaL_error(L, "can't call emu.frameadvance() from here");
@@ -2331,7 +2345,9 @@ static void CallRegisteredLuaMemHook_LuaMatch(unsigned int address, int size, un
 						lua_pushinteger(L, address);
 						lua_pushinteger(L, size);
 						lua_pushinteger(L, value);
+						luaMemHookDepth++;
 						int errorcode = lua_pcall(L, 3, 0, 0);
+						luaMemHookDepth--;
 						luaRunning /*info.running*/ = wasRunning;
 						//RefreshScriptSpeedStatus();
 						if (errorcode)
@@ -7361,6 +7377,7 @@ bool FCEU_LuaDbgSetValue(const LuaDbgVar &var, const std::string &expr, std::str
 #ifdef __QT_DRIVER__
 static const char *luaUiHandleMeta = "FCEU.UiHandle";
 static const char *luaUiMethodsKey = "FCEU.UiMethods";
+static const char *luaUiUpdateKey = "FCEU.UiUpdate";
 
 // Marks the script busy so a Stop request is deferred (FCEU_LuaStop asks the
 // script to unwind itself instead) and, off the GUI thread, releases the
@@ -7515,6 +7532,18 @@ static int luaUiHandleId(lua_State *Ls, int idx)
 	return id;
 }
 
+// A ui call releases the emulator lock while it waits for the GUI thread,
+// which must not happen in the middle of a CPU instruction.
+static void luaUiCheckContext(lua_State *Ls)
+{
+	if (luaMemHookDepth > 0)
+	{
+		luaL_error(Ls, "ui functions cannot be called from a memory hook callback "
+			"(memory.registerread/write/exec); record the value and touch widgets from the main loop, "
+			"a ui signal callback or ui.registerupdate");
+	}
+}
+
 static int luaUiCheckHandle(lua_State *Ls, int idx)
 {
 	const int id = luaUiHandleId(Ls, idx);
@@ -7522,6 +7551,7 @@ static int luaUiCheckHandle(lua_State *Ls, int idx)
 	{
 		luaL_typerror(Ls, idx, "ui widget");
 	}
+	luaUiCheckContext(Ls);
 	return id;
 }
 
@@ -7643,6 +7673,7 @@ static std::string luaUiConnectPending(int rootId, std::vector<LuaUiPendingConne
 static int ui_dialog(lua_State *Ls)
 {
 	luaUiRequireAvailable(Ls);
+	luaUiCheckContext(Ls);
 	luaL_checktype(Ls, 1, LUA_TTABLE);
 
 	int rootId = 0;
@@ -7690,6 +7721,7 @@ static int ui_dialog(lua_State *Ls)
 static int ui_load(lua_State *Ls)
 {
 	luaUiRequireAvailable(Ls);
+	luaUiCheckContext(Ls);
 	const char *path = luaL_checkstring(Ls, 1);
 
 	int rootId = 0;
@@ -7727,6 +7759,32 @@ static int ui_closeall(lua_State *Ls)
 {
 	LuaUi::destroyAll();
 	return 0;
+}
+
+// ui.onguithread() -> boolean
+static int ui_onguithread(lua_State *Ls)
+{
+	lua_pushboolean(Ls, LuaUi::onGuiThread());
+	return 1;
+}
+
+// ui.registerupdate(fn) -> previous fn
+//
+// fn runs periodically on the GUI thread with the emulator lock held, so widget
+// access inside it is direct. Pass nil to clear.
+static int ui_registerupdate(lua_State *Ls)
+{
+	if (!lua_isnil(Ls, 1))
+	{
+		luaL_checktype(Ls, 1, LUA_TFUNCTION);
+	}
+	const bool enable = lua_isfunction(Ls, 1);
+	lua_settop(Ls, 1);
+	lua_getfield(Ls, LUA_REGISTRYINDEX, luaUiUpdateKey); // previous
+	lua_insert(Ls, 1);                                    // previous, new
+	lua_setfield(Ls, LUA_REGISTRYINDEX, luaUiUpdateKey);  // previous
+	LuaUi::setUpdateRegistered(enable);
+	return 1;
 }
 
 // widget:get(property) -> value
@@ -7962,6 +8020,7 @@ static int ui_widget_valid(lua_State *Ls)
 	bool valid = false;
 	if (id > 0)
 	{
+		luaUiCheckContext(Ls);
 		LuaUiGuiCall call;
 		luaUiGuiCallBegin(call);
 		valid = LuaUi::isValid(id);
@@ -8022,6 +8081,7 @@ static int ui_widget_index(lua_State *Ls)
 		lua_pushnil(Ls);
 		return 1;
 	}
+	luaUiCheckContext(Ls);
 
 	int childId = 0;
 	bool haveProp = false;
@@ -8069,6 +8129,8 @@ static const struct luaL_reg uilib[] = {
 	{"load", ui_load},
 	{"available", ui_available},
 	{"closeall", ui_closeall},
+	{"onguithread", ui_onguithread},
+	{"registerupdate", ui_registerupdate},
 	{NULL, NULL}
 };
 
@@ -8112,40 +8174,81 @@ static void luaUiRegister(lua_State *Ls)
 	lua_pop(Ls, 1);
 }
 
-// Runs queued widget signal callbacks: fn(widget, signalArgs...).
+// True while a ui callback or ui.registerupdate function runs, so a signal it
+// raises is queued rather than dispatched inside it.
+static bool luaUiDispatching = false;
+
+// Runs queued widget signal callbacks: fn(widget, signalArgs...). Callbacks
+// that raise further signals get those delivered in the same pass, up to a
+// bounded number of rounds.
 static void luaUiDispatchEvents(void)
 {
-	if (L == nullptr || !LuaUi::hasPendingEvents())
+	if (L == nullptr || luaUiDispatching)
 	{
 		return;
 	}
-	std::vector<LuaUi::Event> events = LuaUi::takeEvents();
+	luaUiDispatching = true;
 
-	for (const LuaUi::Event &ev : events)
+	for (int round = 0; round < 8 && L != nullptr && LuaUi::hasPendingEvents(); round++)
 	{
-		if (L == nullptr)
+		std::vector<LuaUi::Event> events = LuaUi::takeEvents();
+
+		for (const LuaUi::Event &ev : events)
 		{
-			break;
+			if (L == nullptr)
+			{
+				break;
+			}
+			lua_settop(L, 0);
+			lua_rawgeti(L, LUA_REGISTRYINDEX, ev.callbackRef);
+			if (!lua_isfunction(L, -1))
+			{
+				lua_pop(L, 1);
+				continue;
+			}
+			luaUiPushHandle(L, ev.widgetId);
+			for (const LuaUi::Value &arg : ev.args)
+			{
+				luaUiPushValue(L, arg);
+			}
+			luaSliceStart = std::chrono::steady_clock::now();
+			const int rc = lua_pcall(L, 1 + static_cast<int>(ev.args.size()), 0, 0);
+			if (rc != 0)
+			{
+				HandleCallbackError(L, true);
+				break;
+			}
 		}
+	}
+	if (L != nullptr)
+	{
 		lua_settop(L, 0);
-		lua_rawgeti(L, LUA_REGISTRYINDEX, ev.callbackRef);
-		if (!lua_isfunction(L, -1))
-		{
-			lua_pop(L, 1);
-			continue;
-		}
-		luaUiPushHandle(L, ev.widgetId);
-		for (const LuaUi::Value &arg : ev.args)
-		{
-			luaUiPushValue(L, arg);
-		}
-		luaSliceStart = std::chrono::steady_clock::now();
-		const int rc = lua_pcall(L, 1 + static_cast<int>(ev.args.size()), 0, 0);
-		if (rc != 0)
-		{
-			HandleCallbackError(L, true);
-			break;
-		}
+	}
+	luaUiDispatching = false;
+}
+
+static bool luaUiCanRunCallbacks(void)
+{
+	return L != nullptr && !luaYieldingToGui && !luaDbgPaused && luaCallbackErrorCounter == 0 && !luaUiDispatching;
+}
+
+// Runs the ui.registerupdate function. GUI thread, emulator lock held.
+static void luaUiRunUpdate(void)
+{
+	lua_settop(L, 0);
+	lua_getfield(L, LUA_REGISTRYINDEX, luaUiUpdateKey);
+	if (!lua_isfunction(L, -1))
+	{
+		lua_pop(L, 1);
+		return;
+	}
+	luaUiDispatching = true;
+	luaSliceStart = std::chrono::steady_clock::now();
+	const int rc = lua_pcall(L, 0, 0, 0);
+	luaUiDispatching = false;
+	if (rc != 0)
+	{
+		HandleCallbackError(L, true);
 	}
 	if (L != nullptr)
 	{
@@ -8157,11 +8260,25 @@ static void luaUiDispatchEvents(void)
 void FCEU_LuaUiDispatchEvents(void)
 {
 #ifdef __QT_DRIVER__
-	if (L == nullptr || luaYieldingToGui || luaDbgPaused || luaCallbackErrorCounter > 0)
+	if (luaUiCanRunCallbacks())
+	{
+		luaUiDispatchEvents();
+	}
+#endif
+}
+
+void FCEU_LuaUiGuiTick(void)
+{
+#ifdef __QT_DRIVER__
+	if (!LuaUi::onGuiThread() || !luaUiCanRunCallbacks())
 	{
 		return;
 	}
 	luaUiDispatchEvents();
+	if (luaUiCanRunCallbacks())
+	{
+		luaUiRunUpdate();
+	}
 #endif
 }
 

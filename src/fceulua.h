@@ -81,6 +81,9 @@ void FCEU_LuaUpdatePalette();
 // Runs Lua callbacks for widget signals queued by the Qt ui library. Call with
 // the emulator lock held; does nothing while the script is busy elsewhere.
 void FCEU_LuaUiDispatchEvents(void);
+// GUI thread timer tick: dispatches queued events and runs the function
+// registered with ui.registerupdate. Call with the emulator lock held.
+void FCEU_LuaUiGuiTick(void);
 
 struct lua_State* FCEU_GetLuaState();
 char* FCEU_GetLuaScriptName();

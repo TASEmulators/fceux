@@ -64,10 +64,7 @@ local function setup()
 			{ stretch = 1 },
 			-- Named like a handle method on purpose: reachable through :widget().
 			{ class = "button", name = "close", text = "Close" },
-			{ class = "button", name = "boom", text = "Boom", visible = false,
-				on = { clicked = function()
-					error("intentional error from lua_ui_test.lua (callback error handling check)")
-				end } },
+			{ class = "button", name = "boom", text = "Boom", visible = false },
 		},
 	}
 
@@ -136,13 +133,25 @@ log("SETUP_OK")
 dlg.apply:call("click")
 dlg.speed.value = 5
 
+-- GUI thread periodic function: widget access here is direct.
+local updates = 0
+ui.registerupdate(function()
+	updates = updates + 1
+	if updates == 1 then
+		log("UPDATE_THREAD", tostring(ui.onguithread()))
+	end
+	dlg.status.toolTip = "updates " .. updates
+end)
+
 local frame = 0
+local memHookChecked = false
 while true do
 	emu.frameadvance()
 	frame = frame + 1
 	if frame == 1 then
 		-- Now on the emulator thread with the emulator lock held.
 		local ok2, err2 = pcall(function()
+			check(ui.onguithread() == false, "main loop runs on the emulator thread")
 			dlg.status.text = "frame " .. frame
 			check(dlg.status.text == "frame 1", "emulator thread set/get")
 			dlg.apply:call("click")
@@ -153,13 +162,42 @@ while true do
 		else
 			log("FRAME_FAIL", err2)
 		end
+	elseif frame == 10 then
+		-- The ui library may not be used from a memory hook.
+		memory.registerexec(0x8000, function()
+			local ok3, err3 = pcall(function() return dlg.status.text end)
+			if not memHookChecked then
+				memHookChecked = true
+				log("MEMHOOK_BLOCKED", tostring(not ok3 and tostring(err3):find("memory hook", 1, true) ~= nil))
+			end
+		end)
+	elseif frame == 20 then
+		memory.registerexec(0x8000, nil)
+		check(updates > 0, "registerupdate ran")
+		log("UPDATES_RAN")
+		-- animateClick emits clicked from a Qt timer, so the callback is
+		-- delivered synchronously on the GUI thread instead of being queued.
+		dlg.apply:on("clicked", function()
+			log("ASYNC_CLICK_THREAD", tostring(ui.onguithread()))
+		end)
+		dlg.apply:call("animateClick")
 	elseif frame == 30 then
 		dlg:widget("close"):call("click")
 	elseif frame == 60 then
 		designer:destroy()
 		log("DONE", clicks, lastValue, tostring(designer:valid()))
+	elseif frame == 70 then
+		-- emu.frameadvance in a callback must fail with a clear message.
+		dlg.boom:on("clicked", function()
+			local ok4, err4 = pcall(emu.frameadvance)
+			log("FRAMEADVANCE_BLOCKED", tostring(not ok4 and tostring(err4):find("cannot be called from a callback", 1, true) ~= nil))
+		end)
+		dlg.boom:call("click")
 	elseif frame == 90 then
 		-- An error in a signal callback stops the script and closes its dialogs.
+		dlg.boom:on("clicked", function()
+			error("intentional error from lua_ui_test.lua (callback error handling check)")
+		end)
 		dlg.boom:call("click")
 	end
 end

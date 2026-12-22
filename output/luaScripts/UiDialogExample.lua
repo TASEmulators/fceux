@@ -92,20 +92,27 @@ dlg.regs:call("resizeColumnsToContents")
 dlg:call("resize", 420, 320)
 dlg:show()
 
+-- Runs about every 20 ms on the GUI thread with the emulator lock held, so
+-- widget access here is direct. Use it for display refresh instead of the
+-- main loop, which pays a GUI round trip per widget access.
+local ticks = 0
+ui.registerupdate(function()
+	ticks = ticks + 1
+	dlg.current.text = tostring(memory.readbyte(watchAddr))
+	dlg.frameBar.value = emu.framecount() % 60
+	if ticks % 10 == 0 then
+		for i, name in ipairs(regNames) do
+			dlg.regs:call("setItem", i - 1, 1, string.format("%X", memory.getregister(name)))
+		end
+	end
+end)
+
+-- The main loop still owns anything that must happen on a specific frame.
+-- Callbacks cannot call emu.frameadvance(); they set state and the loop acts.
 while true do
 	emu.frameadvance()
 
 	if dlg.freeze.checked then
 		memory.writebyte(watchAddr, dlg.newValue.value)
-	end
-
-	-- Property traffic each frame is fine for a handful of widgets.
-	dlg.current.text = tostring(memory.readbyte(watchAddr))
-	dlg.frameBar.value = emu.framecount() % 60
-
-	if emu.framecount() % 30 == 0 then
-		for i, name in ipairs(regNames) do
-			dlg.regs:call("setItem", i - 1, 1, string.format("%X", memory.getregister(name)))
-		end
 	end
 end
