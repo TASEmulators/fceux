@@ -53,7 +53,6 @@ endif()
 
 option(FCEU_PROFILER_ENABLE "Enable the built-in FCEU performance profiler (near-zero cost while not capturing)" ON)
 option(FCEU_TEST_SERVER "Enable the opt-in Qt GUI test server" OFF)
-set(FCEUX_TEST_ROM_DIR "" CACHE PATH "Directory containing external FCEUX test ROMs")
 
 if (FCEU_TEST_SERVER)
 	if (PUBLIC_RELEASE)
@@ -935,67 +934,7 @@ if (FCEU_TEST_SERVER)
 		FCEUX_BUILD_COMPILER="${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}"
 	)
 	if (BUILD_TESTING)
-		find_package(Python3 REQUIRED COMPONENTS Interpreter)
-		add_test(
-			NAME presentation_analyzer
-			COMMAND ${Python3_EXECUTABLE} -m unittest discover
-				-s ${CMAKE_SOURCE_DIR}/tests/gui -p test_presentation.py
-		)
-		option(FCEUX_PRESENTATION_TEST "Register the visible desktop presentation matrix (uses the user's most recent ROM)" OFF)
-		if (FCEUX_PRESENTATION_TEST)
-			if (NOT FCEU_PROFILER_ENABLE)
-				message(FATAL_ERROR "FCEUX_PRESENTATION_TEST requires FCEU_PROFILER_ENABLE")
-			endif()
-			add_test(
-				NAME gui_frame_presentation
-				COMMAND ${Python3_EXECUTABLE}
-					${CMAKE_SOURCE_DIR}/tests/gui/run_presentation.py
-					--fceux $<TARGET_FILE:${APP_NAME}>
-					--build-config $<CONFIG>
-			)
-			set_tests_properties(gui_frame_presentation PROPERTIES
-				TIMEOUT 3600 RUN_SERIAL TRUE LABELS "desktop;presentation"
-			)
-		endif()
-		add_test(
-			NAME gui_blargg_instr_test_v5
-			COMMAND ${Python3_EXECUTABLE}
-				${CMAKE_SOURCE_DIR}/tests/gui/run_scenario.py
-				--fceux $<TARGET_FILE:${APP_NAME}>
-				--scenario ${CMAKE_SOURCE_DIR}/tests/gui/scenarios/instr_test_v5.json
-		)
-		set(_fceux_gui_test_environment "QT_QPA_PLATFORM=offscreen")
-		if (FCEUX_TEST_ROM_DIR)
-			list(APPEND _fceux_gui_test_environment "FCEUX_TEST_ROM_DIR=${FCEUX_TEST_ROM_DIR}")
-		endif()
-		set_tests_properties(gui_blargg_instr_test_v5 PROPERTIES
-			SKIP_RETURN_CODE 77
-			TIMEOUT 300
-			ENVIRONMENT "${_fceux_gui_test_environment}"
-		)
-		add_test(
-			NAME gui_blargg_rom_suite
-			COMMAND ${Python3_EXECUTABLE}
-				${CMAKE_SOURCE_DIR}/tests/gui/run_rom_suite.py
-				--fceux $<TARGET_FILE:${APP_NAME}>
-				--manifest ${CMAKE_SOURCE_DIR}/tests/gui/rom_suite.json
-		)
-		set_tests_properties(gui_blargg_rom_suite PROPERTIES
-			SKIP_RETURN_CODE 77
-			TIMEOUT 1800
-			ENVIRONMENT "${_fceux_gui_test_environment}"
-		)
-		add_test(
-			NAME gui_lua_ui
-			COMMAND ${Python3_EXECUTABLE}
-				${CMAKE_SOURCE_DIR}/tests/gui/test_lua_ui.py
-				--fceux $<TARGET_FILE:${APP_NAME}>
-		)
-		set_tests_properties(gui_lua_ui PROPERTIES
-			SKIP_RETURN_CODE 77
-			TIMEOUT 300
-			ENVIRONMENT "${_fceux_gui_test_environment}"
-		)
+		include(${CMAKE_SOURCE_DIR}/tests/gui/GuiTests.cmake)
 	endif()
 endif()
 
