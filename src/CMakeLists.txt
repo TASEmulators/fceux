@@ -984,15 +984,29 @@ if (Python3_Interpreter_FOUND)
 	else()
 		set(_fceux_python_override "")
 	endif()
-	add_custom_target(qt_guide ALL
+	# Python discovery in BuildQtGuide.cmake is slow on Windows, so only run it when a guide input changes.
+	file(GLOB_RECURSE _fceux_qt_guide_sources CONFIGURE_DEPENDS
+		${CMAKE_SOURCE_DIR}/documentation/qt-guide/*)
+	set(_fceux_qt_guide_stamp ${CMAKE_CURRENT_BINARY_DIR}/qt_guide.stamp)
+	add_custom_command(
+		OUTPUT ${_fceux_qt_guide_stamp}
 		COMMAND ${CMAKE_COMMAND}
 			"-DFCEUX_PYTHON3_EXECUTABLE=${_fceux_python_override}"
 			"-DPython3_ROOT_DIR=${Python3_ROOT_DIR}"
 			"-DFCEUX_QT_GUIDE_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
 			"-DFCEUX_QT_GUIDE_OUTPUT_DIR=${FCEUX_QT_GUIDE_DIR}"
 			-P "${CMAKE_SOURCE_DIR}/scripts/BuildQtGuide.cmake"
+		COMMAND ${CMAKE_COMMAND} -E touch ${_fceux_qt_guide_stamp}
+		DEPENDS
+			${_fceux_qt_guide_sources}
+			${CMAKE_SOURCE_DIR}/scripts/build_qt_guide.py
+			${CMAKE_SOURCE_DIR}/scripts/BuildQtGuide.cmake
+			${CMAKE_SOURCE_DIR}/src/version.h
+			${CMAKE_SOURCE_DIR}/src/drivers/Qt/config.cpp
+			${CMAKE_SOURCE_DIR}/fceux1.png
 		COMMENT "Building Qt GUI guide"
 		VERBATIM)
+	add_custom_target(qt_guide ALL DEPENDS ${_fceux_qt_guide_stamp})
 else()
 	message(STATUS "Python 3 not found, installing the pre-built Qt GUI guide from web/qt-guide")
 	set(FCEUX_QT_GUIDE_DIR ${CMAKE_SOURCE_DIR}/web/qt-guide)

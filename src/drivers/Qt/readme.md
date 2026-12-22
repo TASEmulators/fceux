@@ -16,7 +16,9 @@ repository. `--check` verifies they are current. The guide is published at
 **Help > Documentation > Local**. The hotkey reference is generated from the
 defaults in `src/drivers/Qt/config.cpp`. Builds with Python 3 write a
 version-stamped copy to `qt-guide` in the build directory and install that copy;
-the guide build rediscovers Python on each build, preferring PATH. An explicit
+the guide build rediscovers Python whenever the guide is rebuilt, preferring PATH.
+The guide is rebuilt only when its sources, `src/version.h` or the hotkey defaults
+change. An explicit
 `Python3_EXECUTABLE` CMake cache setting takes precedence. If Python is removed
 after configuration, install it again or reconfigure to use the committed pages.
 Other builds install the committed pages. Neither needs a manual edit at release
