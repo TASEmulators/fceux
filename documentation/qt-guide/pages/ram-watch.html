@@ -1,0 +1,141 @@
+<p>RAM Watch shows the values of selected memory addresses while the game runs. Each entry, called a watch,
+has an address, a size, a signed or unsigned type and a note. Separators can be inserted to group watches. Watch
+lists can be saved to and loaded from <code>.wch</code> files.</p>
+
+<h2 id="opening">Opening the window</h2>
+<p>Choose <strong>Tools &gt; RAM Watch...</strong>. The <strong>Watch</strong> button of
+<a href="ram-search.html">RAM Search</a> also adds an address and opens this window. RAM Watch is not available
+while RetroAchievements hardcore mode is active. The watch list is shared: every RAM Watch window shows the same
+list, and it remains in memory after the window is closed until FCEUX exits. Window position and size are saved,
+and the window can be part of a <a href="window-layouts.html">window layout</a>.</p>
+
+<h2 id="watch-list">Watch list</h2>
+<p>The list is refreshed ten times per second and has these columns:</p>
+<table>
+	<thead>
+		<tr><th>Column</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Address</strong></td><td>The address, or a range such as <code>$0050-$0051</code> for
+		multi-byte watches.</td></tr>
+		<tr><td><strong>Value Dec</strong></td><td>The value in decimal, signed or unsigned depending on the watch
+		type.</td></tr>
+		<tr><td><strong>Value Hex</strong></td><td>The value in hexadecimal.</td></tr>
+		<tr><td><strong>Notes</strong></td><td>The note entered for the watch.</td></tr>
+	</tbody>
+</table>
+<p>A separator is shown as a line of dashes across all columns with its note in it, for example
+<code>--- Player ---------</code>.</p>
+<div class="note">Multi-byte watches read the byte at the lowest address as the most significant byte. Most NES
+games store 16-bit values with the low byte first, so such a value appears byte-swapped; use two 1-byte watches
+in that case.</div>
+
+<h2 id="buttons">Buttons</h2>
+<p>The <strong>Watches</strong> group contains the following buttons. All except <strong>New</strong> and
+<strong>Separator</strong> act on the selected row and are disabled while no row is selected.</p>
+<table>
+	<thead>
+		<tr><th>Control</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Up</strong></td><td>Moves the selected row up.</td></tr>
+		<tr><td><strong>Down</strong></td><td>Moves the selected row down.</td></tr>
+		<tr><td><strong>Edit</strong></td><td>Opens the selected watch or separator for editing.</td></tr>
+		<tr><td><strong>Remove</strong></td><td>Removes the selected row.</td></tr>
+		<tr><td><strong>New</strong></td><td>Adds a new watch.</td></tr>
+		<tr><td><strong>Duplicate</strong></td><td>Opens the edit dialog with the values of the selected row and
+		adds the result as a new entry.</td></tr>
+		<tr><td><strong>Separator</strong></td><td>Adds a separator. Enter its label in the <strong>Notes</strong>
+		field.</td></tr>
+		<tr><td><strong>Add Cheat</strong></td><td>Adds a Substitute/Freeze cheat that keeps the first byte of the
+		selected watch at its current value. The note becomes the cheat name. See <a href="cheats.html">Cheats</a>.</td></tr>
+	</tbody>
+</table>
+
+<h2 id="edit-dialog">Watch edit dialog</h2>
+<p>The dialog is titled <strong>Add Watch</strong>, <strong>Edit Watch</strong>, <strong>Add Separator</strong> or
+<strong>Edit Separator</strong> depending on the action.</p>
+<table>
+	<thead>
+		<tr><th>Control</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Address</strong></td><td>CPU address, up to four hexadecimal digits. Disabled for
+		separators.</td></tr>
+		<tr><td><strong>Notes</strong></td><td>Free text describing the watch, or the separator label.</td></tr>
+		<tr><td><strong>Data Type</strong></td><td><strong>Signed</strong> or <strong>Unsigned</strong>. Affects the
+		<strong>Value Dec</strong> column. New watches default to Signed.</td></tr>
+		<tr><td><strong>Data Size</strong></td><td><strong>1 Byte</strong>, <strong>2 Bytes</strong> or
+		<strong>4 Bytes</strong>.</td></tr>
+		<tr><td><strong>OK</strong> / <strong>Cancel</strong></td><td>Apply or discard the changes.
+		<kbd>Enter</kbd> triggers OK.</td></tr>
+	</tbody>
+</table>
+
+<h2 id="menus">Menus</h2>
+<h3 id="file-menu">File</h3>
+<table>
+	<thead>
+		<tr><th>Command</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>New List</strong> (<kbd>Ctrl+N</kbd>)</td><td>Clears the watch list without asking.</td></tr>
+		<tr><td><strong>Open</strong> (<kbd>Ctrl+O</kbd>)</td><td>Replaces the list with the contents of a
+		<code>.wch</code> file.</td></tr>
+		<tr><td><strong>Save</strong> (<kbd>Ctrl+S</kbd>)</td><td>Saves to the file last opened or saved, or asks for a
+		file name.</td></tr>
+		<tr><td><strong>Save As</strong> (<kbd>Ctrl+Shift+S</kbd>)</td><td>Saves to a new file.</td></tr>
+		<tr><td><strong>Append from File</strong></td><td>Adds the watches of a <code>.wch</code> file to the end of
+		the list.</td></tr>
+		<tr><td><strong>Close</strong> (<kbd>Ctrl+W</kbd>)</td><td>Closes the window.</td></tr>
+	</tbody>
+</table>
+<p>Save and Save As do nothing while the list is empty. The file dialogs start in the folder of the loaded ROM
+and suggest <code>&lt;rom name&gt;.wch</code>.</p>
+
+<h3 id="watch-menu">Watch</h3>
+<p>The commands have single-key shortcuts that work while the RAM Watch window has focus.</p>
+<table>
+	<thead>
+		<tr><th>Command</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>New Watch</strong> (<kbd>N</kbd>)</td><td>Same as <strong>New</strong>.</td></tr>
+		<tr><td><strong>Edit Watch</strong> (<kbd>E</kbd>)</td><td>Same as <strong>Edit</strong>.</td></tr>
+		<tr><td><strong>Remove Watch</strong> (<kbd>R</kbd>)</td><td>Same as <strong>Remove</strong>.</td></tr>
+		<tr><td><strong>Duplicate Watch</strong> (<kbd>A</kbd>)</td><td>Same as <strong>Duplicate</strong>.</td></tr>
+		<tr><td><strong>Add Separator</strong> (<kbd>S</kbd>)</td><td>Currently has no effect; use the
+		<strong>Separator</strong> button.</td></tr>
+		<tr><td><strong>Move Up</strong> (<kbd>U</kbd>)</td><td>Same as <strong>Up</strong>.</td></tr>
+		<tr><td><strong>Move Down</strong> (<kbd>D</kbd>)</td><td>Same as <strong>Down</strong>.</td></tr>
+	</tbody>
+</table>
+
+<h2 id="wch-format">Watch file format (.wch)</h2>
+<p>A watch file is plain text. FCEUX writes an empty line, a line with the number of entries, and one line per
+entry:</p>
+<pre>00000 0050  b  u  0  Player X position
+00001 FFFFFFFF  S  S  0  Enemies</pre>
+<p>The fields are separated by spaces:</p>
+<ol>
+	<li>A line number (ignored when loading).</li>
+	<li>The address in hexadecimal, optionally with a <code>0x</code> prefix.</li>
+	<li>The size: <code>b</code> (1 byte), <code>w</code> (2 bytes), <code>d</code> (4 bytes), or the digits
+	<code>1</code>, <code>2</code>, <code>4</code>. <code>S</code> marks a separator.</li>
+	<li>The type: <code>s</code> (signed) or <code>u</code> (unsigned). <code>h</code> and <code>b</code> are also
+	accepted and displayed as unsigned. Separators use <code>S</code>.</li>
+	<li>A number (ignored when loading).</li>
+	<li>The note, either the rest of the line or a text in double quotes. A backslash escapes the next character.</li>
+</ol>
+<p>Lines without an address are skipped, so the count line is ignored when loading. Text after an unescaped
+<code>#</code> is treated as a comment.</p>
+
+<h2 id="workflow">Typical use</h2>
+<ol>
+	<li>Find addresses with <a href="ram-search.html">RAM Search</a> and press its <strong>Watch</strong> button, or
+	press <strong>New</strong> here and enter a known address.</li>
+	<li>Select each new watch, press <strong>Edit</strong> and replace the default note with a description.</li>
+	<li>Add separators to group related watches and arrange them with <strong>Up</strong> and
+	<strong>Down</strong>.</li>
+	<li>Save the list with <strong>File &gt; Save</strong> so that it can be opened again later.</li>
+</ol>

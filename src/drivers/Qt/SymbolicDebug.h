@@ -38,7 +38,7 @@ class SymbolEditWindow : public QDialog
 		void setSym( debugSymbol_t *symIn );
 
 	protected:
-		void closeEvent(QCloseEvent *event);
+		void closeEvent(QCloseEvent *event) override;
 
 		void updateArraySensitivity(void);
 		void setSymNameWithArray(int idx = 0);
@@ -70,11 +70,11 @@ class SymbolEditWindow : public QDialog
 
 	public slots:
 		void closeWindow(void);
-		int  exec(void);
+		int  exec(void) override;
 
 	private slots:
-		void isArrayStateChanged( int state );
-		void arrayCommentHeadOnlyChanged( int state );
+		void isArrayStateChanged( bool state );
+		void arrayCommentHeadOnlyChanged( bool state );
 
 };
 

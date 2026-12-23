@@ -558,7 +558,7 @@ SymbolEditWindow::SymbolEditWindow(QWidget *parent)
 	arraySizeLbl[0] = new QLabel( tr("Size: 0x") );
 	arraySize = new QLineEdit();
 	arraySize->setFont( font );
-	arraySize->setText( tr("01") );
+	arraySize->setText( QStringLiteral("01") );
 	arraySize->setAlignment(Qt::AlignCenter);
 	arraySize->setMaximumWidth( charWidth * 4 );
 	arraySize->setValidator( validator );
@@ -573,7 +573,7 @@ SymbolEditWindow::SymbolEditWindow(QWidget *parent)
 	arrayInitLbl = new QLabel( tr("Init: 0x") );
 	arrayInit = new QLineEdit();
 	arrayInit->setFont( font );
-	arrayInit->setText( tr("00") );
+	arrayInit->setText( QStringLiteral("00") );
 	arrayInit->setAlignment(Qt::AlignCenter);
 	arrayInit->setMaximumWidth( charWidth * 4 );
 	arrayInit->setValidator( validator );
@@ -641,8 +641,8 @@ SymbolEditWindow::SymbolEditWindow(QWidget *parent)
 
 	updateArraySensitivity();
 
-	connect( isArrayBox     , SIGNAL(stateChanged(int)), this, SLOT(isArrayStateChanged(int)) );
-	connect( commentHeadOnly, SIGNAL(stateChanged(int)), this, SLOT(arrayCommentHeadOnlyChanged(int)) );
+	connect( isArrayBox     , SIGNAL(toggled(bool)), this, SLOT(isArrayStateChanged(bool)) );
+	connect( commentHeadOnly, SIGNAL(toggled(bool)), this, SLOT(arrayCommentHeadOnlyChanged(bool)) );
 }
 //--------------------------------------------------------------
 SymbolEditWindow::~SymbolEditWindow(void)
@@ -693,12 +693,12 @@ void SymbolEditWindow::updateArraySensitivity(void)
 
 }
 //--------------------------------------------------------------
-void SymbolEditWindow::isArrayStateChanged( int state )
+void SymbolEditWindow::isArrayStateChanged( bool state )
 {
 	updateArraySensitivity();
 }
 //--------------------------------------------------------------
-void SymbolEditWindow::arrayCommentHeadOnlyChanged( int state )
+void SymbolEditWindow::arrayCommentHeadOnlyChanged( bool state )
 {
 	updateArraySensitivity();
 }
@@ -762,7 +762,7 @@ void SymbolEditWindow::setSym( debugSymbol_t *symIn )
 		commentEntry->clear();
 		deleteBox->setEnabled( false );
 
-		arrayInit->setText( tr("00") );
+		arrayInit->setText( QStringLiteral("00") );
 	}
 }
 //--------------------------------------------------------------
@@ -775,7 +775,7 @@ int SymbolEditWindow::exec(void)
 
 	if ( ret == QDialog::Accepted )
 	{
-		FCEU_WRAPPER_LOCK();
+		FCEU_WRAPPER_SCOPED_LOCK();
 		if ( isArrayBox->isChecked() )
 		{
 			size = atoi( arraySize->text().toLocal8Bit().constData() );
@@ -875,7 +875,6 @@ int SymbolEditWindow::exec(void)
 			}
 		}
 		debugSymbolTable.save(); // Save table to disk immediately after an add, edit, or delete
-		FCEU_WRAPPER_UNLOCK();
 	}
 	return ret;
 }

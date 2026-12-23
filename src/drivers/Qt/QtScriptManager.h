@@ -749,7 +749,7 @@ public:
 
 	static void logMessageQt(QtMsgType type, const QString &msg);
 
-	int  numScriptsLoaded(void){ return scriptList.size(); }
+	int  numScriptsLoaded(void);
 	void addScriptInstance(QtScriptInstance* script);
 	void removeScriptInstance(QtScriptInstance* script);
 private:
@@ -814,7 +814,7 @@ public:
 
 protected:
 	void resetLog();
-	void closeEvent(QCloseEvent *bar);
+	void closeEvent(QCloseEvent *bar) override;
 	void openJSKillMessageBox(void);
 	void clearPropertyTree();
 	void loadPropertyTree(QJSValue& val, JsPropertyItem* parentItem = nullptr);

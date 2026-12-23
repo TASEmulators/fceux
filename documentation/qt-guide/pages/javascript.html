@@ -1,0 +1,106 @@
+<p>FCEUX runs JavaScript (ECMAScript) scripts through Qt's JavaScript engine. Each JavaScript Control
+window runs its own script, so several can run at the same time. Look up functions and classes in the
+<a href="javascript-api.html">JavaScript API Reference</a>. For Lua, see
+<a href="lua-scripting.html">Lua Scripting</a>.</p>
+<div class="note">JavaScript support is available only in builds made with the Qt Qml module. Without it,
+the menu item does not exist.</div>
+
+<h2 id="opening">Opening the JavaScript Control window</h2>
+<p>Choose <strong>File &gt; Load JavaScript</strong>. Each use opens a new <strong>JavaScript
+Control</strong> window. JavaScript cannot be used in RetroAchievements hardcore mode. The last loaded
+file is stored in <code>SDL.LastLoadJs</code>.</p>
+
+<h2 id="window">JavaScript Control window</h2>
+<table>
+	<thead>
+		<tr><th>Control</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Script File:</strong></td><td>Path of the script file, pre-filled with the last loaded script.</td></tr>
+		<tr><td><strong>Browse</strong></td><td>Opens the <strong>Open JS Script</strong> file dialog with the filter <code>JS Scripts (*.js *.JS)</code>.</td></tr>
+		<tr><td><strong>Arguments:</strong></td><td>Arguments for the script, separated by spaces.</td></tr>
+		<tr><td><strong>Stop</strong></td><td>Stops the script.</td></tr>
+		<tr><td><strong>Start</strong> / <strong>Restart</strong></td><td>Runs the script, or restarts it if it is running.</td></tr>
+		<tr><td><strong>Output Console</strong> tab</td><td>Output of <code>gui.print</code>, <code>emu.print</code>, warnings and errors.</td></tr>
+		<tr><td><strong>Global Properties</strong> tab</td><td>A tree of the script's global objects with columns <strong>Name</strong>, <strong>Type</strong> and <strong>Value</strong>. It is refreshed five times per second while the script runs.</td></tr>
+		<tr><td><strong>Logging to:</strong></td><td>A link to the temporary log file that receives a copy of the console output. Click it to open the file.</td></tr>
+		<tr><td><strong>Close</strong></td><td>Closes the window and stops its script.</td></tr>
+	</tbody>
+</table>
+<p>The window size and position are remembered.</p>
+
+<h3 id="file-menu">File menu</h3>
+<ul>
+	<li><strong>Open Script</strong> (<kbd>Ctrl+O</kbd>): same as <strong>Browse</strong>.</li>
+	<li><strong>Save Log</strong>: copies the log to a file. The first time it asks for the file name.</li>
+	<li><strong>Save Log As</strong>: copies the log to a new file.</li>
+	<li><strong>Flush Log</strong>: writes buffered log output to disk.</li>
+	<li><strong>Close</strong> (<kbd>Ctrl+W</kbd>): closes the window.</li>
+</ul>
+<p>The temporary log file is created in the system temporary folder as
+<code>fceux_js_XXXXXX.log</code> and is deleted when the window closes. Use <strong>Save Log</strong> to
+keep it.</p>
+
+<h2 id="running">Running scripts</h2>
+<p><strong>Start</strong> does the following:</p>
+<ol>
+	<li>Clears the console, the log and the properties tree.</li>
+	<li>Creates a new JavaScript engine and evaluates the file.</li>
+	<li>Calls the global function <code>main(args)</code>. <code>args</code> is an array of the words in
+	the <strong>Arguments</strong> field. If no <code>main</code> function exists, the console shows
+	<code>No function exists: main</code>.</li>
+</ol>
+<p>After <code>main</code> returns, the script stays active and its registered callbacks keep running
+until you press <strong>Stop</strong> or close the window. <code>emu.exit()</code> requests that the
+entire application close. An uncaught exception prints <code>Uncaught exception at:</code> with the
+file, line and stack trace, and stops the script.</p>
+<p>The script monitor requests an interruption when <code>main</code> or a monitored callback runs
+for about a second. Keep the top-level code and callbacks short; use frame callbacks instead of busy
+loops.</p>
+
+<h3 id="console">Console messages</h3>
+<p>The standard <code>console</code> object is available. Its messages are prefixed with
+<code>Debug:</code>, <code>Info:</code>, <code>Warning:</code>, <code>Critical:</code> or
+<code>Fatal:</code>. Only warnings and more severe messages are shown, so <code>console.log</code> and
+<code>console.info</code> produce no output. Use <code>gui.print</code> or <code>emu.print</code> for
+normal output.</p>
+
+<h3 id="example">Example</h3>
+<pre>function main(args)
+{
+	gui.print("Arguments: " + args.join(", ") + "\n");
+
+	let lastFrame = -1;
+	emu.registerAfterFrame(function()
+	{
+		const frame = emu.frameCount();
+		if (frame !== lastFrame &amp;&amp; frame % 60 === 0)
+		{
+			gui.print("Frame " + frame + ": $0075 = " + memory.readByte(0x0075) + "\n");
+		}
+		lastFrame = frame;
+	});
+}
+</pre>
+
+<h2 id="api">API overview</h2>
+<p>The <a href="javascript-api.html">JavaScript API Reference</a> lists the available bindings,
+their signatures, return values and limitations.</p>
+<ul>
+	<li id="api-emu"><a href="javascript-api.html#emu"><code>emu</code></a>: emulator control and frame callbacks.</li>
+	<li id="api-memory"><a href="javascript-api.html#memory"><code>memory</code></a>: CPU memory, registers and memory hooks.</li>
+	<li id="api-rom"><a href="javascript-api.html#rom"><code>rom</code></a>: loaded ROM information and bytes.</li>
+	<li id="api-ppu"><a href="javascript-api.html#ppu"><code>ppu</code></a>: PPU memory.</li>
+	<li id="api-input"><a href="javascript-api.html#input"><code>input</code></a>: read the controller state.</li>
+	<li id="api-movie"><a href="javascript-api.html#movie"><code>movie</code></a>: input movie playback and recording.</li>
+	<li id="api-gui"><a href="javascript-api.html#gui"><code>gui</code></a>: windows and script output.</li>
+	<li id="api-module"><a href="javascript-api.html#module"><code>Module</code></a>: import ECMAScript modules.</li>
+</ul>
+
+<h3 id="classes">Classes</h3>
+<ul>
+	<li id="class-color"><a href="javascript-api.html#color"><code>Color</code></a>: RGB values and NES palette indices.</li>
+	<li id="class-joypad"><a href="javascript-api.html#joypad"><code>Joypad</code></a>: controller snapshots and input overrides.</li>
+	<li id="class-emustate"><a href="javascript-api.html#emustate"><code>EmuState</code></a>: save-state snapshots and files.</li>
+	<li id="class-file"><a href="javascript-api.html#file"><code>File</code></a>: read and write text and binary data.</li>
+</ul>

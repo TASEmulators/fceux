@@ -22,6 +22,11 @@
 #ifdef __FCEU_PROFILER_ENABLE__
 
 #include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include <string.h>
+#include <inttypes.h>
+#include <vector>
 
 #ifdef __QT_DRIVER__
 #include <QThread>
@@ -33,259 +38,68 @@
 
 namespace FCEU
 {
-static thread_local profileExecVector execList;
-static thread_local profilerFuncMap threadProfileMap;
+static thread_local profileMarkerBuffer execList;
+
+std::atomic<bool> profilerEnabledFlag{false};
 
 FILE *profilerManager::pLog = nullptr;
 
 static profilerManager  pMgr;
 
-//-------------------------------------------------------------------------
-//---- Function Profile Record
-//-------------------------------------------------------------------------
-funcProfileRecord::funcProfileRecord(const char *fileNameStringLiteral,
-				     const int   fileLineNumber,
-				     const char *funcNameStringLiteral,
-				     const char *commentStringLiteral)
+profileMarkerBuffer *threadBuffer(void){ return &execList; }
 
-	: fileLineNum(fileLineNumber), fileName(fileNameStringLiteral),
-	  funcName(funcNameStringLiteral), comment(commentStringLiteral)
-{
-	min.fromSeconds(9);
-	max.zero();
-	sum.zero();
-	numCalls = 0;
-	recursionCount = 0;
-
-	threadProfileMap.addRecord( fileNameStringLiteral, fileLineNumber,
-					funcNameStringLiteral, commentStringLiteral, this);
-}
-//-------------------------------------------------------------------------
-void funcProfileRecord::reset(void)
-{
-	min.fromSeconds(9);
-	max.zero();
-	sum.zero();
-	numCalls = 0;
-}
-//-------------------------------------------------------------------------
-double funcProfileRecord::average(void)
-{
-	double avg = 0.0;
-
-	if (numCalls)
-	{
-		avg = sum.toSeconds() / static_cast<double>(numCalls);
-	}
-	return avg;
-}
 //-------------------------------------------------------------------------
 //---- Profile Scoped Function Class
 //-------------------------------------------------------------------------
-profileFuncScoped::profileFuncScoped( funcProfileRecord *recordIn )
+static void pushSiteMarker(const profileSite *site, profileMarker::MarkerType type)
 {
-	rec = recordIn;
+	profileMarker marker;
 
-	if (rec)
+	marker.ts.readNew();
+	marker.fileLineNum = site->line;
+	marker.fileName = site->file;
+	marker.funcName = site->func;
+	marker.comment = site->comment;
+	marker.type = type;
+
+	execList.pushMarker(marker);
+}
+//-------------------------------------------------------------------------
+void profileFuncScoped::beginSlow(const profileSite *s)
+{
+	pushSiteMarker(s, profileMarker::MARKER_START);
+}
+//-------------------------------------------------------------------------
+void profileFuncScoped::endSlow(const profileSite *s)
+{
+	pushSiteMarker(s, profileMarker::MARKER_END);
+}
+//-------------------------------------------------------------------------
+//---- Profile Marker Vector
+//-------------------------------------------------------------------------
+	profileMarkerBuffer::profileMarkerBuffer()
 	{
-		threadProfileMap.pushStack(rec);
-		start.readNew();
-		rec->numCalls++;
-		rec->recursionCount++;
+		for (auto i=0u; i<maxBuffers; i++)
+		{
+			vec[i].reserve(1024);
+		}
+		activeBufferIndex = 0;
+
+		pMgr.addThreadProfileBuffer(this);
 	}
-}
-//-------------------------------------------------------------------------
-profileFuncScoped::~profileFuncScoped(void)
-{
-	if (rec)
+
+	profileMarkerBuffer::~profileMarkerBuffer()
 	{
-		timeStampRecord ts, dt;
-		ts.readNew();
-		dt = ts - start;
-
-		rec->last = dt;
-		rec->sum += dt;
-		if (dt < rec->min) rec->min = dt;
-		if (dt > rec->max) rec->max = dt;
-
-		rec->recursionCount--;
-
-		execList._vec.push_back(*rec);
-
-		threadProfileMap.popStack(rec);
+		pMgr.removeThreadProfileBuffer(this);
 	}
-}
-//-------------------------------------------------------------------------
-//---- Profile Execution Vector
-//-------------------------------------------------------------------------
-profileExecVector::profileExecVector(void)
-{
-	_vec.reserve( 10000 );
 
-	char threadName[128];
-	char fileName[256];
-
-	strcpy( threadName, "MainThread");
-
-#ifdef __QT_DRIVER__
-	QThread *thread = QThread::currentThread();
-
-	if (thread)
+	void profileMarkerBuffer::pushMarker(const profileMarker &marker)
 	{
-		//printf("Thread: %s\n", thread->objectName().toStdString().c_str());
-		strcpy( threadName, thread->objectName().toStdString().c_str());
+		unsigned int idx = activeBufferIndex.load(std::memory_order_relaxed);
+		idx = idx % maxBuffers;
+		vec[idx].push_back(marker);
 	}
-#endif
-	snprintf( fileName, sizeof(fileName), "fceux-profile-%s.log", threadName);
 
-	logFp = ::fopen(fileName, "w");
-
-	if (logFp == nullptr)
-	{
-		printf("Error: Failed to create profiler logfile: %s\n", fileName);
-	}
-}
-//-------------------------------------------------------------------------
-profileExecVector::~profileExecVector(void)
-{
-	if (logFp)
-	{
-		::fclose(logFp);
-	}
-}
-//-------------------------------------------------------------------------
-void profileExecVector::update(void)
-{
-	size_t n = _vec.size();
-
-	for (size_t i=0; i<n; i++)
-	{
-		funcProfileRecord &rec = _vec[i];
-
-		fprintf( logFp, "%s: %u  %f  %f  %f  %f\n", rec.funcName, rec.numCalls, rec.last.toSeconds(), rec.average(), rec.min.toSeconds(), rec.max.toSeconds());
-	}
-	_vec.clear();
-}
-//-------------------------------------------------------------------------
-//---- Profile Function Record Map
-//-------------------------------------------------------------------------
-profilerFuncMap::profilerFuncMap(void)
-{
-	//printf("profilerFuncMap Constructor: %p\n", this);
-	pMgr.addThreadProfiler(this);
-
-	_map_it = _map.begin();
-}
-//-------------------------------------------------------------------------
-profilerFuncMap::~profilerFuncMap(void)
-{
-	//printf("profilerFuncMap Destructor: %p\n", this);
-	pMgr.removeThreadProfiler(this);
-
-	//{
-	//	autoScopedLock aLock(_mapMtx);
-
-	//	for (auto it = _map.begin(); it != _map.end(); it++)
-	//	{
-	//		delete it->second;
-	//	}
-	//	_map.clear();
-	//}
-}
-//-------------------------------------------------------------------------
-void profilerFuncMap::pushStack(funcProfileRecord *rec)
-{
-	stack.push_back(rec);
-}
-//-------------------------------------------------------------------------
-void profilerFuncMap::popStack(funcProfileRecord *rec)
-{
-	stack.pop_back();
-}
-//-------------------------------------------------------------------------
-int profilerFuncMap::addRecord(const char *fileNameStringLiteral,
-			      const int   fileLineNumber,
-			      const char *funcNameStringLiteral,
-			      const char *commentStringLiteral,
-			      funcProfileRecord *rec )
-{
-	autoScopedLock aLock(_mapMtx);
-	char lineString[64];
-
-	snprintf( lineString, sizeof(lineString), ":%i", fileLineNumber);
-
-	std::string fname(fileNameStringLiteral);
-
-	fname.append( lineString );
-
-	_map[fname] = rec;
-
-	return 0;
-}
-//-------------------------------------------------------------------------
-funcProfileRecord *profilerFuncMap::findRecord(const char *fileNameStringLiteral,
-					       const int   fileLineNumber,
-					       const char *funcNameStringLiteral,
-					       const char *commentStringLiteral,
-					       bool create)
-{
-	autoScopedLock aLock(_mapMtx);
-	char lineString[64];
-	funcProfileRecord *rec = nullptr;
-
-	snprintf( lineString, sizeof(lineString), ":%i", fileLineNumber);
-
-	std::string fname(fileNameStringLiteral);
-
-	fname.append( lineString );
-
-	auto it = _map.find(fname);
-
-	if (it != _map.end())
-	{
-		rec = it->second;
-	}
-	else if (create)
-	{
-		fprintf( pMgr.pLog, "Creating Function Profile Record: %s  %s\n", fname.c_str(), funcNameStringLiteral);
-
-		rec = new funcProfileRecord( fileNameStringLiteral, fileLineNumber,
-						funcNameStringLiteral, commentStringLiteral);
-
-		_map[fname] = rec;
-	}
-	return rec;
-}
-//-------------------------------------------------------------------------
-funcProfileRecord *profilerFuncMap::iterateBegin(void)
-{
-	autoScopedLock aLock(_mapMtx);
-	funcProfileRecord *rec = nullptr;
-
-	_map_it = _map.begin();
-
-	if (_map_it != _map.end())
-	{
-		rec = _map_it->second;
-	}
-	return rec;
-}
-//-------------------------------------------------------------------------
-funcProfileRecord *profilerFuncMap::iterateNext(void)
-{
-	autoScopedLock aLock(_mapMtx);
-	funcProfileRecord *rec = nullptr;
-
-	if (_map_it != _map.end())
-	{
-		_map_it++;
-	}
-	if (_map_it != _map.end())
-	{
-		rec = _map_it->second;
-	}
-	return rec;
-}
 //-------------------------------------------------------------------------
 //-----  profilerManager class
 //-------------------------------------------------------------------------
@@ -315,7 +129,7 @@ profilerManager::~profilerManager(void)
 	//printf("profilerManager Destructor\n");
 	{
 		autoScopedLock aLock(threadListMtx);
-		threadList.clear();
+		bufferList.clear();
 	}
 
 	if (pLog && (pLog != stdout))
@@ -328,40 +142,153 @@ profilerManager::~profilerManager(void)
 	}
 }
 
-int profilerManager::addThreadProfiler( profilerFuncMap *m )
+int profilerManager::addThreadProfileBuffer( profileMarkerBuffer *b )
 {
 	autoScopedLock aLock(threadListMtx);
-	threadList.push_back(m);
+	b->threadId = nextThreadId++;
+	bufferList.push_back(b);
 	return 0;
 }
 
-int profilerManager::removeThreadProfiler( profilerFuncMap *m, bool shouldDestroy )
+int profilerManager::removeThreadProfileBuffer( profileMarkerBuffer *b )
 {
 	int result = -1;
 	autoScopedLock aLock(threadListMtx);
 
-	for (auto it = threadList.begin(); it != threadList.end(); it++)
+	for (auto it = bufferList.begin(); it != bufferList.end(); it++)
 	{
-		if (*it == m )
+		if (*it == b )
 		{
-			threadList.erase(it);
-			if (shouldDestroy)
+			if (externalCollector)
 			{
-				delete m;
+				// Keep the unread markers, oldest buffer first, for the next drain
+				retiredBuffer r;
+				r.threadId = b->threadId;
+				r.threadName = b->threadName;
+				const unsigned int active = b->activeBufferIndex.load();
+				for (unsigned int i = 1; i <= profileMarkerBuffer::maxBuffers; i++)
+				{
+					auto &v = b->vec[(active + i) % profileMarkerBuffer::maxBuffers];
+					r.markers.insert(r.markers.end(), v.begin(), v.end());
+				}
+				if (!r.markers.empty())
+				{
+					retiredList.push_back(std::move(r));
+				}
 			}
+			bufferList.erase(it);
 			result = 0;
 			break;
 		}
 	}
 	return result;
 }
+
+void profilerManager::setThreadName( profileMarkerBuffer *b, const char *name )
+{
+	autoScopedLock aLock(threadListMtx);
+	b->threadName = name ? name : "";
+}
+
+int profilerManager::drainMarkers(const drainCallback &cb, bool flushAll)
+{
+	autoScopedLock aLock(threadListMtx);
+
+	for (auto &r : retiredList)
+	{
+		cb(r.threadId, r.threadName, r.markers.data(), r.markers.size());
+	}
+	retiredList.clear();
+
+	const unsigned int passes = flushAll ? profileMarkerBuffer::maxBuffers : 1;
+
+	for (profileMarkerBuffer *b : bufferList)
+	{
+		for (unsigned int p = 0; p < passes; p++)
+		{
+			// Same rotation as dumpProfileMarkers: swap the producer to the next buffer
+			// and drain the one that was retired two swaps ago.
+			unsigned int idx = b->activeBufferIndex++;
+			idx = (idx + 2) % profileMarkerBuffer::maxBuffers;
+
+			auto &v = b->vec[idx];
+			if (!v.empty())
+			{
+				cb(b->threadId, b->threadName, v.data(), v.size());
+				v.clear();
+			}
+		}
+	}
+	return 0;
+}
+
+int profilerManager::dumpProfileMarkers(FILE *pFile)
+{
+	int result = -1;
+
+	if (!isEnabled() || externalCollector)
+	{
+		return result;
+	}
+	autoScopedLock aLock(threadListMtx);
+
+	if (pFile == nullptr)
+	{
+		pFile = stdout;
+	}
+
+	if (pFile)
+	{
+		fprintf(pFile, "--------------------\n");
+		fprintf(pFile, "Dumping Profile Markers\n");
+		fprintf(pFile, "--------------------\n");
+
+		for (auto it = bufferList.begin(); it != bufferList.end(); it++)
+		{
+			profileMarkerBuffer *b = *it;
+
+			unsigned int idx = b->activeBufferIndex++;
+			idx = (idx + 2) % profileMarkerBuffer::maxBuffers;
+
+			for (auto &marker : b->vec[idx])
+			{
+				const char *markerTypeStr = (marker.type == profileMarker::MARKER_START) ? "MARKER_START" : "MARKER_END";
+				fprintf(pFile, "%s  %s:%i  %s  %s  Time: %" PRIu64 "\n",
+					markerTypeStr,
+					marker.fileName,
+					marker.fileLineNum,
+					marker.funcName,
+					marker.comment,
+					marker.ts.toMicroSeconds());
+			}
+			b->vec[idx].clear();
+		}
+		result = 0;
+	}
+	return result;
+}
+
 //-------------------------------------------------------------------------
 } // namespace FCEU
 
-//-------------------------------------------------------------------------
-int FCEU_profiler_log_thread_activity(void)
+void FCEU_profiler_set_thread_name(const char *name)
 {
-	FCEU::execList.update();
-	return 0;
+	FCEU::profilerManager *mgr = FCEU::profilerManager::getInstance();
+
+	if (mgr)
+	{
+		mgr->setThreadName(FCEU::threadBuffer(), name);
+	}
 }
+
+void FCEU_profiler_log_thread_activity()
+{
+	FCEU::profilerManager *mgr = FCEU::profilerManager::getInstance();
+
+	if (mgr)
+	{
+		mgr->dumpProfileMarkers(mgr->pLog);
+	}
+}
+//-------------------------------------------------------------------------
 #endif //  __FCEU_PROFILER_ENABLE__

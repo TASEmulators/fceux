@@ -1,0 +1,117 @@
+<p>The Movie Options window collects settings for movie playback and recording and for AVI video capture.
+Open it with <strong>Options &gt; Movie Options</strong>. Changes take effect immediately and are stored in
+<code>fceux.cfg</code>. For an introduction to movies, see <a href="movies.html">Movies</a>.</p>
+
+<h2 id="movie-settings">Movie settings</h2>
+<table>
+	<thead>
+		<tr><th>Control</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Always Suggest Read-Only Replay</strong></td><td>Preselects <strong>Open Read-Only</strong> in the
+		Play Movie dialog and opens movies given on the command line in read-only mode
+		(<code>SDL.SuggestReadOnlyReplay</code>, default on).</td></tr>
+		<tr><td><strong>Pause After Playback</strong></td><td>Intended to pause emulation when movie playback ends
+		(<code>SDL.PauseAfterMoviePlayback</code>, default off). See the note below.</td></tr>
+		<tr><td><strong>Close After Playback</strong></td><td>Stops and closes the movie when playback reaches its end
+		(<code>SDL.CloseFinishedMovie</code>, default off). Without it, the movie stays loaded in the
+		finished state and FCEUX shows <code>Movie finished playing.</code></td></tr>
+		<tr><td><strong>Bind Save-States to Movies</strong></td><td>Includes the movie file name in save state file
+		names while a movie is loaded, so that each movie has its own set of state slots
+		(<code>SDL.MovieBindSavestate</code>, default on).</td></tr>
+		<tr><td><strong>Display Movie Subtitles</strong></td><td>Shows subtitles stored in the movie file
+		(<code>SDL.SubtitleDisplay</code>, default on).</td></tr>
+		<tr><td><strong>Put Movie Subtitles in AVI</strong></td><td>Includes movie subtitles in AVI recordings
+		(<code>SDL.SubtitlesOnAVI</code>, default off).</td></tr>
+		<tr><td><strong>Automatically Backup Movies</strong></td><td>Intended to create a backup before a movie file is
+		overwritten (<code>SDL.AutoMovieBackup</code>, default off). See the note below.</td></tr>
+		<tr><td><strong>Restore Full Movie from Save State</strong></td><td>When a save state is loaded in read/write mode,
+		restores all movie input stored in the state instead of truncating the input at the frame of the state
+		(<code>SDL.MovieFullSaveStateLoads</code>, default off). This is useful to recover input that was cut off. The
+		label below the check boxes reminds you that recording the next frame may still truncate the following input,
+		depending on the recording mode.</td></tr>
+	</tbody>
+</table>
+<div class="note">In the current Qt version, <strong>Pause After Playback</strong> and <strong>Automatically Backup
+Movies</strong> are stored in the configuration, but the emulator does not act on them.</div>
+
+<h2 id="avi-settings">AVI settings</h2>
+<p>These options affect AVI recordings made with <strong>AVI Record</strong>, <strong>AVI Record As</strong> and <strong>AVI Stop</strong>
+in the <strong>Movie</strong> menu; see <a href="menu-movie.html">Movie menu</a>.</p>
+<table>
+	<thead>
+		<tr><th>Control</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Record Overlay (HUD) in AVI</strong></td><td>Includes the on-screen overlay, such as the frame
+		counter and input display, in the video (<code>SDL.RecordHUD</code>).</td></tr>
+		<tr><td><strong>Record On-Screen Messages in AVI</strong></td><td>Includes emulator messages in the video
+		(<code>SDL.MovieMsg</code>).</td></tr>
+		<tr><td><strong>AVI Enable Audio Recording</strong></td><td>Includes the sound output in the recording
+		(<code>SDL.AviRecordAudio</code>, default on). While it is off, the <strong>Audio</strong> group on the right is
+		disabled.</td></tr>
+	</tbody>
+</table>
+
+<h2 id="avi-recording-options">AVI Recording Options</h2>
+<p><strong>AVI Backend Driver</strong> selects the library that writes the AVI file (<code>SDL.AviDriver</code>).
+The page below the list changes with the selected backend. The available backends depend on how FCEUX was
+built:</p>
+<ul>
+	<li><strong>libgwavi</strong>: the built-in AVI writer. Always available.</li>
+	<li><strong>libav (ffmpeg)</strong>: uses the FFmpeg libraries. Available only in builds with FFmpeg
+	support.</li>
+</ul>
+<p>Settings apply to the next recording.</p>
+
+<h3 id="libgwavi">libgwavi</h3>
+<table>
+	<thead>
+		<tr><th>Control</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Video: Encoder</strong></td><td><strong>RGB24 (Uncompressed)</strong>, <strong>I420 (YUV
+		4:2:0)</strong>, and depending on the build <strong>X264 (H.264)</strong>, <strong>X265 (H.265)</strong> and, on
+		Windows, <strong>VfW (Video for Windows)</strong> (<code>SDL.AviVideoFormat</code>).</td></tr>
+		<tr><td><strong>Video: Pixel Format</strong></td><td>Shows the pixel format that matches the encoder: YUV 420 or
+		RGB24.</td></tr>
+		<tr><td><strong>Audio</strong></td><td>Audio is written as <strong>Raw PCM (Uncompressed)</strong>, signed 16 bit,
+		mono.</td></tr>
+		<tr><td><strong>Options...</strong></td><td>Disabled; this backend has no encoder options.</td></tr>
+	</tbody>
+</table>
+<p>Only the video encoder selection is stored; the other lists of this page are informational.</p>
+
+<h3 id="libav">libav (ffmpeg)</h3>
+<table>
+	<thead>
+		<tr><th>Control</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Video: Encoder</strong></td><td>Video encoders provided by the installed FFmpeg libraries, sorted
+		by name (<code>SDL.AviFFmpegVideoCodec</code>).</td></tr>
+		<tr><td><strong>Video: Pixel Format</strong></td><td>Pixel formats supported by the encoder. <strong>Auto</strong>
+		lets the encoder choose (<code>SDL.AviFFmpegVideoPixFmt</code>).</td></tr>
+		<tr><td><strong>Audio: Encoder</strong></td><td>Audio encoders provided by FFmpeg
+		(<code>SDL.AviFFmpegAudioCodec</code>).</td></tr>
+		<tr><td><strong>Audio: Sample Format</strong>, <strong>Sample Rate</strong>, <strong>Channel
+		Layout</strong></td><td>Values supported by the audio encoder, or <strong>Auto</strong>
+		(<code>SDL.AviFFmpegAudioSmpFmt</code>, <code>SDL.AviFFmpegAudioSmpRate</code>,
+		<code>SDL.AviFFmpegAudioChanLayout</code>).</td></tr>
+		<tr><td><strong>Options...</strong></td><td>Opens the encoder configuration window for the selected video or audio
+		encoder.</td></tr>
+	</tbody>
+</table>
+<p>The encoder configuration window (titled <strong>&lt;encoder&gt; Video Encoder Configuration</strong> or <strong>&lt;encoder&gt;
+Audio Encoder Configuration</strong>) lists all options of the FFmpeg encoder in a tree with the columns
+<strong>Option</strong>, <strong>Value</strong> and <strong>Desc</strong>. Activate an option (for example by
+double-clicking it) to edit its value; the edit dialog shows the name, description, range and default value and has
+<strong>Apply</strong>, <strong>Cancel</strong> and <strong>Reset</strong> buttons. <strong>Restore Defaults</strong>
+resets all options of the encoder. When the window is closed, the options are saved to <code>avi/&lt;encoder&gt;.conf</code> in the FCEUX base
+directory.</p>
+
+<h2 id="other-controls">Other controls</h2>
+<ul>
+	<li>The <strong>What's This</strong> button enables context help for the controls.</li>
+	<li><strong>Close</strong> closes the window.</li>
+</ul>

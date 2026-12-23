@@ -522,7 +522,7 @@ void BOOKMARKS::resizeEvent(QResizeEvent *event)
 
 void BOOKMARKS::paintEvent(QPaintEvent *event)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 	QPainter painter(this);
 	int x, y, item, cell_y;
 	QColor white(255,255,255), /*black(0,0,0),*/ blkColor;
@@ -535,6 +535,9 @@ void BOOKMARKS::paintEvent(QPaintEvent *event)
 
 	// Draw Background
 	painter.fillRect( 0, 0, viewWidth, viewHeight, white );
+
+	// All cell backgrounds are light colors, so text and grid must be black regardless of theme
+	painter.setPen( QColor(0,0,0) );
 
 	// Draw text
 	y = 0;
@@ -746,7 +749,7 @@ int  BOOKMARKS::calcColumn( int px )
 
 void BOOKMARKS::mousePressEvent(QMouseEvent * event)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 	int item, row_under_mouse, item_valid;
 	QPoint c = convPixToCursor( event->pos() );
 
@@ -787,7 +790,7 @@ void BOOKMARKS::mousePressEvent(QMouseEvent * event)
 
 void BOOKMARKS::mouseReleaseEvent(QMouseEvent * event)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 	//QPoint c = convPixToCursor( event->pos() );
 
 	//printf("Mouse Button Released: 0x%x (%i,%i)\n", event->button(), c.x(), c.y() );
@@ -813,7 +816,7 @@ void BOOKMARKS::mouseReleaseEvent(QMouseEvent * event)
 
 void BOOKMARKS::showImage(void)
 {
-	FCEU_CRITICAL_SECTION( emuLock ); 
+	FCEU_WRAPPER_SCOPED_LOCK(); 
 
 	bool item_valid = (imageItem >= 0) && (imageItem < TOTAL_BOOKMARKS);
 
@@ -838,7 +841,7 @@ void BOOKMARKS::showImage(void)
 
 void BOOKMARKS::mouseMoveEvent(QMouseEvent * event)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 	int item, row_under_mouse, item_valid, column;
 
 	QPoint c = convPixToCursor( event->pos() );
@@ -897,7 +900,7 @@ bool BOOKMARKS::event(QEvent *event)
 {
 	if (event->type() == QEvent::ToolTip)
 	{
-		FCEU_CRITICAL_SECTION( emuLock );
+		FCEU_WRAPPER_SCOPED_LOCK();
 		int item, row_under_mouse, item_valid, column;
 		QHelpEvent *helpEvent = static_cast<QHelpEvent *>(event);
 

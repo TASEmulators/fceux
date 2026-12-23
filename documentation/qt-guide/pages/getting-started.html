@@ -1,0 +1,59 @@
+<h2 id="load-a-game">Load a game</h2>
+<p>Choose <strong>File &gt; Open ROM</strong> (<kbd>Ctrl+O</kbd>) and select a game file.
+The file dialog accepts these types:</p>
+<ul>
+	<li><code>.nes</code>: iNES cartridge images</li>
+	<li><code>.unf</code>, <code>.unif</code>: UNIF cartridge images</li>
+	<li><code>.fds</code>: Famicom Disk System disk images</li>
+	<li><code>.nsf</code>: NES music files (also available as <strong>File &gt; Play NSF</strong>)</li>
+	<li><code>.zip</code>, <code>.7z</code>: archives containing one of the above</li>
+</ul>
+<p>Recently loaded games are listed under <strong>File &gt; Recent ROMs</strong>.
+You can also pass a file on the <a href="command-line.html">command line</a>.</p>
+<p>Famicom Disk System games need a BIOS image. Use <strong>Emulation &gt; FDS &gt; Load BIOS</strong>
+to select it. See <a href="troubleshooting.html#fds-bios">Troubleshooting</a>.</p>
+
+<h2 id="controls">Default controls</h2>
+<p>Port 1 is mapped to the keyboard by default:</p>
+<table>
+	<thead><tr><th>NES button</th><th>Key</th></tr></thead>
+	<tbody>
+		<tr><td>D-pad</td><td><kbd>Up</kbd> <kbd>Down</kbd> <kbd>Left</kbd> <kbd>Right</kbd></td></tr>
+		<tr><td>A</td><td><kbd>F</kbd></td></tr>
+		<tr><td>B</td><td><kbd>D</kbd></td></tr>
+		<tr><td>Select</td><td><kbd>S</kbd></td></tr>
+		<tr><td>Start</td><td><kbd>Enter</kbd></td></tr>
+	</tbody>
+</table>
+<p>Change the mapping, or assign a gamepad, in <strong>Options &gt; GamePad Config</strong>.
+Use <strong>Options &gt; Input Config</strong> to choose which device is plugged into each port.</p>
+
+<h2 id="saving-progress">Save your progress</h2>
+<p>Press <kbd>I</kbd> to quick save into the current state slot and <kbd>P</kbd> to quick load.
+Keys <kbd>0</kbd> to <kbd>9</kbd> select the slot. See <a href="save-states.html">Save States</a>
+for details. Battery-backed game saves are written automatically to the <code>sav</code> folder of the
+<a href="configuration.html">storage directory</a>.</p>
+
+<h2 id="speed">Speed and pausing</h2>
+<ul>
+	<li><kbd>Pause</kbd> pauses and resumes emulation.</li>
+	<li><kbd>Tab</kbd> runs at turbo speed while held.</li>
+	<li><kbd>=</kbd> and <kbd>-</kbd> increase and decrease the emulation speed.</li>
+	<li><kbd>\</kbd> advances one frame.</li>
+</ul>
+
+<h2 id="display">Window and display</h2>
+<ul>
+	<li><kbd>Alt+Return</kbd> toggles fullscreen.</li>
+	<li><kbd>Alt+/</kbd> hides or shows the menu bar.</li>
+	<li><strong>Options &gt; Window Resize</strong> sets the window to a multiple of the NES resolution.</li>
+	<li><strong>Options &gt; Video Config</strong> controls scaling, region and overlays.</li>
+	<li><kbd>F12</kbd> takes a screenshot.</li>
+</ul>
+
+<h2 id="next-steps">Next steps</h2>
+<ul>
+	<li><a href="hotkeys.html">Review and change hotkeys</a></li>
+	<li><a href="movies.html">Record a movie</a></li>
+	<li><a href="menu-tools.html">Use cheats and RAM tools</a></li>
+</ul>

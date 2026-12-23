@@ -1,0 +1,31 @@
+<p>A movie is a recording of controller input that FCEUX can play back frame by frame. Movies are the
+basis of tool-assisted speedruns (TAS). The native format is FM2. FCEUX can also play FCM and FM3 movies
+from the <a href="command-line.html">command line</a>.</p>
+
+<h2 id="playing">Play a movie</h2>
+<ol>
+	<li>Load the game the movie was made for.</li>
+	<li>Choose <strong>Movie &gt; Movie Play</strong> and select the movie file.</li>
+	<li>Use <strong>Movie &gt; Movie Play From Beginning</strong> to restart it, or <strong>Movie &gt; Movie Stop</strong> to end playback.</li>
+</ol>
+
+<h2 id="recording">Record a movie</h2>
+<ol>
+	<li>Load the game.</li>
+	<li>Choose <strong>Movie &gt; Movie Record</strong> and choose where to save the file.</li>
+	<li>Play. Your input is recorded until you choose <strong>Movie &gt; Movie Stop</strong>.</li>
+</ol>
+<p>Playback, recording, backup and subtitle behavior is set in <strong>Options &gt; Movie Options</strong>.
+The default movie folder is <code>movies</code> in the <a href="configuration.html">storage directory</a>.</p>
+<p>While a movie is loaded, the hotkey <kbd>Q</kbd> toggles between read-only and read-write mode.
+Use <strong>Tools &gt; TAS Editor</strong> to edit a movie frame by frame.</p>
+
+<h2 id="avi">AVI video capture</h2>
+<p><strong>Movie &gt; AVI Record</strong> starts recording the game video to an AVI file, and
+<strong>AVI Record As</strong> lets you choose the file name first. Stop with <strong>AVI Stop</strong>.
+Capture settings are in <strong>Options &gt; Movie Options</strong>. The default capture folder is <code>avi</code>.</p>
+
+<h2 id="wav">WAV audio capture</h2>
+<p><strong>Movie &gt; WAV Record</strong> and <strong>WAV Record As</strong> record the game audio to a WAV file;
+<strong>WAV Stop</strong> ends the recording. The default folder is <code>wav</code>. The same recording can
+be started from the command line with <code>--soundrecord</code>.</p>

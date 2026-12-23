@@ -39,6 +39,7 @@
 #include "../../ines.h"
 #include "../../debug.h"
 #include "../../palette.h"
+#include "../../profiler.h"
 
 #include "Qt/ColorMenu.h"
 #include "Qt/ConsoleWindow.h"
@@ -51,6 +52,7 @@
 #include "Qt/config.h"
 #include "Qt/ppuViewer.h"
 #include "Qt/fceuWrapper.h"
+#include "Qt/WindowLayoutManager.h"
 
 static ppuNameTableViewerDialog_t *nameTableViewWindow = NULL;
 static uint8_t palcache[36]; //palette cache
@@ -134,7 +136,7 @@ static int conv2hex( int i )
 }
 //----------------------------------------------------
 ppuNameTableViewerDialog_t::ppuNameTableViewerDialog_t(QWidget *parent)
-	: QDialog( parent, Qt::Window )
+	: QDialog( fceuToolWindowParent(parent), Qt::Window )
 {
 	QSettings    settings;
 	QHBoxLayout *mainLayout;
@@ -324,7 +326,7 @@ ppuNameTableViewerDialog_t::ppuNameTableViewerDialog_t(QWidget *parent)
 
 	// View -> Refresh
 	act = new QAction(tr("&Refresh"), this);
-	act->setShortcut( QKeySequence(tr("F5") ) );
+	act->setShortcut( QKeySequence(QStringLiteral("F5") ) );
 	act->setStatusTip(tr("Refresh"));
 	connect(act, SIGNAL(triggered()), this, SLOT(forceRefresh()) );
 
@@ -521,11 +523,11 @@ ppuNameTableViewerDialog_t::ppuNameTableViewerDialog_t(QWidget *parent)
 	vbox2->addWidget( showAttrbCbox      );
 	vbox2->addWidget( ignorePaletteCbox  );
 
-	connect( showScrollLineCbox, SIGNAL(stateChanged(int)), this, SLOT(showScrollLinesChanged(int)));
-	connect( showTileGridCbox  , SIGNAL(stateChanged(int)), this, SLOT(showTileGridChanged(int)));
-	connect( showAttrGridCbox  , SIGNAL(stateChanged(int)), this, SLOT(showAttrGridChanged(int)));
-	connect( showAttrbCbox     , SIGNAL(stateChanged(int)), this, SLOT(showAttrbChanged(int)));
-	connect( ignorePaletteCbox , SIGNAL(stateChanged(int)), this, SLOT(ignorePaletteChanged(int)));
+	connect( showScrollLineCbox, SIGNAL(toggled(bool)), this, SLOT(showScrollLinesChanged(bool)));
+	connect( showTileGridCbox  , SIGNAL(toggled(bool)), this, SLOT(showTileGridChanged(bool)));
+	connect( showAttrGridCbox  , SIGNAL(toggled(bool)), this, SLOT(showAttrGridChanged(bool)));
+	connect( showAttrbCbox     , SIGNAL(toggled(bool)), this, SLOT(showAttrbChanged(bool)));
+	connect( ignorePaletteCbox , SIGNAL(toggled(bool)), this, SLOT(ignorePaletteChanged(bool)));
 
 	hbox1     = new QHBoxLayout();
 	hbox      = new QHBoxLayout();
@@ -568,7 +570,14 @@ ppuNameTableViewerDialog_t::ppuNameTableViewerDialog_t(QWidget *parent)
 	tileGridColorAct->connectColor( &ntView->tileGridColor );
 	attrGridColorAct->connectColor( &ntView->attrGridColor );
 
-	restoreGeometry(settings.value("ntViewer/geometry").toByteArray());
+	WindowLayoutManager *layoutMgr = WindowLayoutManager::instance();
+
+	layoutMgr->registerWindow( this, "NameTableViewer" );
+
+	if ( !layoutMgr->restorePendingLayout( this ) )
+	{
+		restoreGeometry(settings.value("ntViewer/geometry").toByteArray());
+	}
 
 	connect( this, SIGNAL(rejected(void)), this, SLOT(deleteLater(void)));
 }
@@ -577,12 +586,24 @@ ppuNameTableViewerDialog_t::~ppuNameTableViewerDialog_t(void)
 {
 	QSettings settings;
 
+	WindowLayoutManager::instance()->unregisterWindow( this );
+
 	updateTimer->stop();
 	nameTableViewWindow = NULL;
 
 	settings.setValue("ntViewer/geometry", saveGeometry());
 
 	//printf("Name Table Viewer Window Deleted\n");
+}
+//----------------------------------------------------
+bool ppuNameTableViewerDialog_t::event(QEvent *event)
+{
+	if (event->type() == QEvent::UpdateRequest)
+	{
+		FCEU_PROFILE_FUNC("Name Table Viewer flush");
+		return QDialog::event(event);
+	}
+	return QDialog::event(event);
 }
 //----------------------------------------------------
 void ppuNameTableViewerDialog_t::closeEvent(QCloseEvent *event)
@@ -606,6 +627,7 @@ void ppuNameTableViewerDialog_t::closeWindow(void)
 //----------------------------------------------------
 void ppuNameTableViewerDialog_t::periodicUpdate(void)
 {
+	FCEU_PROFILE_FUNC("Name Table Viewer update");
 	updateMirrorText();
 
 	if ( redrawtables )
@@ -882,18 +904,18 @@ void ppuNameTableViewerDialog_t::menuIgnPalChanged(bool checked)
 	g_config->setOption("SDL.NT_IgnoreHidePal", hidepal);
 }
 //----------------------------------------------------
-void ppuNameTableViewerDialog_t::showScrollLinesChanged(int state)
+void ppuNameTableViewerDialog_t::showScrollLinesChanged(bool state)
 {
-	drawScrollLines = (state != Qt::Unchecked);
+	drawScrollLines = (state);
 
 	showScrollLineAct->setChecked( drawScrollLines );
 
 	g_config->setOption("SDL.NT_DrawScrollLines", drawScrollLines);
 }
 //----------------------------------------------------
-void ppuNameTableViewerDialog_t::showTileGridChanged(int state)
+void ppuNameTableViewerDialog_t::showTileGridChanged(bool state)
 {
-	drawTileGridLines = (state != Qt::Unchecked);
+	drawTileGridLines = (state);
 
 	showTileGridAct->setChecked( drawTileGridLines );
 
@@ -902,9 +924,9 @@ void ppuNameTableViewerDialog_t::showTileGridChanged(int state)
 	redrawtables = true;
 }
 //----------------------------------------------------
-void ppuNameTableViewerDialog_t::showAttrGridChanged(int state)
+void ppuNameTableViewerDialog_t::showAttrGridChanged(bool state)
 {
-	drawAttrGridLines = (state != Qt::Unchecked);
+	drawAttrGridLines = (state);
 
 	showAttrGridAct->setChecked( drawAttrGridLines );
 
@@ -913,18 +935,18 @@ void ppuNameTableViewerDialog_t::showAttrGridChanged(int state)
 	redrawtables = true;
 }
 //----------------------------------------------------
-void ppuNameTableViewerDialog_t::showAttrbChanged(int state)
+void ppuNameTableViewerDialog_t::showAttrbChanged(bool state)
 {
-	attview = (state != Qt::Unchecked);
+	attview = (state);
 
 	showAttributesAct->setChecked( attview );
 
 	g_config->setOption("SDL.NT_DrawAttrbView", attview);
 }
 //----------------------------------------------------
-void ppuNameTableViewerDialog_t::ignorePaletteChanged(int state)
+void ppuNameTableViewerDialog_t::ignorePaletteChanged(bool state)
 {
-	hidepal = (state != Qt::Unchecked);
+	hidepal = (state);
 
 	ignPalAct->setChecked( hidepal );
 
@@ -1124,7 +1146,7 @@ void ppuNameTableView_t::computeNameTableProperties( int NameTable, int TileX, i
 {
 	int TileID, PPUAddress, AttAddress, Attrib, ptable = 0;
 
-	if ( vnapage[0] == NULL )
+	if ( vnapage[0] == NULL || NameTable < 0 || NameTable > 3 )
 	{
 		return;
 	}
@@ -1343,25 +1365,25 @@ void ppuNameTableView_t::contextMenuEvent(QContextMenuEvent *event)
 
 	snprintf( stmp, sizeof(stmp), "Open Tile $%04X in PPU &Viewer", tileAddr );
 	act = new QAction(tr(stmp), &menu);
-	//act->setShortcut( QKeySequence(tr("V")));
+	//act->setShortcut( QKeySequence(QStringLiteral("V")));
 	connect( act, SIGNAL(triggered(void)), this, SLOT(openTilePpuViewer(void)) );
 	menu.addAction( act );
 
 	snprintf( stmp, sizeof(stmp), "Open &Tile Addr $%04X in Hex Editor", tileAddr );
 	act = new QAction(tr(stmp), &menu);
-	//act->setShortcut( QKeySequence(tr("H")));
+	//act->setShortcut( QKeySequence(QStringLiteral("H")));
 	connect( act, SIGNAL(triggered(void)), this, SLOT(openTileAddrHexEdit(void)) );
 	menu.addAction( act );
 
 	snprintf( stmp, sizeof(stmp), "Open &Attr Addr $%04X in Hex Editor", atrbAddr );
 	act = new QAction(tr(stmp), &menu);
-	//act->setShortcut( QKeySequence(tr("H")));
+	//act->setShortcut( QKeySequence(QStringLiteral("H")));
 	connect( act, SIGNAL(triggered(void)), this, SLOT(openAtrbAddrHexEdit(void)) );
 	menu.addAction( act );
 
 	snprintf( stmp, sizeof(stmp), "Open &PPU Addr $%04X in Hex Editor", ppuAddr );
 	act = new QAction(tr(stmp), &menu);
-	//act->setShortcut( QKeySequence(tr("H")));
+	//act->setShortcut( QKeySequence(QStringLiteral("H")));
 	connect( act, SIGNAL(triggered(void)), this, SLOT(openPpuAddrHexEdit(void)) );
 	menu.addAction( act );
 
@@ -1411,6 +1433,7 @@ void ppuNameTableView_t::updateTable(int idx)
 //----------------------------------------------------
 void ppuNameTableView_t::calcPixelLocations(void)
 {
+	FCEU_PROFILE_FUNC("Name Table Viewer calculate pixel locations");
 	ppuNameTable_t *nt;
 	int n,i,j,ii,jj,w,h,x,y,xx,yy;
 
@@ -1458,6 +1481,7 @@ void ppuNameTableView_t::calcPixelLocations(void)
 //----------------------------------------------------
 void ppuNameTableView_t::paintEvent(QPaintEvent *event)
 {
+	FCEU_PROFILE_FUNC("Name Table Viewer table paint");
 	ppuNameTable_t *nt;
 	int n,i,j,w,h,x,y,xx,yy,ww,hh;
 	QPainter painter(this);
@@ -1493,24 +1517,28 @@ void ppuNameTableView_t::paintEvent(QPaintEvent *event)
 			continue;
 
 		}
-		for (j=0; j<30; j++)
+		if ( tableImage.size() != QSize(256, 240) )
 		{
-			for (i=0; i<32; i++)
+			tableImage = QImage( 256, 240, QImage::Format_RGB32 );
+		}
+		{
+			FCEU_PROFILE_FUNC("Name Table Viewer build table image");
+			for (j=0; j<30; j++)
 			{
 				for (y=0; y<8; y++)
 				{
-					for (x=0; x<8; x++)
+					QRgb *line = reinterpret_cast<QRgb*>( tableImage.scanLine(j*8 + y) );
+					for (i=0; i<32; i++)
 					{
-						pixelRect.setRect( nt->tile[j][i].pixel[y][x].x, nt->tile[j][i].pixel[y][x].y, w, h );
-
-						if ( viewRect.intersects( pixelRect ) )
+						for (x=0; x<8; x++)
 						{
-						   painter.fillRect( nt->tile[j][i].pixel[y][x].x, nt->tile[j][i].pixel[y][x].y, w, h, nt->tile[j][i].pixel[y][x].color );
+							line[i*8 + x] = nt->tile[j][i].pixel[y][x].color.rgb();
 						}
 					}
 				}
 			}
 		}
+		painter.drawImage( QRect(xx, yy, ww, hh), tableImage );
 		if ( drawScrollLines )
 		{
 			//ww = nt->w * 256;
@@ -1556,8 +1584,15 @@ void ppuNameTableView_t::paintEvent(QPaintEvent *event)
 		}
 	}
 
-	xx = nameTable[ selTable ].tile[ selTile.y() ][ selTile.x() ].x;
-	yy = nameTable[ selTable ].tile[ selTile.y() ][ selTile.x() ].y;
+	if (selTable >= 0)
+	{
+		xx = nameTable[ selTable ].tile[ selTile.y() ][ selTile.x() ].x;
+		yy = nameTable[ selTable ].tile[ selTile.y() ][ selTile.x() ].y;
+	}
+	else
+	{
+		xx = yy = 0;
+	}
 
 	selTileLoc.setX( xx );
 	selTileLoc.setY( yy );
@@ -1771,6 +1806,7 @@ void FCEUD_UpdateNTView(int scanline, bool drawall)
 		return;
 	}
 	NTViewSkip = 0;
+	FCEU_PROFILE_FUNC("Name Table Viewer data update");
 
 	if (chrchanged)
 	{
@@ -1809,6 +1845,7 @@ void FCEUD_UpdateNTView(int scanline, bool drawall)
 
 	for (int i=0;i<4;i++)
 	{
+		FCEU_PROFILE_FUNC("Name Table Viewer decode table");
 		DrawNameTable(scanline,i,drawall);
 	}
 
@@ -1853,10 +1890,11 @@ void ppuNameTableTileView_t::resizeEvent(QResizeEvent *event)
 //----------------------------------------------------
 void ppuNameTableTileView_t::paintEvent(QPaintEvent *event)
 {
+	FCEU_PROFILE_FUNC("Name Table Viewer tile paint");
 	int x,y,w,h,xx,yy;
 	QPainter painter(this);
 	QPen     pen;
-	ppuNameTableTile_t *tile;
+	ppuNameTableTile_t *tile = nullptr;
 
 	pen = painter.pen();
 
@@ -1878,57 +1916,30 @@ void ppuNameTableTileView_t::paintEvent(QPaintEvent *event)
 	}
 	
 	xx = 0;
+	yy = 0;
 
-	tile = &nameTable[ selTable ].tile[ tileY ][ tileX ];
-
-	// Draw Tile Pixels as rectangles
-	for (x=0; x < 8; x++)
+	if ( selTable >= 0 && selTable < 4 )
 	{
-		yy = 0;
-	
+		tile = &nameTable[ selTable ].tile[ tileY ][ tileX ];
+	}
+
+	if (tile != nullptr)
+	{
+		QImage image( 8, 8, QImage::Format_RGB32 );
 		for (y=0; y < 8; y++)
 		{
-			painter.fillRect( xx, yy, w, h, tile->pixel[y][x].color );
-			yy += h;
+			QRgb *line = reinterpret_cast<QRgb*>( image.scanLine(y) );
+			for (x=0; x < 8; x++)
+			{
+				line[x] = tile->pixel[y][x].color.rgb();
+			}
 		}
-		xx += w;
+		painter.drawImage( QRect(xx, yy, w*8, h*8), image );
 	}
-	
-	//if ( drawTileGrid )
-	//{
-	//	pen.setWidth( 1 );
-	//	pen.setColor( QColor(128,128,128) );
-	//	painter.setPen( pen );
-
-	//	// Draw Tile Pixel grid lines
-	//	xx = 0; y = 8*h;
-	//	
-	//	for (x=0; x<9; x++)
-	//	{
-	//	           painter.drawLine( xx, 0 , xx, y ); xx += w;
-	//	}
-	//	yy = 0; x = 8*w;
-	//	
-	//	for (y=0; y<9; y++)
-	//	{
-	//	           painter.drawLine( 0, yy , x, yy ); yy += h;
-	//	}
-	//}
-
-	//x = selPix.x() * w;
-	//y = selPix.y() * h;
-
-	//pen.setWidth( 6 );
-	//pen.setColor( QColor(  0,  0,  0) );
-	//painter.setPen( pen );
-
-	//painter.drawRect( x, y, w, h );
-
-	//pen.setWidth( 2 );
-	//pen.setColor( QColor(255,  0,  0) );
-	//painter.setPen( pen );
-
-	//painter.drawRect( x, y, w, h );
+	else
+	{
+		painter.fillRect( xx, yy, w*8, h*8, Qt::black );
+	}
 }
 //----------------------------------------------------
 //-- Name Table Tile Palette View
@@ -1986,14 +1997,15 @@ void ppuNameTablePaletteView_t::resizeEvent(QResizeEvent *event)
 //----------------------------------------------------
 void ppuNameTablePaletteView_t::paintEvent(QPaintEvent *event)
 {
+	FCEU_PROFILE_FUNC("Name Table Viewer palette paint");
 	int x,w,h,xx,yy,p,p2,i,j;
 	QPainter painter(this);
 	QColor color( 0, 0, 0);
 	QColor  white(255,255,255), black(0,0,0);
-	ppuNameTableTile_t *tile;
+	ppuNameTableTile_t *tile = nullptr;
 	//QPen pen;
 	//char showSelector;
-	char c[4];
+	char c[4]={0};
 
 	//pen = painter.pen();
 
@@ -2015,9 +2027,17 @@ void ppuNameTablePaletteView_t::paintEvent(QPaintEvent *event)
 	i = w / 4;
 	j = h / 4;
 
-	tile = &nameTable[ selTable ].tile[ tileY ][ tileX ];
+	if (selTable >= 0 && selTable < 4)
+	{
+		tile = &nameTable[ selTable ].tile[ tileY ][ tileX ];
+		p2 = tile->pal * 4;
+	}
+	else
+	{
+		tile = nullptr;
+		p2 = 0;
+	}
 
-	p2 = tile->pal * 4;
 	yy = 0;
 	xx = 0;
 	for (x=0; x < 4; x++)

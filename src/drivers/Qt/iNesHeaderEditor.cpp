@@ -43,6 +43,7 @@
 #include "Qt/keyscan.h"
 #include "Qt/fceuWrapper.h"
 #include "Qt/iNesHeaderEditor.h"
+#include "Qt/WindowLayoutManager.h"
 #include "Qt/ConsoleUtilities.h"
 
 extern BMAPPINGLocal bmap[];
@@ -244,7 +245,7 @@ iNesHeaderEditor_t::iNesHeaderEditor_t(QWidget *parent)
 	}
 	hdrLayout->addLayout( hbox1 );
 
-	box   = new QGroupBox( tr("PRG") );
+	box   = new QGroupBox( QStringLiteral("PRG") );
 	grid  = new QGridLayout();
 
 	box->setLayout( grid );
@@ -269,7 +270,7 @@ iNesHeaderEditor_t::iNesHeaderEditor_t(QWidget *parent)
 	hbox->addWidget( prgNvRamBox, 0, Qt::AlignLeft );
 	hbox->addWidget( battNvRamBox, 0, Qt::AlignRight );
 
-	box   = new QGroupBox( tr("CHR") );
+	box   = new QGroupBox( QStringLiteral("CHR") );
 	grid  = new QGridLayout();
 
 	box->setLayout( grid );
@@ -354,7 +355,7 @@ iNesHeaderEditor_t::iNesHeaderEditor_t(QWidget *parent)
 	trainerCBox = new QCheckBox( tr("Trainer") );
 	iNesUnOfBox = new QCheckBox( tr("iNES 1.0 Unofficial Properties") );
 
-	connect( iNesUnOfBox, SIGNAL(stateChanged(int)), this, SLOT(unofficialStateChange(int)) );
+	connect( iNesUnOfBox, SIGNAL(toggled(bool)), this, SLOT(unofficialStateChange(bool)) );
 
 	box = new QGroupBox( tr("Mirroring:") );
 	box->setLayout( vbox );
@@ -374,8 +375,8 @@ iNesHeaderEditor_t::iNesHeaderEditor_t(QWidget *parent)
 	box->setLayout( vbox );
 	vbox2->addWidget( box );
 
-	ntscRegionBtn  = new QRadioButton( tr("NTSC") );
-	palRegionBtn   = new QRadioButton( tr("PAL") );
+	ntscRegionBtn  = new QRadioButton( QStringLiteral("NTSC") );
+	palRegionBtn   = new QRadioButton( QStringLiteral("PAL") );
 	dendyRegionBtn = new QRadioButton( tr("Dendy") );
 	dualRegionBtn  = new QRadioButton( tr("Dual") );
 
@@ -388,8 +389,8 @@ iNesHeaderEditor_t::iNesHeaderEditor_t(QWidget *parent)
 	iNesBusCfltBox = new QCheckBox( tr("Bus Conflict") );
 	iNesPrgRamBox  = new QCheckBox( tr("PRG RAM Exists") );
 
-	connect( iNesPrgRamBox , SIGNAL(stateChanged(int)), this, SLOT(unofficialPrgRamStateChange(int)) );
-	connect( iNesDualRegBox, SIGNAL(stateChanged(int)), this, SLOT(unofficialDualRegionStateChange(int)) );
+	connect( iNesPrgRamBox , SIGNAL(toggled(bool)), this, SLOT(unofficialPrgRamStateChange(bool)) );
+	connect( iNesDualRegBox, SIGNAL(toggled(bool)), this, SLOT(unofficialDualRegionStateChange(bool)) );
 
 	iNesUnOfGroupBox = new QGroupBox( tr("iNES 1.0 Unofficial Properties:") );
 	vbox = new QVBoxLayout();
@@ -533,12 +534,22 @@ iNesHeaderEditor_t::iNesHeaderEditor_t(QWidget *parent)
 
 	initOK = true;
 
-	restoreGeometry(settings.value("iNesHeaderWindow/geometry").toByteArray());
+	WindowLayoutManager *layoutMgr = WindowLayoutManager::instance();
+
+	layoutMgr->registerWindow( this, "NesHeaderEditor" );
+
+	if ( !layoutMgr->restorePendingLayout( this ) )
+	{
+		restoreGeometry(settings.value("iNesHeaderWindow/geometry").toByteArray());
+	}
 }
 //----------------------------------------------------------------------------
 iNesHeaderEditor_t::~iNesHeaderEditor_t(void)
 {
 	QSettings settings;
+
+	WindowLayoutManager::instance()->unregisterWindow( this );
+
 	//printf("Destroy Header Editor Config Window\n");
 
 	if ( iNesHdr )
@@ -615,19 +626,19 @@ void iNesHeaderEditor_t::extSysClicked(bool checked)
 	ToggleExtendSystemList(true);
 }
 //----------------------------------------------------------------------------
-void iNesHeaderEditor_t::unofficialStateChange(int state)
+void iNesHeaderEditor_t::unofficialStateChange(bool state)
 {
-	ToggleUnofficialPropertiesEnabled( iNes2Btn->isChecked(), state != Qt::Unchecked );
+	ToggleUnofficialPropertiesEnabled( iNes2Btn->isChecked(), state );
 }
 //----------------------------------------------------------------------------
-void iNesHeaderEditor_t::unofficialPrgRamStateChange(int state)
+void iNesHeaderEditor_t::unofficialPrgRamStateChange(bool state)
 {
-	ToggleUnofficialPrgRamPresent( false, true, state != Qt::Unchecked );
+	ToggleUnofficialPrgRamPresent( false, true, state );
 }
 //----------------------------------------------------------------------------
-void iNesHeaderEditor_t::unofficialDualRegionStateChange(int state)
+void iNesHeaderEditor_t::unofficialDualRegionStateChange(bool state)
 {
-	ToggleUnofficialExtraRegionCode( false, true, state != Qt::Unchecked );
+	ToggleUnofficialExtraRegionCode( false, true, state );
 }
 //----------------------------------------------------------------------------
 void iNesHeaderEditor_t::showErrorMsgWindow(const char *str)
@@ -849,7 +860,7 @@ void iNesHeaderEditor_t::saveFileAs(void)
 	dialog.setViewMode(QFileDialog::List);
 	dialog.setFilter( QDir::AllEntries | QDir::AllDirs | QDir::Hidden );
 	dialog.setLabelText( QFileDialog::Accept, tr("Save") );
-	dialog.setDefaultSuffix( tr(".nes") );
+	dialog.setDefaultSuffix( QStringLiteral(".nes") );
 
 	getDirFromFile( LoadedRomFName, dir );
 

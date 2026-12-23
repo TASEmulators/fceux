@@ -23,15 +23,30 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <limits.h>
+#ifdef __FCEU_TEST_SERVER_ENABLE__
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+#endif
+#ifdef _SYSTEM_MINIZIP
 #include <unzip.h>
+#else
+#include "utils/unzip.h"
+#endif
 
 #include <QFileInfo>
+#include <QMessageBox>
 #include <QStyleFactory>
 #include "Qt/main.h"
 #include "Qt/throttle.h"
+#include "Qt/VsyncMonitor.h"
 #include "Qt/config.h"
 #include "Qt/dface.h"
 #include "Qt/fceuWrapper.h"
+#ifdef FCEUX_HAS_RETRO_ACHIEVEMENTS
+#include "Qt/RetroAchievements/RetroAchievements.h"
+#endif
 #include "Qt/input.h"
 #include "Qt/sdl.h"
 #include "Qt/sdl-video.h"
@@ -47,6 +62,9 @@
 #include "Qt/ConsoleDebugger.h"
 #include "Qt/ConsoleWindow.h"
 #include "Qt/ConsoleUtilities.h"
+#include "Qt/LuaConsoleOutput.h"
+#include "Qt/LuaControl.h"
+#include "Qt/LuaUi.h"
 #include "Qt/TasEditor/TasEditorWindow.h"
 #include "Qt/fceux_git_info.h"
 
@@ -68,6 +86,16 @@
 #include "utils/StringUtils.h"
 #include "../../oldmovie.h"
 #include "../../types.h"
+
+#ifdef __FCEU_TEST_SERVER_ENABLE__
+static std::atomic<bool> testModeEnabled{false};
+static std::atomic<bool> testRealtime{false};
+static std::atomic<uint64_t> testFramesRequested{0};
+static std::atomic<uint64_t> testFramesCompleted{0};
+static std::mutex testFrameMutex;
+static std::condition_variable testFrameCondition;
+static bool originalFrameAdvanceLagSkip = false;
+#endif
 
 #ifdef CREATE_AVI
 #include "../videolog/nesvideos-piece.h"
@@ -106,11 +134,17 @@ static int inited = 0;
 static int noconfig=0;
 static int frameskip=0;
 static int periodic_saves = 0;
-static int   mutexLocks = 0;
-static int   mutexPending = 0;
-static bool  emulatorHasMutex = 0;
+static std::atomic<int> mutexLocks = 0;
+static unsigned int scopedPauseDepth = 0;
+static bool scopedPauseOwned = false;
 unsigned int emulatorCycleCount = 0;
+double emulatorMeasuredFps = 0.0;
 static int archiveFileLoadIndex = -1;
+// Region the loaded game was detected as (0 = NTSC, 1 = PAL), before any user selection is applied.
+static int gameDetectedRegion = 0;
+
+FCEU::mutex consoleWin_t::emulatorMutex;
+FCEU::mutex consoleWin_t::videoBufferMutex;
 
 extern double g_fpsScale;
 
@@ -140,21 +174,7 @@ FILE *FCEUD_UTF8fopen(const char *fn, const char *mode)
  */
 EMUFILE_FILE* FCEUD_UTF8_fstream(const char *fn, const char *m)
 {
-	std::ios_base::openmode mode = std::ios_base::binary;
-	if(!strcmp(m,"r") || !strcmp(m,"rb"))
-		mode |= std::ios_base::in;
-	else if(!strcmp(m,"w") || !strcmp(m,"wb"))
-		mode |= std::ios_base::out | std::ios_base::trunc;
-	else if(!strcmp(m,"a") || !strcmp(m,"ab"))
-		mode |= std::ios_base::out | std::ios_base::app;
-	else if(!strcmp(m,"r+") || !strcmp(m,"r+b"))
-		mode |= std::ios_base::in | std::ios_base::out;
-	else if(!strcmp(m,"w+") || !strcmp(m,"w+b"))
-		mode |= std::ios_base::in | std::ios_base::out | std::ios_base::trunc;
-	else if(!strcmp(m,"a+") || !strcmp(m,"a+b"))
-		mode |= std::ios_base::in | std::ios_base::out | std::ios_base::app;
-    return new EMUFILE_FILE(fn, m);
-	//return new std::fstream(fn,mode);
+	return new EMUFILE_FILE(fn, m);
 }
 
 #if defined(MSVC)
@@ -208,9 +228,11 @@ FCEUD_GetTime(void)
 	}
 	else
 	{
-		t = (double)SDL_GetTicks();
-
-		t = t * 1e-3;
+		#if SDL_VERSION_ATLEAST(2,0,18)
+			t = SDL_GetTicks64();
+		#else
+			t = SDL_GetTicks();
+		#endif
 	}
 	return t;
 }
@@ -304,6 +326,48 @@ int reloadLastGame(void)
 	return LoadGame(lastRom.c_str(), false);
 }
 
+// Called with the emulator lock held.
+static void acquireScopedPause(void)
+{
+	scopedPauseOwned = isloaded && !FCEUI_EmulationPaused();
+
+	if ( scopedPauseOwned )
+	{
+		FCEUI_SetEmulationPaused((EmulationPaused & ~EMULATIONPAUSED_FA) |
+			EMULATIONPAUSED_PAUSED);
+	}
+}
+
+int fceuWrapperRegionForGame(void)
+{
+	// Hardcore mode always runs the game in its own region, so the timing cannot be changed.
+	if ( FCEU_HardcoreActive() )
+	{
+		return gameDetectedRegion;
+	}
+	int region = 0, autoDetectPAL = 1;
+	if ( g_config->getOption("SDL.PAL", &region) != 0 )
+	{
+		FCEU_PrintError("Could not read the configured video region.\n");
+	}
+	if ( g_config->getOption("SDL.AutoDetectPAL", &autoDetectPAL) != 0 )
+	{
+		FCEU_PrintError("Could not read the automatic video region setting.\n");
+	}
+
+	if ( !autoDetectPAL )
+	{
+		// Without auto detection the region selection is used for every game.
+		return region;
+	}
+	if ( (region == 2) && (gameDetectedRegion == 0) )
+	{
+		// With Dendy selected, NTSC games run as Dendy and PAL games as PAL.
+		return 2;
+	}
+	return gameDetectedRegion;
+}
+
 /**
  * Loads a game, given a full path/filename.  The driver code must be
  * initialized after the game is loaded, because the emulator code
@@ -313,7 +377,7 @@ int reloadLastGame(void)
 int LoadGame(const char *path, bool silent, bool netPlayRequested)
 {
 	std::string fullpath;
-	int gg_enabled, autoLoadDebug, autoOpenDebugger, autoInputPreset;
+	int gg_enabled = 0, autoLoadDebug = 1, autoOpenDebugger = 0, autoInputPreset = 0;
 
 	// Check if this application instance has joined a net play session, 
 	// NetPlay clients can only load ROMs retrieved from the host server.
@@ -360,6 +424,7 @@ int LoadGame(const char *path, bool silent, bool netPlayRequested)
 	if(!FCEUI_LoadGame(fullpath.c_str(), 1, silent)) {
 		return 0;
 	}
+	gameDetectedRegion = FCEUI_GetCurrentVidSystem(nullptr, nullptr);
 
 	if ( consoleWindow )
 	{
@@ -388,7 +453,7 @@ int LoadGame(const char *path, bool silent, bool netPlayRequested)
 
 	CDLoggerROMChanged();
 
-	int state_to_load;
+	int state_to_load = INVALID_STATE;
 	g_config->getOption("SDL.AutoLoadState", &state_to_load);
 	if (state_to_load >= 0 && state_to_load < 10){
 	    FCEUI_SelectState(state_to_load, 0);
@@ -403,6 +468,7 @@ int LoadGame(const char *path, bool silent, bool netPlayRequested)
 	}
 
 	ParseGIInput(GameInfo);
+	updateFamilyKeyboardOnRomLoad();
 	RefreshThrottleFPS();
 
 	if(!DriverInitialize(GameInfo)) {
@@ -410,42 +476,21 @@ int LoadGame(const char *path, bool silent, bool netPlayRequested)
 	}
 	
 	// set pal/ntsc
-	int id, region, autoDetectPAL;
-	g_config->getOption("SDL.PAL", &region);
-	g_config->getOption("SDL.AutoDetectPAL", &autoDetectPAL);
-
-	if ( autoDetectPAL )
+	int region = 0, autoDetectPAL = 1;
+	if ( g_config->getOption("SDL.AutoDetectPAL", &autoDetectPAL) != 0 )
 	{
-		id = FCEUI_GetCurrentVidSystem(NULL, NULL);
+		FCEU_PrintError("Could not read the automatic video region setting.\n");
+	}
 
-		if ( region == 2 )
-		{	// Dendy mode:
-			//   Run PAL Games as PAL
-			//   Run NTSC Games as Dendy
-			if ( id == 1 )
-			{
-				g_config->setOption("SDL.PAL", id);
-				FCEUI_SetRegion(id);
-			}
-			else
-			{
-				FCEUI_SetRegion(region);
-			}
-		}
-		else
-		{	// Run NTSC games as NTSC and PAL games as PAL
-			g_config->setOption("SDL.PAL", id);
-			FCEUI_SetRegion(id);
-		}
-	}
-	else
+	region = fceuWrapperRegionForGame();
+
+	// Auto detection makes the detected region the new selection, except for Dendy which is kept.
+	// The region forced by hardcore mode does not replace the user's selection.
+	if ( autoDetectPAL && (region != 2) && !FCEU_HardcoreActive() )
 	{
-		// If not Auto-detection of region,
-		// Strictly enforce region GUI selection
-		// Does not matter what type of game is 
-		// loaded, the current region selection is used 
-		FCEUI_SetRegion(region);
+		g_config->setOption("SDL.PAL", region);
 	}
+	FCEUI_SetRegion(region);
 
 	// Always re-calculate video dimensions after setting region.
 	CalcVideoDimensions();
@@ -456,6 +501,7 @@ int LoadGame(const char *path, bool silent, bool netPlayRequested)
 		consoleWindow->videoReset();
 	}
 
+	int id = 0;
 	g_config->getOption("SDL.SwapDuty", &id);
 	swapDuty = id;
 	
@@ -468,7 +514,14 @@ int LoadGame(const char *path, bool silent, bool netPlayRequested)
 	//		g_config->setOption("SDL.Sound.RecordFile", "");
 	//	}
 	//}
-	isloaded = 1;
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+		isloaded = 1;
+		if ( scopedPauseDepth > 0 )
+		{
+			acquireScopedPause();
+		}
+	}
 
 	// Signal to listeners that a new ROM was loaded
 	if ( consoleWindow )
@@ -556,7 +609,11 @@ CloseGame(void)
 	FCEUI_CloseGame();
 
 	DriverKill();
-	isloaded = 0;
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+		scopedPauseOwned = false;
+		isloaded = 0;
+	}
 	GameInfo = 0;
 
 	g_config->getOption("SDL.Sound.RecordFile", &filename);
@@ -613,11 +670,133 @@ int  fceuWrapperHardReset(void)
 
 int  fceuWrapperTogglePause(void)
 {
+	FCEU_WRAPPER_SCOPED_LOCK();
+
 	if ( isloaded )
 	{
+		scopedPauseOwned = false;
 		FCEUI_ToggleEmulationPause();
 	}
 	return 0;
+}
+
+#ifdef __FCEU_TEST_SERVER_ENABLE__
+void fceuWrapperTestModeEnable(void)
+{
+	FCEU_WRAPPER_SCOPED_LOCK();
+
+	if (!testModeEnabled.exchange(true))
+	{
+		originalFrameAdvanceLagSkip = frameAdvanceLagSkip;
+	}
+	frameAdvanceLagSkip = false;
+	testRealtime.store(false);
+	testFramesRequested.store(0);
+	testFramesCompleted.store(0);
+	FCEUI_SetTestPadState(0, 0);
+	FCEUI_SetTestPadState(1, 0);
+	FCEUI_SetTestInputOverride(true);
+	if (isloaded)
+	{
+		FCEUI_SetEmulationPaused(EMULATIONPAUSED_PAUSED);
+	}
+}
+
+void fceuWrapperTestModeDisable(void)
+{
+	FCEU_WRAPPER_SCOPED_LOCK();
+
+	if (testModeEnabled.exchange(false))
+	{
+		frameAdvanceLagSkip = originalFrameAdvanceLagSkip;
+	}
+	FCEUI_SetTestInputOverride(false);
+	testRealtime.store(false);
+	testFramesRequested.store(testFramesCompleted.load());
+	testFrameCondition.notify_all();
+}
+
+void fceuWrapperTestPause(void)
+{
+	FCEU_WRAPPER_SCOPED_LOCK();
+	if (isloaded)
+	{
+		FCEUI_SetEmulationPaused(EMULATIONPAUSED_PAUSED);
+	}
+}
+
+void fceuWrapperTestSetRealtime(bool enabled, bool paused)
+{
+	FCEU_WRAPPER_SCOPED_LOCK();
+	testRealtime.store(enabled);
+	scopedPauseOwned = false;
+	FCEUI_SetEmulationPaused(paused ? EMULATIONPAUSED_PAUSED : 0);
+}
+
+int fceuWrapperTestFrameAdvance(int frames, int timeoutMs)
+{
+	if (!testModeEnabled.load() || testRealtime.load() || frames < 1 || timeoutMs < 1)
+	{
+		return 0;
+	}
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+		if (!isloaded)
+		{
+			return -1;
+		}
+	}
+
+	const uint64_t target = testFramesRequested.fetch_add(static_cast<uint64_t>(frames)) + frames;
+	{
+		std::unique_lock<std::mutex> waitLock(testFrameMutex);
+		if (testFrameCondition.wait_for(waitLock, std::chrono::milliseconds(timeoutMs),
+			[target]() { return testFramesCompleted.load() >= target; }))
+		{
+			return 1;
+		}
+	}
+
+	// Cancel frames still waiting in the queue after a timeout.
+	FCEU_WRAPPER_SCOPED_LOCK();
+	testFramesRequested.store(testFramesCompleted.load());
+	return 0;
+}
+#endif
+
+fceuScopedPause::fceuScopedPause(bool enabled)
+	: enabled(enabled)
+{
+	if ( !enabled )
+	{
+		return;
+	}
+
+	FCEU_WRAPPER_SCOPED_LOCK();
+
+	if ( scopedPauseDepth++ == 0 )
+	{
+		acquireScopedPause();
+	}
+}
+
+fceuScopedPause::~fceuScopedPause(void)
+{
+	if ( !enabled )
+	{
+		return;
+	}
+
+	FCEU_WRAPPER_SCOPED_LOCK();
+
+	if ( --scopedPauseDepth == 0 )
+	{
+		if ( scopedPauseOwned && isloaded && FCEUI_EmulationPaused() )
+		{
+			FCEUI_SetEmulationPaused(EmulationPaused & ~EMULATIONPAUSED_PAUSED);
+		}
+		scopedPauseOwned = false;
+	}
 }
 
 bool fceuWrapperGameLoaded(void)
@@ -664,6 +843,7 @@ static const char *DriverUsage =
 "--soundrate    x       Set sound playback rate to x Hz.\n"
 "--soundq      {0|1|2}  Set sound quality. (0 = Low 1 = High 2 = Very High)\n"
 "--soundbufsize x       Set sound buffer size to x ms.\n"
+"--audioDriver {0|1}    Set audio driver. (0 = SDL 1 = Qt)\n"
 "--volume      {0-256}  Set volume to x.\n"
 "--soundrecord  f       Record sound to file f.\n"
 "--playmov      f       Play back a recorded FCM/FM2/FM3 movie from filename f.\n"
@@ -672,6 +852,7 @@ static const char *DriverUsage =
 "--ripsubs      f       Convert movie's subtitles to srt\n"
 "--subtitles    {0|1}   Enable subtitle display\n"
 "--fourscore    {0|1}   Enable fourscore emulation\n"
+"--fkbenable    {0|1}   Auto-enable the Family Keyboard when a loaded game uses it\n"
 "--no-config    {0|1}   Use default config file and do not save\n"
 "--net          s       Connect to server 's' for TCP/IP network play.\n"
 "--port         x       Use TCP/IP port x for network play.\n"
@@ -696,6 +877,13 @@ static void ShowUsage(const char *prog)
 	FCEUD_Message("Starting " FCEU_NAME_AND_VERSION "...\n");
 	printf("\nUsage is as follows:\n%s <options> filename\n\n",prog);
 	puts(DriverUsage);
+	puts ("--choose-config-location  Always open the storage location selector (no value required).\n"
+	      "                          Ignores FCEUX_CONFIG_DIR/FCEUX_HOME for this launch.");
+	puts ("--choose-language         Always open the language selector (no value required).\n"
+	      "                          Only has an effect when translations are available.");
+	puts ("--config-dir folder       Use this storage directory for this launch only; not remembered.\n"
+	      "                          Overrides FCEUX_CONFIG_DIR/FCEUX_HOME. Cannot be combined\n"
+	      "                          with --choose-config-location.");
 #ifdef _S9XLUA_H
 	puts ("--loadlua      f       Loads lua script from filename f.");
 #endif
@@ -764,6 +952,13 @@ int  fceuWrapperInit( int argc, char *argv[] )
 
 	FCEUD_Message("Starting " FCEU_NAME_AND_VERSION "...\n");
 
+	// Create the Lua output service on the GUI thread, before any script runs.
+	LuaConsoleOutput::instance();
+	LuaUi::init();
+#ifdef _S9XLUA_H
+	FCEU_LuaSetYieldHandler(LuaYieldToGui);
+#endif
+
 	/* SDL_INIT_VIDEO Needed for (joystick config) event processing? */
 	if (SDL_Init(SDL_INIT_VIDEO)) 
 	{
@@ -807,18 +1002,28 @@ int  fceuWrapperInit( int argc, char *argv[] )
 
 	if (!noconfig)
 	{
-		g_config->save();
+		if (g_config->save() != 0)
+		{
+			QMessageBox::critical(nullptr, QObject::tr("Configuration storage"),
+				QObject::tr("Could not save fceux.cfg in the selected storage directory. "
+					"Check the directory permissions and available disk space."));
+			exit(-1);
+		}
 	}
 
 	// update the input devices
 	UpdateInput(g_config);
+
+#ifdef FCEUX_HAS_RETRO_ACHIEVEMENTS
+	// Needs the parsed config, and has to exist before any game is loaded.
+	RetroAchievements::create();
+#endif
 
 	// check for a .fcm file to convert to .fm2
 	g_config->getOption ("SDL.FCMConvert", &s);
 	g_config->setOption ("SDL.FCMConvert", "");
 	if (!s.empty())
 	{
-		int okcount = 0;
 		std::string infname = s.c_str();
 		// produce output filename
 		std::string outname;
@@ -831,21 +1036,20 @@ int  fceuWrapperInit( int argc, char *argv[] )
 		MovieData md;
 		EFCM_CONVERTRESULT result = convert_fcm (md, infname);
 
-		if (result == FCM_CONVERTRESULT_SUCCESS) {
-			okcount++;
-        // *outf = new EMUFILE;
-		EMUFILE_FILE* outf = FCEUD_UTF8_fstream (outname, "wb");
-		md.dump (outf,false);
-		delete outf;
-		FCEUD_Message ("Your file has been converted to FM2.\n");
-	}
-	else {
-		FCEUD_Message ("Something went wrong while converting your file...\n");
-	}
+		if (result == FCM_CONVERTRESULT_SUCCESS)
+		{
+			EMUFILE_FILE* outf = FCEUD_UTF8_fstream (outname, "wb");
+			md.dump (outf,false);
+			delete outf;
+			FCEUD_Message ("Your file has been converted to FM2.\n");
+		}
+		else {
+			FCEUD_Message ("Something went wrong while converting your file...\n");
+		}
 	  
 		DriverKill();
-	  SDL_Quit();
-	  return 0;
+		SDL_Quit();
+		return 0;
 	}
 	// If x/y res set to 0, store current display res in SDL.LastX/YRes
 	int yres, xres;
@@ -868,6 +1072,7 @@ int  fceuWrapperInit( int argc, char *argv[] )
 	g_config->getOption ("SDL.CheatsDisableAutoLS", &disableAutoLSCheats);
 
 	g_config->getOption ("SDL.DrawInputAids", &drawInputAidsEnable);
+	g_config->getOption ("SDL.ShowMovieStatusSymbols", &showStatusIconOpt);
 
 	// Initialize Autofire Pattern
 	int autofireOnFrames=1, autofireOffFrames=1;
@@ -1164,7 +1369,13 @@ int  fceuWrapperInit( int argc, char *argv[] )
 
 int  fceuWrapperClose( void )
 {
+	vsyncMonitorStop();
+
 	CloseGame();
+
+#ifdef FCEUX_HAS_RETRO_ACHIEVEMENTS
+	RetroAchievements::destroy();
+#endif
 
 	// exit the infrastructure
 	FCEUI_Kill();
@@ -1196,6 +1407,7 @@ FCEUD_Update(uint8 *XBuf,
 	 int32 *Buffer,
 	 int Count)
 {
+	FCEU_PROFILE_FUNC("EMU Thread Audio/Video Update");
 	int blitDone = 0;
 	//extern int FCEUDnetplay;
 
@@ -1327,6 +1539,7 @@ FCEUD_Update(uint8 *XBuf,
 
 static void DoFun(int frameskip, int periodic_saves)
 {
+	FCEU_PROFILE_FUNC("EMU Thread DoFun");
 	uint8 *gfx = 0;
 	int32 *sound = 0;
 	int32 ssize = 0;
@@ -1372,22 +1585,85 @@ static void DoFun(int frameskip, int periodic_saves)
 	//}
 	
 	emulatorCycleCount++;
+
+	// Measured once per emulated frame on this thread over one second windows, the same
+	// way the video overlay measures its FPS, for the text overlay display.
+	{
+		static uint64 fpsWindowStart = 0;
+		static unsigned int fpsFrameCount = 0;
+		const uint64 ts = FCEUD_GetTime();
+
+		if (fpsWindowStart == 0)
+		{
+			fpsWindowStart = ts;
+		}
+		const uint64 da = ts - fpsWindowStart;
+
+		if (da > FCEUD_GetTimeFreq())
+		{
+			emulatorMeasuredFps = (double)fpsFrameCount / ((double)da / FCEUD_GetTimeFreq());
+			fpsFrameCount = 0;
+			fpsWindowStart = ts;
+		}
+		fpsFrameCount++;
+	}
 }
 
 static std::string lockFile;
 static bool debugMutexLock = false;
+static std::atomic<int> reqEmuLock = 0;
+static thread_local int wrapperMutexLockDepth = 0;
 
-void fceuWrapperLock(const char *filename, int line, const char *func)
+bool fceuOnEmulationThread()
 {
-	fceuWrapperLock();
+	const bool isEmuThread = (consoleWindow != nullptr) &&
+		(QThread::currentThread() == consoleWindow->emulatorThread);
+	return isEmuThread;
+}
+
+static void emuThreadPreemptEntryLogic()
+{
+	const bool isEmuThread = fceuOnEmulationThread();
+
+	if (isEmuThread)
+	{
+		if (wrapperMutexLockDepth == 0)
+		{
+			if (reqEmuLock.load() > 0)
+			{
+				FCEU_PROFILE_FUNC("CPU Yield - EMU Lock Contention");
+				do
+				{
+					QThread::yieldCurrentThread();
+				} while (reqEmuLock.load() > 0);
+			}
+		}
+	}
+	else
+	{
+		++reqEmuLock;
+	}
+}
+
+static void emuThreadPreemptExitLogic()
+{
+	if (!fceuOnEmulationThread())
+	{
+		--reqEmuLock;
+	}
+}
+
+int fceuWrapperLock(const char *filename, int line, const char *func)
+{
+	const int mutexLockCount = fceuWrapperLock();
 
 	if ( debugMutexLock )
 	{
 		char txt[32];
 
-		if ( mutexLocks > 1 )
+		if ( mutexLockCount > 1 )
 		{
-			printf("Recursive Lock:%i\n", mutexLocks );
+			printf("Recursive Lock:%i\n", mutexLockCount );
 			printf("Already Locked By: %s\n", lockFile.c_str() );
 			printf("Requested By: %s:%i - %s\n", filename, line, func );
 		}
@@ -1396,17 +1672,16 @@ void fceuWrapperLock(const char *filename, int line, const char *func)
 		lockFile.append(txt);
 		lockFile.append(func);
 	}
+	return mutexLockCount;
 }
 
-void fceuWrapperLock(void)
+int fceuWrapperLock(void)
 {
-	mutexPending++;
-	if ( consoleWindow != NULL )
-	{
-		consoleWindow->emulatorMutex.lock();
-	}
-	mutexPending--;
-	mutexLocks++;
+	emuThreadPreemptEntryLogic();
+	const int mutexLockCount = ++mutexLocks;
+	consoleWin_t::emulatorMutex.lock();
+	++wrapperMutexLockDepth;
+	return mutexLockCount;
 }
 
 bool fceuWrapperTryLock(const char *filename, int line, const char *func, int timeout)
@@ -1428,36 +1703,72 @@ bool fceuWrapperTryLock(const char *filename, int line, const char *func, int ti
 
 bool fceuWrapperTryLock(int timeout)
 {
-	bool lockAcq = false;
-
-	mutexPending++;
-	if ( consoleWindow != NULL )
-	{
-		lockAcq = consoleWindow->emulatorMutex.tryLock( timeout );
-	}
-	mutexPending--;
+	emuThreadPreemptEntryLogic();
+	const bool lockAcq = consoleWin_t::emulatorMutex.tryLock( timeout );
 
 	if ( lockAcq )
 	{
 		mutexLocks++;
+		++wrapperMutexLockDepth;
+	}
+	else
+	{
+		emuThreadPreemptExitLogic();
 	}
 	return lockAcq;
 }
 
 void fceuWrapperUnLock(void)
 {
-	if ( mutexLocks > 0 )
-	{
-		mutexLocks--;
-		if ( consoleWindow != NULL )
-		{
-			consoleWindow->emulatorMutex.unlock();
-		}
-	}
-	else
+	emuThreadPreemptExitLogic();
+	const int mutexLockCount = --mutexLocks;
+	--wrapperMutexLockDepth;
+	consoleWin_t::emulatorMutex.unlock();
+
+	if ( mutexLockCount < 0 )
 	{
 		printf("Error: Mutex is Already UnLocked\n");
 		//abort(); // Uncomment to catch a stack trace
+	}
+}
+
+// Fully releases the emulator lock held by this thread and takes it back,
+// letting any GUI thread waiting for the lock go first.
+void fceuWrapperYieldLock(void)
+{
+	const int depth = wrapperMutexLockDepth;
+
+	for (int i = 0; i < depth; i++)
+	{
+		fceuWrapperUnLock();
+	}
+	QThread::yieldCurrentThread();
+
+	// On the emulation thread, the first relock waits for pending GUI requests.
+	for (int i = 0; i < depth; i++)
+	{
+		fceuWrapperLock();
+	}
+}
+
+// Releases every lock level owned by the current thread and returns the
+// count, for code that must block on the GUI thread without holding the lock.
+int fceuWrapperReleaseLock(void)
+{
+	const int depth = wrapperMutexLockDepth;
+
+	for (int i = 0; i < depth; i++)
+	{
+		fceuWrapperUnLock();
+	}
+	return depth;
+}
+
+void fceuWrapperReacquireLock(int depth)
+{
+	for (int i = 0; i < depth; i++)
+	{
+		fceuWrapperLock();
 	}
 }
 
@@ -1468,54 +1779,36 @@ bool fceuWrapperIsLocked(void)
 
 int  fceuWrapperUpdate( void )
 {
-	bool lock_acq;
-	static bool mutexLockFail = false;
-
-	// If a request is pending, 
-	// sleep to allow request to be serviced.
-	if ( mutexPending > 0 )
-	{
-		msleep( 16 );
-	}
-
-	lock_acq = fceuWrapperTryLock( __FILE__, __LINE__, __func__ );
-
-	if ( !lock_acq )
-	{
-		if ( GameInfo )
-		{
-			if ( !mutexLockFail )
-			{
-				printf("Warning: Emulator Thread Failed to Acquire Mutex - GUI has Lock\n");
-			}
-			mutexLockFail = true;
-		}
-		msleep( 16 );
-
-		return -1;
-	}
-	mutexLockFail = false;
-	emulatorHasMutex = 1;
-
 	// For netplay, set pause if we do not have input ready for all players
-	if (NetPlayActive())
-	{
-		if (NetPlayFrameWait())
-		{
-			FCEUI_SetNetPlayPause(true);
-		}
-		else
-		{
-			FCEUI_SetNetPlayPause(false);
-		}
-	}
-	else
-	{
-		FCEUI_SetNetPlayPause(false);
-	}
+	const bool netPlayPaused = NetPlayActive() && !NetPlayWaitForInput(100lu);
  
-	if ( GameInfo )
+	bool lock_acq = false;
+	do
 	{
+		FCEU_PROFILE_FUNC("EMU Thread Wrapper Lock");
+		lock_acq = fceuWrapperTryLock( __FILE__, __LINE__, __func__ );
+
+	} while (!lock_acq);
+
+	FCEUI_SetNetPlayPause(netPlayPaused);
+
+#ifdef __FCEU_TEST_SERVER_ENABLE__
+	const bool testMode = testModeEnabled.load() && !testRealtime.load();
+	const bool testFramePending = testFramesRequested.load() > testFramesCompleted.load();
+
+	if ( GameInfo && (!testMode || testFramePending) )
+#else
+	if ( GameInfo )
+#endif
+	{
+#ifdef __FCEU_TEST_SERVER_ENABLE__
+		if (testMode)
+		{
+			FCEUI_SetEmulationPaused(EMULATIONPAUSED_PAUSED | EMULATIONPAUSED_FA);
+		}
+#endif
+		emuThreadPollInputs();
+
 #ifdef __FCEU_QSCRIPT_ENABLE__
 		auto* qscriptMgr = QtScriptManager::getInstance();
 
@@ -1523,15 +1816,32 @@ int  fceuWrapperUpdate( void )
 
 		if (scriptsLoaded)
 		{
+			FCEU_PROFILE_FUNC("JS FrameBeginUpdate");
 			qscriptMgr->frameBeginUpdate();
 		}
 #endif
 
+#ifdef __FCEU_TEST_SERVER_ENABLE__
+		const unsigned int cycleCountBefore = emulatorCycleCount;
+#endif
 		DoFun(frameskip, periodic_saves);
+		injectEmuLoad();
+#ifdef __FCEU_TEST_SERVER_ENABLE__
+		// DoFun increments emulatorCycleCount only when it emulates a frame.
+		if (testMode && emulatorCycleCount != cycleCountBefore)
+		{
+			{
+				std::lock_guard<std::mutex> frameLock(testFrameMutex);
+				testFramesCompleted.fetch_add(1);
+			}
+			testFrameCondition.notify_all();
+		}
+#endif
 	
 #ifdef __FCEU_QSCRIPT_ENABLE__
 		if (scriptsLoaded)
 		{
+			FCEU_PROFILE_FUNC("JS FrameEndUpdate");
 			qscriptMgr->frameFinishedUpdate();
 		}
 #endif
@@ -1540,17 +1850,16 @@ int  fceuWrapperUpdate( void )
 
 		fceuWrapperUnLock();
 
-		emulatorHasMutex = 0;
-
 		if ( consoleWindow )
 		{
 			consoleWindow->emulatorThread->signalFrameFinished();
 		}
 
-#ifdef __FCEU_PROFILER_ENABLE__
-		FCEU_profiler_log_thread_activity();
-#endif
+#ifdef __FCEU_TEST_SERVER_ENABLE__
+		while ( !testMode && SpeedThrottle() )
+#else
 		while ( SpeedThrottle() )
+#endif
 		{
 			// Input device processing is in main thread
 			// because to MAC OS X SDL2 requires it.
@@ -1561,12 +1870,11 @@ int  fceuWrapperUpdate( void )
 	{
 		fceuWrapperUnLock();
 
-		emulatorHasMutex = 0;
-
-#ifdef __FCEU_PROFILER_ENABLE__
-		FCEU_profiler_log_thread_activity();
-#endif
+#ifdef __FCEU_TEST_SERVER_ENABLE__
+		msleep( GameInfo && testMode ? 1 : 100 );
+#else
 		msleep( 100 );
+#endif
 	}
 	return 0;
 }
@@ -2046,6 +2354,8 @@ int FCEUD_ShowStatusIcon(void)
 void FCEUD_ToggleStatusIcon(void)
 {
 	showStatusIconOpt = !showStatusIconOpt;
+	g_config->setOption("SDL.ShowMovieStatusSymbols", showStatusIconOpt ? 1 : 0);
+	g_config->save();
 }
 
 bool FCEUD_ShouldDrawInputAids(void)
@@ -2056,4 +2366,3 @@ bool FCEUD_ShouldDrawInputAids(void)
 void FCEUD_TurboOn (void) { turbo = true; };
 void FCEUD_TurboOff   (void) { turbo = false; };
 void FCEUD_TurboToggle(void) { turbo = !turbo; };
-

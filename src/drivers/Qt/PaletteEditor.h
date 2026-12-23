@@ -29,7 +29,7 @@ class nesColorPickerDialog_t : public QDialog
 		~nesColorPickerDialog_t(void);
 
 	protected:
-		void closeEvent(QCloseEvent *event);
+		void closeEvent(QCloseEvent *event) override;
 
 	private:
 		QColorDialog *colorDialog;
@@ -68,12 +68,12 @@ class nesPaletteView : public QWidget
 		int   exportToFileACT( const char *filepath );
 
 	protected:
-		void paintEvent(QPaintEvent *event);
-		void resizeEvent(QResizeEvent *event);
-		void keyPressEvent(QKeyEvent *event);
-		void mouseMoveEvent(QMouseEvent *event);
-		void mousePressEvent(QMouseEvent * event);
-		void contextMenuEvent(QContextMenuEvent *event);
+		void paintEvent(QPaintEvent *event) override;
+		void resizeEvent(QResizeEvent *event) override;
+		void keyPressEvent(QKeyEvent *event) override;
+		void mouseMoveEvent(QMouseEvent *event) override;
+		void mousePressEvent(QMouseEvent * event) override;
+		void contextMenuEvent(QContextMenuEvent *event) override;
 
 		QFont  font;
 		QPoint selCell;
@@ -100,15 +100,22 @@ class PaletteEditorDialog_t : public QDialog
 		nesPaletteView  *palView;
 
 	protected:
-		void closeEvent(QCloseEvent *event);
+		void closeEvent(QCloseEvent *event) override;
 
 		QAction *undoAct;
 		QAction *redoAct;
 		QTimer  *updateTimer;
 	private:
+		void applyReorder( const QString &desc, const int *srcIdx );
+		void reorderToVsPpu( int ppuIdx );
+		void reorderFromVsPpu( int ppuIdx );
+		bool hasEditorChanges(void) const;
+		void recordSyncedPalette(void);
+		QColor syncedPalette[nesPaletteView::NUM_COLORS];
 
 	public slots:
 		void closeWindow(void);
+		void syncActivePalette(void);
 	private slots:
 		void updatePeriodic(void);
 		void openPaletteFileDialog(void);
@@ -119,6 +126,8 @@ class PaletteEditorDialog_t : public QDialog
 		void redoLastOperation(void);
 
 };
+
+void notifyPaletteEditorPaletteChanged(void);
 
 class nesPalettePickerView : public QWidget
 {
@@ -140,12 +149,12 @@ class nesPalettePickerView : public QWidget
 		void    setPalAddr( int a );
 
 	protected:
-		void paintEvent(QPaintEvent *event);
-		void resizeEvent(QResizeEvent *event);
-		void keyPressEvent(QKeyEvent *event);
-		void mouseMoveEvent(QMouseEvent *event);
-		void mousePressEvent(QMouseEvent * event);
-		void contextMenuEvent(QContextMenuEvent *event);
+		void paintEvent(QPaintEvent *event) override;
+		void resizeEvent(QResizeEvent *event) override;
+		void keyPressEvent(QKeyEvent *event) override;
+		void mouseMoveEvent(QMouseEvent *event) override;
+		void mousePressEvent(QMouseEvent * event) override;
+		void contextMenuEvent(QContextMenuEvent *event) override;
 
 		QFont  font;
 		QPoint selCell;
@@ -173,7 +182,7 @@ class nesPalettePickerDialog : public QDialog
 		nesPalettePickerView  *palView;
 
 	protected:
-		void closeEvent(QCloseEvent *event);
+		void closeEvent(QCloseEvent *event) override;
 
 		int  palIdx;
 		int  palAddr;
@@ -188,3 +197,5 @@ class nesPalettePickerDialog : public QDialog
 		void okButtonClicked(void);
 
 };
+
+int openPaletteEditorWindow( QWidget *parent );

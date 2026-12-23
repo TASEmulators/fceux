@@ -3,21 +3,17 @@
 
 #pragma once
 
-#include <QWidget>
 #include <QDialog>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
-#include <QComboBox>
 #include <QCheckBox>
 #include <QPushButton>
-#include <QLabel>
 #include <QTimer>
-#include <QFrame>
-#include <QGroupBox>
-#include <QTreeWidget>
-#include <QTreeWidgetItem>
+#include <QLabel>
 
 #include "Qt/main.h"
+
+class FrameTimingDisplay;
 
 class FrameTimingDialog_t : public QDialog
 {
@@ -28,30 +24,23 @@ public:
 	~FrameTimingDialog_t(void);
 
 protected:
-	void closeEvent(QCloseEvent *event);
+	bool event(QEvent *event) override;
+	void closeEvent(QCloseEvent *event) override;
 
+	QLabel *paintOutcomeNote;
 	QTimer *updateTimer;
 	QCheckBox *timingEnable;
-	QTreeWidgetItem *frameTimeAbs;
-	QTreeWidgetItem *frameTimeDel;
-	QTreeWidgetItem *frameTimeWork;
-	QTreeWidgetItem *frameTimeWorkPct;
-	QTreeWidgetItem *frameTimeIdle;
-	QTreeWidgetItem *frameTimeIdlePct;
-	QTreeWidgetItem *frameLateCount;
-	QTreeWidgetItem *videoTimeAbs;
-	QTreeWidgetItem *emuSignalDelay;
-	QGroupBox *statFrame;
-
-	QTreeWidget *tree;
+	FrameTimingDisplay *statsDisplay;
 
 private:
-	void updateTimingStats(void);
+	QString pacingText(void) const;
 
 public slots:
 	void closeWindow(void);
 private slots:
 	void updatePeriodic(void);
 	void resetTimingClicked(void);
-	void timingEnableChanged(int state);
+	void timingEnableChanged(bool state);
 };
+
+int openFrameTimingWindow( QWidget *parent );

@@ -3,6 +3,8 @@
 
 #include "common/configSys.h"
 
+bool InitConfigLocation(bool forceSelection = false, const QString &directoryOverride = QString());
+QString FindExistingConfigDirectory(void);
 Config *InitConfig(void);
 void UpdateEMUCore(Config *);
 int LoadCPalette(const std::string &file);
@@ -34,7 +36,7 @@ enum HOTKEY {
 	// Select State Slot
 	HK_SELECT_STATE_0, HK_SELECT_STATE_1, HK_SELECT_STATE_2, HK_SELECT_STATE_3, HK_SELECT_STATE_4,
 	HK_SELECT_STATE_5, HK_SELECT_STATE_6, HK_SELECT_STATE_7, HK_SELECT_STATE_8, HK_SELECT_STATE_9, 
-	HK_SELECT_STATE_NEXT, HK_SELECT_STATE_PREV,
+	HK_SELECT_STATE_NEXT, HK_SELECT_STATE_PREV, HK_SELECT_STATE_BANK_NEXT, HK_SELECT_STATE_BANK_PREV,
 
 	// State Recorder
 	HK_LOAD_PREV_STATE, HK_LOAD_NEXT_STATE,
@@ -63,6 +65,7 @@ enum HOTKEY {
 	HK_FA_LAG_SKIP,
 	HK_VOLUME_MUTE, HK_VOLUME_DOWN, HK_VOLUME_UP,
 	HK_FKB_ENABLE,
+	HK_GAMEPAD_MENU,
 	HK_MAX};
 
 int getHotKeyConfig( int i, const char **nameOut, const char **keySeqOut, const char **titleOut = NULL, const char **groupOut = NULL );
@@ -70,4 +73,3 @@ int getHotKeyConfig( int i, const char **nameOut, const char **keySeqOut, const 
 int getHotKeyIndexByName( const char *name );
 
 #endif
-

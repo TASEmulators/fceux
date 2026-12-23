@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <iosfwd>
+#include <vector>
 
 FILE *FCEUD_UTF8fopen(const char *fn, const char *mode);
 inline FILE *FCEUD_UTF8fopen(const std::string &n, const char *mode) { return FCEUD_UTF8fopen(n.c_str(),mode); }
@@ -81,6 +82,10 @@ void FCEUI_SetInputFourscore(bool attachFourscore);
 bool FCEUI_GetInputFourscore();
 //tells whether the microphone is used
 bool FCEUI_GetInputMicrophone();
+#ifdef __FCEU_TEST_SERVER_ENABLE__
+void FCEUI_SetTestInputOverride(bool enabled);
+void FCEUI_SetTestPadState(int port, uint8 buttons);
+#endif
 
 void FCEUI_UseInputPreset(int preset);
 
@@ -164,6 +169,8 @@ void FCEUI_SetSoundQuality(int quality);
 void FCEUD_SoundToggle(void);
 void FCEUD_SoundVolumeAdjust(int);
 
+int FCEUI_GetStateBank();
+int FCEUI_SetStateBank(int, bool);
 int FCEUI_SelectState(int, int);
 extern void FCEUI_SelectStateNext(int);
 
@@ -364,6 +371,30 @@ enum EFCEUI
 
 //checks whether an EFCEUI is valid right now
 bool FCEU_IsValidUI(EFCEUI ui);
+
+// RetroAchievements hardcore mode. Always false in builds without RetroAchievements. While it is
+// active the core refuses save state loads, rewind, slow motion, frame advance and cheats.
+bool FCEU_HardcoreActive(void);
+// To be called by the driver (emulator lock held) after FCEU_HardcoreActive() has changed. Becoming
+// active resets the game, leaving it brings the cheats back.
+void FCEU_HardcoreModeChanged(void);
+
+#ifdef FCEUX_HAS_RETRO_ACHIEVEMENTS
+// RetroAchievements hooks, implemented by the driver. All of them are called on
+// the emulator thread (or the thread loading the game) with the emulator lock held.
+bool FCEUD_RetroAchievementsIsHardcore(void);
+void FCEUD_RetroAchievementsGameLoaded(void);
+// Re-opens the loaded game from the paths in GameInfo (archive and IPS patch included) and reads it
+// into image, so the driver does not have to keep a copy of the ROM around.
+bool FCEU_ReadLoadedRomImage(std::vector<uint8> &image);
+void FCEUD_RetroAchievementsGameClosed(void);
+void FCEUD_RetroAchievementsFrame(void);
+void FCEUD_RetroAchievementsReset(void);
+// Progress data stored in savestates. Serialize returns false when there is nothing to store.
+// Deserialize with null data restarts tracking.
+bool FCEUD_RetroAchievementsSerialize(std::vector<uint8> &data);
+void FCEUD_RetroAchievementsDeserialize(const uint8 *data, size_t size);
+#endif
 
 #ifdef __cplusplus
 extern "C"

@@ -28,7 +28,10 @@
 #include "Qt/nes_shm.h"
 #include "Qt/throttle.h"
 #include "Qt/fceuWrapper.h"
+#include "../../profiler.h"
+
 #include "Qt/ConsoleViewerSDL.h"
+#include "Qt/ConsoleTextOverlay.h"
 #include "Qt/ConsoleUtilities.h"
 #include "Qt/ConsoleWindow.h"
 
@@ -78,6 +81,9 @@ ConsoleViewSDL_t::ConsoleViewSDL_t(QWidget *parent)
 	sdlWindow   = NULL;
 	sdlRenderer = NULL;
 	sdlTexture  = NULL;
+	overlayTexture = NULL;
+	overlayTexW = 0;
+	overlayTexH = 0;
 	sdlCursor   = NULL;
 
 	vsyncEnabled = false;
@@ -164,6 +170,14 @@ void ConsoleViewSDL_t::setVsyncEnable( bool ena )
 
 		reset();
 	}
+}
+
+QImage ConsoleViewSDL_t::getFrameImage(void)
+{
+	if (!nes_shm)
+		return QImage();
+	return copyLocalBufferToImage(localBuf, localBufSize,
+		nes_shm->video.ncol, nes_shm->video.nrow);
 }
 
 void ConsoleViewSDL_t::setLinearFilterEnable( bool ena )
@@ -327,7 +341,11 @@ int ConsoleViewSDL_t::init(void)
 		}		
 	}
 
-	SDL_GetRendererOutputSize( sdlRenderer, &sdlRendW, &sdlRendH );
+	if ( SDL_GetRendererOutputSize( sdlRenderer, &sdlRendW, &sdlRendH ) != 0 )
+	{
+		fprintf(stderr, "[SDL] Failed to get renderer output size: %s\n", SDL_GetError());
+		return -1;
+	}
 
 	printf("[SDL] Renderer Output Size: %i x %i \n", sdlRendW, sdlRendH );
 
@@ -342,8 +360,36 @@ int ConsoleViewSDL_t::init(void)
 	return 0;
 }
 
+QString ConsoleViewSDL_t::driverInfo(void)
+{
+	SDL_version ver;
+	SDL_GetVersion( &ver );
+
+	QString info = QStringLiteral("SDL %1.%2.%3").arg( ver.major ).arg( ver.minor ).arg( ver.patch );
+
+	SDL_RendererInfo rinfo;
+	if ( sdlRenderer && (SDL_GetRendererInfo( sdlRenderer, &rinfo ) == 0) )
+	{
+		info += QStringLiteral(", %1 renderer").arg( QString::fromUtf8( rinfo.name ) );
+	}
+	const char *videoDriver = SDL_GetCurrentVideoDriver();
+	if ( videoDriver )
+	{
+		info += QStringLiteral(", %1 video").arg( QString::fromUtf8( videoDriver ) );
+	}
+	return info;
+}
+
 void ConsoleViewSDL_t::cleanup(void)
 {
+	if (overlayTexture)
+	{
+		SDL_DestroyTexture(overlayTexture);
+		overlayTexture = NULL;
+		overlayTexW = 0;
+		overlayTexH = 0;
+		ConsoleTextOverlay::instance()->invalidate();
+	}
 	if (sdlTexture) 
 	{
 		SDL_DestroyTexture(sdlTexture);
@@ -487,6 +533,7 @@ void ConsoleViewSDL_t::showEvent(QShowEvent *event)
 
 void ConsoleViewSDL_t::resizeEvent(QResizeEvent *event)
 {
+	FCEU_PROFILE_FUNC("Viewer SDL resizeEvent");
 	QSize s;
 
 	s = event->size();
@@ -607,6 +654,7 @@ void ConsoleViewSDL_t::onDrawSignal(void)
 
 void ConsoleViewSDL_t::render(void)
 {
+	FCEU_PROFILE_FUNC("Viewer SDL render");
 	int nesWidth  = GL_NES_WIDTH;
 	int nesHeight = GL_NES_HEIGHT;
 	float ixScale = 1.0;
@@ -701,6 +749,24 @@ void ConsoleViewSDL_t::render(void)
 		return;
 	}
 
+	// Qt geometry and mouse coordinates are logical pixels; SDL renders to the
+	// output in physical pixels, which can change when the window moves screens.
+	if ( SDL_GetRendererOutputSize( sdlRenderer, &sdlRendW, &sdlRendH ) != 0 )
+	{
+		fprintf(stderr, "[SDL] Failed to get renderer output size: %s\n", SDL_GetError());
+		return;
+	}
+	if ( view_width <= 0 || view_height <= 0 || sdlRendW <= 0 || sdlRendH <= 0 )
+	{
+		return;
+	}
+	if ( SDL_RenderSetScale( sdlRenderer, (float)sdlRendW / view_width,
+		(float)sdlRendH / view_height ) != 0 )
+	{
+		fprintf(stderr, "[SDL] Failed to set renderer scale: %s\n", SDL_GetError());
+		return;
+	}
+
 	if ( bgColor )
 	{
 		SDL_SetRenderDrawColor( sdlRenderer, bgColor->red(), bgColor->green(), bgColor->blue(), 255 );
@@ -723,6 +789,59 @@ void ConsoleViewSDL_t::render(void)
 	SDL_Rect dest = { sx, sy, rw, rh };
 	SDL_RenderCopy(sdlRenderer, sdlTexture, &source, &dest);
 
+	// Text overlay is laid out over the whole surface, including outside of the image
+	{
+		FCEU_PROFILE_FUNC("Viewer SDL text overlay");
+
+		const ConsoleTextOverlay::Layer &layer = ConsoleTextOverlay::instance()->render(
+			QSize(view_width, view_height), 1.0, QRect(sx, sy, rw, rh));
+
+		if ( layer.pixels && (layer.width > 0) && (layer.height > 0) )
+		{
+			bool fullUpload = false;
+
+			if ( !overlayTexture || (overlayTexW != layer.width) || (overlayTexH != layer.height) )
+			{
+				if ( overlayTexture )
+				{
+					SDL_DestroyTexture(overlayTexture);
+				}
+				overlayTexture = SDL_CreateTexture(sdlRenderer, SDL_PIXELFORMAT_ARGB8888,
+					SDL_TEXTUREACCESS_STATIC, layer.width, layer.height);
+				overlayTexW = layer.width;
+				overlayTexH = layer.height;
+
+				if ( overlayTexture )
+				{
+					SDL_SetTextureBlendMode(overlayTexture, SDL_BLENDMODE_BLEND);
+				}
+				fullUpload = true;
+			}
+
+			// Only the text rectangles are ever drawn, so only those need to be uploaded
+			if ( overlayTexture && (fullUpload || layer.changed) )
+			{
+				for ( const QRect &r : layer.textRects )
+				{
+					const SDL_Rect sr = { r.x(), r.y(), r.width(), r.height() };
+
+					SDL_UpdateTexture(overlayTexture, &sr,
+						layer.pixels + ((size_t)r.y() * layer.width) + r.x(), layer.width * (int)sizeof(uint32_t));
+				}
+			}
+
+			if ( overlayTexture )
+			{
+				for ( const QRect &r : layer.textRects )
+				{
+					const SDL_Rect sr = { r.x(), r.y(), r.width(), r.height() };
+
+					SDL_RenderCopy(sdlRenderer, overlayTexture, &sr, &sr);
+				}
+			}
+		}
+	}
+
 	SDL_RenderPresent(sdlRenderer);
 
 	videoBufferSwapMark();
@@ -731,4 +850,5 @@ void ConsoleViewSDL_t::render(void)
 	drawTimer->start();
 
 	nes_shm->render_count++;
+	videoFramePresentMark();
 }

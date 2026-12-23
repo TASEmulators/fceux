@@ -38,6 +38,7 @@
 #include "input.h"
 #include "zlib.h"
 #include "driver.h"
+#include "profiler.h"
 #ifdef _S9XLUA_H
 #include "fceulua.h"
 #endif
@@ -57,6 +58,7 @@
 //#include <unistd.h> //mbg merge 7/17/06 removed
 
 #include <vector>
+#include <atomic>
 #include <fstream>
 
 using namespace std;
@@ -65,8 +67,15 @@ static void (*SPreSave)(void) = NULL;
 static void (*SPostSave)(void) = NULL;
 static void (*SPostLoad)(bool) = NULL;
 
-static int SaveStateStatus[10];
-static int StateShow;
+#ifdef __QT_DRIVER__
+static constexpr bool enableStateBankRollover = true;
+#else
+static constexpr bool enableStateBankRollover = false;
+#endif
+static constexpr int MaxSaveStateBank = MAX_SAVE_STATE_SLOTS / 10;
+static int saveStateBank=0;
+static int saveStateStatus[10];
+static int stateShow=0;
 
 //tells the save system innards that we're loading the old format
 bool FCEU_state_loading_old_format = false;
@@ -83,6 +92,7 @@ bool internalSaveLoad = false;
 
 bool backupSavestates = true;
 bool compressSavestates = true;  //By default FCEUX compresses savestates when a movie is inactive.
+bool zeroBasedStateSlots = false;
 
 // a temp memory stream. We'll be dumping some data here and then compress
 static EMUFILE_MEMORY memory_savestate;
@@ -219,7 +229,7 @@ static bool ReadStateChunk(EMUFILE* is, SFORMAT *sf, int size)
 	while(is->ftell()<temp+size)
 	{
 		uint32 tsize;
-		char toa[4];
+		char toa[4]={0};
 		if(is->fread(toa,4)<4)
 			return false;
 
@@ -253,6 +263,9 @@ static bool ReadStateChunks(EMUFILE* is, int32 totalsize)
 	uint32 size;
 	bool ret=true;
 	bool warned=false;
+#ifdef FCEUX_HAS_RETRO_ACHIEVEMENTS
+	bool retroAchProgressRead=false;
+#endif
 
 	read_sfcpuc=0;
 	read_snd=0;
@@ -341,6 +354,27 @@ static bool ReadStateChunks(EMUFILE* is, int32 totalsize)
 				else
 					read_sfcpuc=1;
 			}  break;
+		case 0x52:
+			// RetroAchievements progress. Always recognised so builds without the
+			// feature can still load states made by builds that have it.
+#ifdef FCEUX_HAS_RETRO_ACHIEVEMENTS
+			{
+				std::vector<uint8> progress(size);
+
+				if(size > 0 && is->fread((char*)progress.data(),size) == size)
+				{
+					FCEUD_RetroAchievementsDeserialize(progress.data(), size);
+					retroAchProgressRead = true;
+				}
+				else
+				{
+					ret=false;
+				}
+			}
+#else
+			is->fseek(size,SEEK_CUR);
+#endif
+			break;
 		default:
 			// for somebody's sanity's sake, at least warn about it:
 			if(!warned)
@@ -355,6 +389,15 @@ static bool ReadStateChunks(EMUFILE* is, int32 totalsize)
 		}
 	}
 	//endo:
+
+#ifdef FCEUX_HAS_RETRO_ACHIEVEMENTS
+	// A state without progress data (old state, or made without RetroAchievements): start tracking over.
+	// Not for TAS Editor states, which never carry it and are loaded constantly while seeking.
+	if(!retroAchProgressRead && !FCEUMOV_Mode(MOVIEMODE_TASEDITOR))
+	{
+		FCEUD_RetroAchievementsDeserialize(nullptr, 0);
+	}
+#endif
 
 	//mbg 6/16/08 - wtf
 	// if(X.mooPI==0xFF && !scan_chunks)
@@ -423,6 +466,22 @@ bool FCEUSS_SaveMS(EMUFILE* outstream, int compressionLevel)
 		totalsize += 5 + size;
 	}
 
+#ifdef FCEUX_HAS_RETRO_ACHIEVEMENTS
+	// Not saved in TAS Editor states, which are taken constantly and would only grow in size.
+	if(!FCEUMOV_Mode(MOVIEMODE_TASEDITOR))
+	{
+		std::vector<uint8> progress;
+
+		if(FCEUD_RetroAchievementsSerialize(progress))
+		{
+			os->fputc(0x52);
+			write32le((uint32)progress.size(), os);
+			os->fwrite((char*)progress.data(), progress.size());
+			totalsize += 5 + progress.size();
+		}
+	}
+#endif
+
 	if(SPreSave) SPreSave();
 	totalsize+=WriteStateChunk(os,0x10,SFMDATA);
 	if(SPostSave) SPostSave();
@@ -475,6 +534,7 @@ void FCEUSS_Save(const char *fname, bool display_message)
 			FCEU_DispMessage("Cannot save FCS in GG screen.",0);
 		return;
 	}
+	const int saveId = (saveStateBank*10) + CurrentState;
 
 	if(fname)	//If filename is given use it.
 	{
@@ -484,7 +544,7 @@ void FCEUSS_Save(const char *fname, bool display_message)
 	else		//Else, generate one
 	{
 		//FCEU_PrintError("daCurrentState=%d",CurrentState);
-		fn = FCEU_MakeFName(FCEUMKF_STATE,CurrentState,0);
+		fn = FCEU_MakeFName(FCEUMKF_STATE,saveId,0);
 
 		//backup existing savestate first
 		if (CheckFileExists(fn.c_str()) && backupSavestates)	//adelikat:  If the files exists and we are allowed to make backup savestates
@@ -502,7 +562,7 @@ void FCEUSS_Save(const char *fname, bool display_message)
 	if (st == NULL || st->get_fp() == NULL)
 	{
 		if (display_message)
-			FCEU_DispMessage("State %d save error.", 0, CurrentState);
+			FCEU_DispMessage("State %d save error.", 0, saveId);
 		return;
 	}
 
@@ -510,7 +570,7 @@ void FCEUSS_Save(const char *fname, bool display_message)
 	if (!internalSaveLoad)
 	{
 		LuaSaveData saveData;
-		CallRegisteredLuaSaveFunctions(CurrentState, saveData);
+		CallRegisteredLuaSaveFunctions(saveId, saveData);
 
 		std::string luaSaveFilename;
 		luaSaveFilename.assign(fn.c_str());
@@ -540,9 +600,9 @@ void FCEUSS_Save(const char *fname, bool display_message)
 
 	if(!fname)
 	{
-		SaveStateStatus[CurrentState] = 1;
+		saveStateStatus[CurrentState] = 1;
 		if (display_message)
-			FCEU_DispMessage("State %d saved.", 0, CurrentState);
+			FCEU_DispMessage("State %d saved.", 0, saveId);
 	}
 	redoSS = false;					//we have a new savestate so redo is not possible
 }
@@ -649,6 +709,13 @@ bool NetPlayStateLoadReq(EMUFILE* is);
 bool FCEUSS_LoadFP(EMUFILE* is, ENUM_SSLOADPARAMS params)
 {
 	if(!is) return false;
+
+	// Every state load funnels through here (user states, rewind, scripts, netplay, movies).
+	if(FCEU_HardcoreActive())
+	{
+		FCEU_DispMessage("Loading states is disabled in Hardcore mode.", 0);
+		return false;
+	}
 
 	//maybe make a backup savestate
 	bool backup = (params == SSLOADPARAM_BACKUP);
@@ -762,6 +829,8 @@ bool FCEUSS_Load(const char *fname, bool display_message)
 			FCEU_DispMessage("Cannot load FCS in GG screen.",0);
 		return false;
 	}
+	const int stateId = (saveStateBank*10) + CurrentState;
+
 	if (fname)
 	{
 		st = FCEUD_UTF8_fstream(fname, "rb");
@@ -769,7 +838,7 @@ bool FCEUSS_Load(const char *fname, bool display_message)
 	}
 	else
 	{
-		fn = FCEU_MakeFName(FCEUMKF_STATE,CurrentState,fname);
+		fn = FCEU_MakeFName(FCEUMKF_STATE,stateId,fname);
 		st=FCEUD_UTF8_fstream(fn.c_str(),"rb");
         	lastLoadstateMade.assign(fn);
 	}
@@ -778,10 +847,10 @@ bool FCEUSS_Load(const char *fname, bool display_message)
 	{
 		if (display_message)
 		{
-			FCEU_DispMessage("State %d load error.", 0, CurrentState);
+			FCEU_DispMessage("State %d load error.", 0, stateId);
 			//FCEU_DispMessage("State %d load error. Filename: %s", 0, CurrentState, fn.c_str());
 		}
-		SaveStateStatus[CurrentState] = 0;
+		saveStateStatus[CurrentState] = 0;
 		return false;
 	}
 
@@ -804,10 +873,10 @@ bool FCEUSS_Load(const char *fname, bool display_message)
 		{
 			if (display_message)
 			{
-				FCEU_DispMessage("State %d loaded.", 0, CurrentState);
+				FCEU_DispMessage("State %d loaded.", 0, stateId);
 				//FCEU_DispMessage("State %d loaded. Filename: %s", 0, CurrentState, fn.c_str());
 			}
-			SaveStateStatus[CurrentState] = 1;
+			saveStateStatus[CurrentState] = 1;
 		}
 
 		#ifdef _S9XLUA_H
@@ -825,7 +894,7 @@ bool FCEUSS_Load(const char *fname, bool display_message)
 				fclose(luaSaveFile);
 			}
 
-			CallRegisteredLuaLoadFunctions(CurrentState, saveData);
+			CallRegisteredLuaLoadFunctions(stateId, saveData);
 		}
 		#endif
 
@@ -844,11 +913,11 @@ bool FCEUSS_Load(const char *fname, bool display_message)
 	else
 	{
 		if(!fname)
-			SaveStateStatus[CurrentState] = 1;
+			saveStateStatus[CurrentState] = 1;
 
 		if (display_message)
 		{
-			FCEU_DispMessage("Error(s) reading state %d!", 0, CurrentState);
+			FCEU_DispMessage("Error(s) reading state %d!", 0, stateId);
 			//FCEU_DispMessage("Error(s) reading state %d! Filename: %s", 0, CurrentState, fn);
 		}
 		return 0;
@@ -857,23 +926,14 @@ bool FCEUSS_Load(const char *fname, bool display_message)
 
 void FCEUSS_CheckStates(void)
 {
-	FILE *st=NULL;
-	int ssel;
-
-	for(ssel=0;ssel<10;ssel++)
+	for(int ssel=0;ssel<10;ssel++)
 	{
-		st=FCEUD_UTF8fopen(FCEU_MakeFName(FCEUMKF_STATE,ssel,0),"rb");
-		if(st)
-		{
-			SaveStateStatus[ssel]=1;
-			fclose(st);
-		}
-		else
-			SaveStateStatus[ssel]=0;
+		const int saveId = (saveStateBank*10) + ssel;
+		saveStateStatus[ssel] = CheckFileExists(FCEU_MakeFName(FCEUMKF_STATE,saveId,0).c_str()) ? 1 : 0;
 	}
 
-	CurrentState=1;
-	StateShow=0;
+	CurrentState = zeroBasedStateSlots ? 0 : 1;
+	stateShow=0;
 }
 
 void ResetExState(void (*PreSave)(void), void (*PostSave)(void))
@@ -946,24 +1006,70 @@ void AddExState(void *v, uint32 s, int type, const char *desc)
 
 void FCEUI_SelectStateNext(int n)
 {
-	if(n>0)
+	bool willWrap = false;
+	const bool isIncr = (n > 0);
+	// First and last slot in selection order
+	const int firstSlot = zeroBasedStateSlots ? 0 : 1;
+	const int lastSlot  = zeroBasedStateSlots ? 9 : 0;
+	if(isIncr)
+	{
+		willWrap = CurrentState == lastSlot;
 		CurrentState=(CurrentState+1)%10;
+	}
 	else
+	{
+		willWrap = CurrentState == firstSlot;
 		CurrentState=(CurrentState+9)%10;
-	FCEUI_SelectState(CurrentState, 1);
+	}
+	if (willWrap && enableStateBankRollover)
+	{
+		const int bump = isIncr ? 1 : -1;
+		FCEUI_SetStateBank( saveStateBank + bump, true );
+	}
+	else
+	{
+		FCEUI_SelectState(CurrentState, 1);
+	}
+}
+
+int FCEUI_SetStateBank(int b, bool show)
+{
+	const int oldBank = saveStateBank;
+
+	if ( (b >= 0) && (b < MaxSaveStateBank) && (b != saveStateBank) )
+	{
+		const int oldState=CurrentState;
+		saveStateBank = b;
+		FCEUSS_CheckStates();
+		CurrentState=oldState;
+
+		if (show)
+		{
+			stateShow=180;
+			const int slot = (b*10) + CurrentState;
+			FCEU_DispMessage("-select state- %i",0, slot);
+		}
+	}
+	return oldBank;
+}
+
+int FCEUI_GetStateBank()
+{
+	return saveStateBank;
 }
 
 int FCEUI_SelectState(int w, int show)
 {
-	int oldstate=CurrentState;
+	const int oldstate=CurrentState;
 	FCEUSS_CheckStates();
-	if(w == -1) { StateShow = 0; return 0; } //mbg merge 7/17/06 had to make return a value
+	if(w == -1) { stateShow = 0; return 0; } //mbg merge 7/17/06 had to make return a value
 
 	CurrentState=w;
 	if(show)
 	{
-		StateShow=180;
-		FCEU_DispMessage("-select state-",0);
+		stateShow=180;
+		const int slot = (saveStateBank*10) + CurrentState;
+		FCEU_DispMessage("-select state- %i",0, slot);
 	}
 	return oldstate;
 }
@@ -972,27 +1078,25 @@ void FCEUI_SaveState(const char *fname, bool display_message)
 {
 	if(!FCEU_IsValidUI(FCEUI_SAVESTATE)) return;
 
-	StateShow = 0;
+	stateShow = 0;
 
 	FCEUSS_Save(fname, display_message);
 }
 
 int loadStateFailed = 0; // hack, this function should return a value instead
 
-bool file_exists(const char * filename)
-{
-    if (FILE * file = fopen(filename, "r")) //I'm sure, you meant for READING =)
-    {
-        fclose(file);
-        return true;
-    }
-    return false;
-}
 void FCEUI_LoadState(const char *fname, bool display_message)
 {
+	if(FCEU_HardcoreActive())
+	{
+		loadStateFailed = 1;
+		if(display_message)
+			FCEU_DispMessage("Loading states is disabled in Hardcore mode.", 0);
+		return;
+	}
 	if(!FCEU_IsValidUI(FCEUI_LOADSTATE)) return;
 
-	StateShow = 0;
+	stateShow = 0;
 	loadStateFailed = 0;
 
 	/* For network play, be load the state locally, and then save the state to a temporary file,
@@ -1007,7 +1111,7 @@ void FCEUI_LoadState(const char *fname, bool display_message)
 	{
 		FCEUI_MakeBackupMovie(false);	//Backup the movie before the contents get altered, but do not display messages
 	}
-	if (fname != NULL && !file_exists(fname))
+	if (fname != NULL && !CheckFileExists(fname))
 	{
 		loadStateFailed = 1;
 		return; // state doesn't exist; exit cleanly
@@ -1052,10 +1156,10 @@ void FCEUI_LoadState(const char *fname, bool display_message)
 
 void FCEU_DrawSaveStates(uint8 *XBuf)
 {
-	if(!StateShow) return;
+	if(!stateShow) return;
 
-	FCEU_DrawNumberRow(XBuf,SaveStateStatus,CurrentState);
-	StateShow--;
+	FCEU_DrawNumberRow(XBuf,saveStateStatus,CurrentState);
+	stateShow--;
 }
 
 //*************************************************************************
@@ -1211,6 +1315,19 @@ void RedoLoadState()
 //-----------------------------------------------------------------------------------------------------
 static StateRecorderConfigData stateRecorderConfig;
 
+static std::atomic<StateRecorderChangeCallback> stateRecorderChangeCallback{nullptr};
+
+// Called from whichever thread changed the history, so the callback must be thread safe
+static void notifyStateRecorderChanged(void)
+{
+	StateRecorderChangeCallback cb = stateRecorderChangeCallback.load();
+
+	if (cb != nullptr)
+	{
+		cb();
+	}
+}
+
 class StateRecorder
 {
 	public:
@@ -1223,6 +1340,7 @@ class StateRecorder
 				EMUFILE_MEMORY *em = new EMUFILE_MEMORY( 0x1000 );
 
 				ringBuf.push_back(em);
+				snapFrames.push_back(0);
 			}
 			ringStart = ringHead = ringTail = 0;
 			frameCounter = 0;
@@ -1293,17 +1411,26 @@ class StateRecorder
 
 		void update(void)
 		{
+			FCEU_PROFILE_FUNC("StateRecorder update");
+
 			bool isPaused = EmulationPaused ? true : false;
 
 			unsigned int curFrame = static_cast<unsigned int>(currFrameCounter);
 
 			if (!isPaused && loadIndexReset)
 			{
+				const int prevHead = ringHead;
+
 				ringHead = (lastState + 1) % ringBufSize;
 
 				frameCounter = curFrame;
 
 				loadIndexReset = false;
+
+				if (ringHead != prevHead)
+				{	// Snapshots ahead of the loaded one were discarded
+					notifyStateRecorderChanged();
+				}
 			}
 
 			if (!isPaused && (curFrame > frameCounter) )
@@ -1316,9 +1443,14 @@ class StateRecorder
 
 					em->set_len(0);
 
-					FCEUSS_SaveMS( em, compressionLevel );
+					{
+						FCEU_PROFILE_FUNC("StateRecorder snapshot save");
+						FCEUSS_SaveMS( em, compressionLevel );
+					}
 
 					//printf("Frame:%u  Save:%i  Size:%zu  Total:%zukB \n", frameCounter, ringHead, em->size(), dataSize() / 1024 );
+
+					snapFrames[ ringHead ] = static_cast<int>(frameCounter);
 
 					lastState = ringHead;
 
@@ -1328,6 +1460,7 @@ class StateRecorder
 					{
 						ringStart = (ringHead + 1) % ringBufSize;
 					}
+					notifyStateRecorderChanged();
 				}
 			}
 		}
@@ -1347,8 +1480,16 @@ class StateRecorder
 			return 0;
 		}
 
-		int loadStateByIndex( int snapIdx )
+		int loadStateByIndex( int snapIdx, bool applyPause = true )
 		{
+			FCEU_PROFILE_FUNC("StateRecorder load snapshot");
+
+			if (FCEU_HardcoreActive())
+			{
+				FCEU_DispMessage("Rewind is disabled in Hardcore mode.", 0);
+				return -1;
+			}
+
 			if (snapIdx < 0)
 			{
 				snapIdx = snapIdx + ringBufSize;
@@ -1366,6 +1507,12 @@ class StateRecorder
 			lastState = snapIdx;
 			loadIndexReset = true;
 
+			notifyStateRecorderChanged();
+
+			if (!applyPause)
+			{
+				return 0;
+			}
 			if (pauseOnLoad == StateRecorderConfigData::TEMPORARY_PAUSE)
 			{
 				if (loadPauseTime > 0)
@@ -1415,6 +1562,50 @@ class StateRecorder
 			return loadStateByIndex( snapIdx );
 		}
 
+		// Position 0 is the oldest snapshot that is still available
+		int loadStateByPosition( int pos )
+		{
+			const int numSnaps = numSnapsSaved();
+
+			if ( (pos < 0) || (pos >= numSnaps) )
+			{
+				return -1;
+			}
+			return loadStateByIndex( (ringStart + pos) % ringBufSize, false );
+		}
+
+		void getTimeline( StateRecorderTimelineData &data )
+		{
+			FCEU_PROFILE_FUNC("StateRecorder getTimeline");
+
+			const int numSnaps = numSnapsSaved();
+
+			data.snapFrames.clear();
+			data.snapFrames.reserve( numSnaps );
+
+			for (int i=0; i<numSnaps; i++)
+			{
+				data.snapFrames.push_back( snapFrames[ (ringStart + i) % ringBufSize ] );
+			}
+			data.currentSnap = -1;
+
+			if (numSnaps > 0)
+			{
+				int pos = lastState - ringStart;
+
+				if (pos < 0)
+				{
+					pos += ringBufSize;
+				}
+				if (pos < numSnaps)
+				{
+					data.currentSnap = pos;
+				}
+			}
+			data.maxSnaps = static_cast<int>( ringBuf.size() );
+			data.currentFrame = currFrameCounter;
+		}
+
 		int getHeadIndex(void)
 		{
 			return ringHead;
@@ -1455,6 +1646,7 @@ class StateRecorder
 		}
 
 		std::vector <EMUFILE_MEMORY*> ringBuf;
+		std::vector <int> snapFrames;
 		int  ringHead;
 		int  ringTail;
 		int  ringStart;
@@ -1475,9 +1667,15 @@ int StateRecorder::lastState = 0;
 
 int FCEU_StateRecorderStart(void)
 {
+	// The recorded history can only be used for rewinding, which hardcore mode does not allow.
+	if (FCEU_HardcoreActive())
+	{
+		return 1;
+	}
 	if (stateRecorder == nullptr)
 	{
 		stateRecorder = new StateRecorder();
+		notifyStateRecorderChanged();
 	}
 	return stateRecorder == nullptr;
 }
@@ -1487,6 +1685,7 @@ int FCEU_StateRecorderStop(void)
 	if (stateRecorder != nullptr)
 	{
 		delete stateRecorder; stateRecorder = nullptr;
+		notifyStateRecorderChanged();
 	}
 	return stateRecorder != nullptr;
 }
@@ -1548,6 +1747,28 @@ int FCEU_StateRecorderLoadState(int snapIndex)
 	return ret;
 }
 
+int FCEU_StateRecorderLoadPosition(int pos)
+{
+	int ret = -1;
+
+	if (stateRecorder != nullptr)
+	{
+		ret = stateRecorder->loadStateByPosition(pos);
+	}
+	return ret;
+}
+
+int FCEU_StateRecorderGetTimeline(StateRecorderTimelineData &data)
+{
+	if (stateRecorder == nullptr)
+	{
+		data = StateRecorderTimelineData();
+		return -1;
+	}
+	stateRecorder->getTimeline(data);
+	return 0;
+}
+
 int FCEU_StateRecorderGetStateIndex(void)
 {
 	return StateRecorder::lastState;
@@ -1586,6 +1807,25 @@ int FCEU_StateRecorderSetConfigData(const StateRecorderConfigData &newConfig)
 	if (stateRecorder != nullptr)
 	{
 		stateRecorder->loadConfig( stateRecorderConfig );
+		notifyStateRecorderChanged();
 	}
 	return 0;
+}
+
+void FCEU_StateRecorderSetChangeCallback(StateRecorderChangeCallback callback)
+{
+	stateRecorderChangeCallback.store(callback);
+}
+
+void FCEU_StateRecorderPollPauseState(void)
+{
+	static int lastPauseState = -1;
+
+	const int pauseState = EmulationPaused & (EMULATIONPAUSED_PAUSED | EMULATIONPAUSED_TIMER);
+
+	if (pauseState != lastPauseState)
+	{
+		lastPauseState = pauseState;
+		notifyStateRecorderChanged();
+	}
 }

@@ -1,0 +1,121 @@
+<p>The <strong>Input Configuration</strong> window selects the devices that are connected to the two NES
+controller ports and to the Famicom expansion port, and loads or saves input presets. Open it with
+<strong>Options &gt; Input Config</strong>. Only one instance of the window can be open; choosing the menu
+entry again brings the existing window to the front.</p>
+<p>Button mappings for standard controllers are set in <a href="gamepad-config.html">GamePad Config</a>. The
+window refreshes every half second, so the labels always show the devices that are currently active.</p>
+
+<h2 id="nes-ports">NES-Style Input Ports</h2>
+<table>
+	<thead>
+		<tr><th>Control</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>On New Gamepad Device Detection</strong></td><td>What happens when a gamepad is
+		connected while FCEUX runs: <strong>Do nothing</strong>, <strong>Prompt User for Reconfigure</strong>
+		(default) or <strong>Auto Reconfigure</strong>. The prompt is a <strong>New Device Detected</strong>
+		message that asks whether to reload button bindings; emulation is paused while it is open.
+		Auto Reconfigure reloads the bindings without asking. Stored in
+		<code>SDL.NewInputDeviceBehavior</code> and saved immediately.</td></tr>
+		<tr><td><strong>Attach Four Score Adapter</strong></td><td>Connects the Four Score adapter for up to four
+		standard controllers (<code>SDL.FourScore</code>). While it is attached, both ports are fixed to
+		<strong>Gamepad</strong>: port 1 carries controllers 1 and 3, port 2 carries controllers 2 and 4.</td></tr>
+		<tr><td><strong>Replace Port 2 Start with Microphone</strong></td><td>Uses the Start button of controller 2
+		as the Famicom microphone, which some games such as Takeshi no Chousenjou use.</td></tr>
+		<tr><td><strong>Port 1</strong>, <strong>Port 2</strong></td><td>Each port group shows the device that is
+		currently active, a <strong>Configure</strong> button and a list for choosing the device.</td></tr>
+	</tbody>
+</table>
+
+<h3 id="port-devices">Port devices</h3>
+<table>
+	<thead>
+		<tr><th>Device</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>&lt;None&gt;</strong></td><td>Nothing connected.</td></tr>
+		<tr><td><strong>Gamepad</strong></td><td>Standard NES controller. <strong>Configure</strong> opens
+		<a href="gamepad-config.html">GamePad Config</a>.</td></tr>
+		<tr><td><strong>Zapper</strong></td><td>Light gun, aimed and fired with the mouse over the game image.</td></tr>
+		<tr><td><strong>LCD Zapper (Advance)</strong></td><td>Zapper variant whose trigger and light sensor are
+		mapped to keys or joystick controls. <strong>Configure</strong> asks for the trigger control and then for
+		the light-sense control; see <a href="#lcd-zapper">LCD Zapper</a>.</td></tr>
+		<tr><td><strong>Power Pad A</strong>, <strong>Power Pad B</strong></td><td>Power Pad mat, side A or side B.</td></tr>
+		<tr><td><strong>Arkanoid Paddle</strong></td><td>Arkanoid controller, controlled with the mouse.</td></tr>
+	</tbody>
+</table>
+<p>The <strong>Configure</strong> button is enabled only for <strong>Gamepad</strong> and
+<strong>LCD Zapper (Advance)</strong>.</p>
+<div class="note">The game database can force a device for a known game. In that case the port label shows the
+device chosen by the database rather than the one selected in the list.</div>
+
+<h3 id="lcd-zapper">LCD Zapper</h3>
+<p>Clicking <strong>Configure</strong> for an LCD Zapper port first shows
+<em>Press a key or joystick control for the LCD Zapper trigger</em> and then asks for the
+<em>light-sense input</em>. If no input arrives in time, a warning is shown and the mapping is not
+changed. The defaults are <kbd>Z</kbd> for the trigger and <kbd>X</kbd> for the light sensor. The mappings are
+stored under <code>SDL.Input.LCDCompZapper.&lt;port&gt;.Trigger</code> and
+<code>SDL.Input.LCDCompZapper.&lt;port&gt;.Light</code>.</p>
+
+<h2 id="expansion-port">Famicom Expansion Port</h2>
+<p>Select the device that is connected to the Famicom expansion port:</p>
+<table>
+	<thead>
+		<tr><th>Device</th><th>Preset token</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>&lt;None&gt;</strong></td><td><code>SIFC_NONE</code></td></tr>
+		<tr><td><strong>Arkanoid Paddle</strong></td><td><code>SIFC_ARKANOID</code></td></tr>
+		<tr><td><strong>Shadow</strong></td><td><code>SIFC_SHADOW</code></td></tr>
+		<tr><td><strong>4-Player Adapter</strong></td><td><code>SIFC_4PLAYER</code></td></tr>
+		<tr><td><strong>Hyper Shot Gun</strong></td><td><code>SIFC_HYPERSHOT</code></td></tr>
+		<tr><td><strong>Family Keyboard</strong></td><td><code>SIFC_FKB</code></td></tr>
+		<tr><td><strong>Mahjong</strong></td><td><code>SIFC_MAHJONG</code></td></tr>
+		<tr><td><strong>Quiz King Buzzers</strong></td><td><code>SIFC_QUIZKING</code></td></tr>
+		<tr><td><strong>Family Trainer A</strong></td><td><code>SIFC_FTRAINERA</code></td></tr>
+		<tr><td><strong>Family Trainer B</strong></td><td><code>SIFC_FTRAINERB</code></td></tr>
+		<tr><td><strong>Oeka Kids Tablet</strong></td><td><code>SIFC_OEKAKIDS</code></td></tr>
+		<tr><td><strong>Top Rider</strong></td><td><code>SIFC_TOPRIDER</code></td></tr>
+	</tbody>
+</table>
+<p>The <strong>Configure</strong> button is enabled only for <strong>Family Keyboard</strong>; it opens the
+<a href="family-keyboard.html">Virtual Family Keyboard</a>. The buttons of the Hyper Shot, Mahjong, Quiz King,
+Top Rider and Family Trainer devices use keyboard keys that have no dialog. They can be changed in
+<code>fceux.cfg</code> under <code>SDL.Input.HyperShot.</code>, <code>SDL.Input.Mahjong.</code>,
+<code>SDL.Input.QuizKing.</code>, <code>SDL.Input.TopRider.</code> and <code>SDL.Input.FTrainer.</code>; see
+<a href="configuration.html">Configuration</a>. By default the Quiz King uses <kbd>Q</kbd> to <kbd>Y</kbd>,
+the Hyper Shot uses <kbd>Q</kbd> to <kbd>R</kbd> and the Top Rider uses <kbd>Q</kbd> to <kbd>I</kbd>.</p>
+
+<h2 id="presets">Input Presets</h2>
+<p>A preset stores the selected port devices, the expansion port device and the Four Score and microphone
+options.</p>
+<table>
+	<thead>
+		<tr><th>Control</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Auto Load/Save Presets at ROM Open/Close</strong></td><td>When a ROM is opened, loads
+		<code>&lt;rom name&gt;.pre</code> if it exists; when the ROM is closed, saves the current selection to that
+		file (<code>SDL.AutoInputPreset</code>).</td></tr>
+		<tr><td><strong>Load</strong></td><td>Loads a preset file (filter <em>Preset File (*.pre *.PRE)</em>).</td></tr>
+		<tr><td><strong>Save</strong></td><td>Saves the current selection. The suggested name is
+		<code>&lt;rom name&gt;.pre</code>.</td></tr>
+	</tbody>
+</table>
+<p>Preset files are kept in the <code>input/presets</code> folder of the
+<a href="configuration.html">storage directory</a>.</p>
+
+<h3 id="preset-format">Preset file format</h3>
+<p>A preset is a text file with one <code>name = value</code> pair per line. Text after <code>#</code> is a
+comment.</p>
+<pre>InputTypePort1 = SI_GAMEPAD
+InputTypePort2 = SI_ZAPPER
+InputTypeExpPort = SIFC_NONE
+Enable4Score = 0
+EnableMicPort2 = 0</pre>
+<p>Port values are <code>SI_NONE</code>, <code>SI_GAMEPAD</code>, <code>SI_ZAPPER</code>,
+<code>SI_LCDCOMP_ZAPPER</code>, <code>SI_POWERPADA</code>, <code>SI_POWERPADB</code> and
+<code>SI_ARKANOID</code>. Expansion port values are listed in the table above.</p>
+
+<h2 id="close">Close</h2>
+<p><strong>Close</strong> closes the window. Changes take effect as soon as they are made.</p>

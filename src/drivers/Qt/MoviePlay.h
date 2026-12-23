@@ -27,7 +27,7 @@ public:
 	~MoviePlayDialog_t(void);
 
 protected:
-	void closeEvent(QCloseEvent *event);
+	void closeEvent(QCloseEvent *event) override;
 
 	QComboBox *movSelBox;
 	QPushButton *movBrowseBtn;
@@ -64,5 +64,5 @@ private slots:
 	void openMovie(void);
 	void playMovie(void);
 	void movieSelect(int index);
-	void pauseAtFrameChange(int state);
+	void pauseAtFrameChange(bool state);
 };

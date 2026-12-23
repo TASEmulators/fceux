@@ -29,7 +29,7 @@ class GameGenieDialog_t : public QDialog
 		~GameGenieDialog_t(void);
 
 	protected:
-		void closeEvent(QCloseEvent *event);
+		void closeEvent(QCloseEvent *event) override;
 
 		fceuHexIntValidtor *addrValidator;
 		fceuHexIntValidtor *cmpValidator;
@@ -56,5 +56,7 @@ class GameGenieDialog_t : public QDialog
 		void romAddrDoubleClicked(QTreeWidgetItem *item, int column);
 
 };
+
+int openGameGenieWindow( QWidget *parent );
 
 void EncodeGG(char *str, int a, int v, int c);

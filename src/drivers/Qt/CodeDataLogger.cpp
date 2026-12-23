@@ -44,6 +44,7 @@
 #include "Qt/input.h"
 #include "Qt/config.h"
 #include "Qt/fceuWrapper.h"
+#include "Qt/WindowLayoutManager.h"
 
 static int autoSaveCDL = true;
 static int autoLoadCDL = true;
@@ -74,7 +75,7 @@ int openCDLWindow( QWidget *parent )
 }
 //----------------------------------------------------
 CodeDataLoggerDialog_t::CodeDataLoggerDialog_t(QWidget *parent)
-	: QDialog(parent, Qt::Window)
+	: QDialog(fceuToolWindowParent(parent), Qt::Window)
 {
 	QSettings    settings;
 	QVBoxLayout *mainLayout, *vbox1, *vbox;
@@ -162,12 +163,12 @@ CodeDataLoggerDialog_t::CodeDataLoggerDialog_t(QWidget *parent)
 	frame = new QGroupBox(tr("Code/Data Log Status"));
 	frame->setLayout(vbox1);
 
-	prgLoggedCodeLabel = new QLabel(tr("0x000000 0.00%"));
-	prgLoggedDataLabel = new QLabel(tr("0x000000 0.00%"));
-	prgUnloggedLabel = new QLabel(tr("0x000000 0.00%"));
-	chrLoggedCodeLabel = new QLabel(tr("0x000000 0.00%"));
-	chrLoggedDataLabel = new QLabel(tr("0x000000 0.00%"));
-	chrUnloggedLabel = new QLabel(tr("0x000000 0.00%"));
+	prgLoggedCodeLabel = new QLabel(QStringLiteral("0x000000 0.00%"));
+	prgLoggedDataLabel = new QLabel(QStringLiteral("0x000000 0.00%"));
+	prgUnloggedLabel = new QLabel(QStringLiteral("0x000000 0.00%"));
+	chrLoggedCodeLabel = new QLabel(QStringLiteral("0x000000 0.00%"));
+	chrLoggedDataLabel = new QLabel(QStringLiteral("0x000000 0.00%"));
+	chrUnloggedLabel = new QLabel(QStringLiteral("0x000000 0.00%"));
 	autoSaveCdlCbox = new QCheckBox(tr("Auto-save .CDL when closing ROMs"));
 	autoLoadCdlCbox = new QCheckBox(tr("Auto-load .CDL when opening this window"));
 	autoResumeLogCbox = new QCheckBox(tr("Auto-resume logging when loading ROMs"));
@@ -180,9 +181,9 @@ CodeDataLoggerDialog_t::CodeDataLoggerDialog_t(QWidget *parent)
 	autoLoadCdlCbox->setChecked(autoLoadCDL);
 	autoResumeLogCbox->setChecked(autoResumeCDL);
 
-	connect(autoSaveCdlCbox, SIGNAL(stateChanged(int)), this, SLOT(autoSaveCdlStateChange(int)));
-	connect(autoLoadCdlCbox, SIGNAL(stateChanged(int)), this, SLOT(autoLoadCdlStateChange(int)));
-	connect(autoResumeLogCbox, SIGNAL(stateChanged(int)), this, SLOT(autoResumeCdlStateChange(int)));
+	connect(autoSaveCdlCbox, SIGNAL(toggled(bool)), this, SLOT(autoSaveCdlStateChange(bool)));
+	connect(autoLoadCdlCbox, SIGNAL(toggled(bool)), this, SLOT(autoLoadCdlStateChange(bool)));
+	connect(autoResumeLogCbox, SIGNAL(toggled(bool)), this, SLOT(autoResumeCdlStateChange(bool)));
 
 	subframe = new QGroupBox(tr("PRG Logged as Code"));
 	vbox = new QVBoxLayout();
@@ -284,11 +285,20 @@ CodeDataLoggerDialog_t::CodeDataLoggerDialog_t(QWidget *parent)
 		LoadCDLog(nameo.c_str());
 	}
 
-	restoreGeometry(settings.value("cdLogger/geometry").toByteArray());
+	WindowLayoutManager *layoutMgr = WindowLayoutManager::instance();
+
+	layoutMgr->registerWindow( this, "CodeDataLogger" );
+
+	if ( !layoutMgr->restorePendingLayout( this ) )
+	{
+		restoreGeometry(settings.value("cdLogger/geometry").toByteArray());
+	}
 }
 //----------------------------------------------------
 CodeDataLoggerDialog_t::~CodeDataLoggerDialog_t(void)
 {
+	WindowLayoutManager::instance()->unregisterWindow( this );
+
 	updateTimer->stop();
 
 	//printf("Code Data Logger Window Deleted\n");
@@ -316,23 +326,23 @@ void CodeDataLoggerDialog_t::closeWindow(void)
 	cdlWin = NULL;
 }
 //----------------------------------------------------
-void CodeDataLoggerDialog_t::autoSaveCdlStateChange(int state)
+void CodeDataLoggerDialog_t::autoSaveCdlStateChange(bool state)
 {
-	autoSaveCDL = state != Qt::Unchecked;
+	autoSaveCDL = state;
 
 	g_config->setOption("SDL.AutoSaveCDL", autoSaveCDL);
 }
 //----------------------------------------------------
-void CodeDataLoggerDialog_t::autoLoadCdlStateChange(int state)
+void CodeDataLoggerDialog_t::autoLoadCdlStateChange(bool state)
 {
-	autoLoadCDL = state != Qt::Unchecked;
+	autoLoadCDL = state;
 
 	g_config->setOption("SDL.AutoLoadCDL", autoLoadCDL);
 }
 //----------------------------------------------------
-void CodeDataLoggerDialog_t::autoResumeCdlStateChange(int state)
+void CodeDataLoggerDialog_t::autoResumeCdlStateChange(bool state)
 {
-	autoResumeCDL = state != Qt::Unchecked;
+	autoResumeCDL = state;
 
 	g_config->setOption("SDL.AutoResumeCDL", autoResumeCDL);
 }
@@ -384,12 +394,12 @@ void CodeDataLoggerDialog_t::updatePeriodic(void)
 	}
 	else
 	{
-		prgLoggedCodeLabel->setText(tr("------"));
-		prgLoggedDataLabel->setText(tr("------"));
-		prgUnloggedLabel->setText(tr("------"));
-		chrLoggedCodeLabel->setText(tr("------"));
-		chrLoggedDataLabel->setText(tr("------"));
-		chrUnloggedLabel->setText(tr("------"));
+		prgLoggedCodeLabel->setText(QStringLiteral("------"));
+		prgLoggedDataLabel->setText(QStringLiteral("------"));
+		prgUnloggedLabel->setText(QStringLiteral("------"));
+		chrLoggedCodeLabel->setText(QStringLiteral("------"));
+		chrLoggedDataLabel->setText(QStringLiteral("------"));
+		chrUnloggedLabel->setText(QStringLiteral("------"));
 	}
 
 	snprintf(str, sizeof(str), "CDL File: %s", loadedcdfile);
@@ -437,7 +447,7 @@ void CodeDataLoggerDialog_t::saveCdlFileAs(void)
 	dialog.setViewMode(QFileDialog::List);
 	dialog.setFilter(QDir::AllEntries | QDir::AllDirs | QDir::Hidden);
 	dialog.setLabelText(QFileDialog::Accept, tr("Save"));
-	dialog.setDefaultSuffix(tr(".cdl"));
+	dialog.setDefaultSuffix(QStringLiteral(".cdl"));
 
 	romFile = getRomFile();
 
@@ -478,10 +488,9 @@ void CodeDataLoggerDialog_t::saveCdlFileAs(void)
 	}
 	//qDebug() << "selected file path : " << filename.toLocal8Bit();
 
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	strcpy(loadedcdfile, filename.toLocal8Bit().constData());
 	SaveCDLogFile();
-	FCEU_WRAPPER_UNLOCK();
 }
 //----------------------------------------------------
 void CodeDataLoggerDialog_t::loadCdlFile(void)
@@ -533,9 +542,10 @@ void CodeDataLoggerDialog_t::loadCdlFile(void)
 	}
 	//qDebug() << "selected file path : " << filename.toLocal8Bit();
 
-	FCEU_WRAPPER_LOCK();
-	LoadCDLog(filename.toLocal8Bit().constData());
-	FCEU_WRAPPER_UNLOCK();
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+		LoadCDLog(filename.toLocal8Bit().constData());
+	}
 
 	return;
 }
@@ -571,12 +581,12 @@ void CodeDataLoggerDialog_t::SaveStrippedROM(int invert)
 	if (GameInfo->type == GIT_NSF)
 	{
 		dialog.setNameFilter(tr("NSF Files (*.nsf *.NSF) ;; All files (*)"));
-		dialog.setDefaultSuffix(tr(".nsf"));
+		dialog.setDefaultSuffix(QStringLiteral(".nsf"));
 	}
 	else
 	{
 		dialog.setNameFilter(tr("NES Files (*.nes *.NES) ;; All files (*)"));
-		dialog.setDefaultSuffix(tr(".nes"));
+		dialog.setDefaultSuffix(QStringLiteral(".nes"));
 	}
 	dialog.setViewMode(QFileDialog::List);
 	dialog.setFilter(QDir::AllEntries | QDir::AllDirs | QDir::Hidden);
@@ -759,7 +769,7 @@ static int getDefaultCDLFile(std::string &filepath)
 //----------------------------------------------------
 void FreeCDLog(void)
 {
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	if (cdloggerdata)
 	{
 		free(cdloggerdata);
@@ -772,14 +782,13 @@ void FreeCDLog(void)
 		cdloggervdata = NULL;
 		cdloggerVideoDataSize = 0;
 	}
-	FCEU_WRAPPER_UNLOCK();
 }
 //----------------------------------------------------
 void InitCDLog(void)
 {
 	int rom_sel = 0;
 
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	if (GameInfo->type == GIT_FDS)
 	{
 		rom_sel = 1;
@@ -806,7 +815,6 @@ void InitCDLog(void)
 			cdloggervdata = (unsigned char *)malloc(8192);
 		}
 	}
-	FCEU_WRAPPER_UNLOCK();
 }
 //----------------------------------------------------
 void ResetCDLog(void)
@@ -815,7 +823,7 @@ void ResetCDLog(void)
 	{
 		return;
 	}
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	codecount = datacount = rendercount = vromreadcount = 0;
 	undefinedcount = cdloggerdataSize;
@@ -844,7 +852,6 @@ void ResetCDLog(void)
 			}
 		}
 	}
-	FCEU_WRAPPER_UNLOCK();
 }
 //----------------------------------------------------
 bool LoadCDLog(const char *nameo)
@@ -897,12 +904,11 @@ bool LoadCDLog(const char *nameo)
 //----------------------------------------------------
 void StartCDLogging(void)
 {
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	FCEUI_SetLoggingCD(1);
 	//EnableTracerMenuItems();
 	//SetDlgItemText(hCDLogger, BTN_CDLOGGER_START_PAUSE, "Pause");
 	autoSaveArmedCDL = true;
-	FCEU_WRAPPER_UNLOCK();
 }
 //----------------------------------------------------
 bool PauseCDLogging(void)
@@ -913,11 +919,12 @@ bool PauseCDLogging(void)
 	//	MessageBox(hCDLogger, "The Trace Logger is currently using this for some of its features.\nPlease turn the Trace Logger off and try again.","Unable to Pause Code/Data Logger", MB_OK);
 	//	return false;
 	//}
-	FCEU_WRAPPER_LOCK();
-	FCEUI_SetLoggingCD(0);
-	//EnableTracerMenuItems();
-	//SetDlgItemText(hCDLogger, BTN_CDLOGGER_START_PAUSE, "Start");
-	FCEU_WRAPPER_UNLOCK();
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+		FCEUI_SetLoggingCD(0);
+		//EnableTracerMenuItems();
+		//SetDlgItemText(hCDLogger, BTN_CDLOGGER_START_PAUSE, "Start");
+	}
 	return true;
 }
 //----------------------------------------------------
@@ -953,12 +960,9 @@ void CDLoggerROMChanged(void)
 	std::string nameo;
 	getDefaultCDLFile(nameo);
 
-	FILE *FP;
-	FP = fopen(nameo.c_str(), "rb");
-	if (FP != NULL)
+	if (CheckFileExists(nameo.c_str()))
 	{
 		// .cdl file with this ROM name exists
-		fclose(FP);
 		//if (!hCDLogger)
 		//{
 		//	DoCDLogger();

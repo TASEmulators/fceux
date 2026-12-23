@@ -1,0 +1,164 @@
+name: Linux
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Show runner info
+        run: |
+          uname -a
+          cat /etc/os-release
+          gcc --version
+          nproc
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --assume-yes \
+            cmake ninja-build pkg-config ccache \
+            lua5.1-dev libsdl2-dev libminizip-dev libarchive-dev \
+            qtbase5-dev qt5-qmake qttools5-dev qttools5-dev-tools libqt5opengl5-dev qtmultimedia5-dev qtdeclarative5-dev \
+            libx264-dev libx265-dev \
+            libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev
+
+      - name: Cache ccache
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/ccache
+          key: ccache-linux-${{ github.sha }}
+          restore-keys: ccache-linux-
+
+      - name: Check Qt guide is up to date
+        run: python3 scripts/build_qt_guide.py --check
+
+      - name: Configure and build
+        run: |
+          cmake -S . -B buildQT -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/usr \
+            -DRETRO_ACHIEVEMENTS=ON \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build buildQT --parallel
+          ccache --show-stats
+          DESTDIR=/tmp/fceux cmake --install buildQT
+
+      - name: Show shared object dependencies
+        run: |
+          test -x /tmp/fceux/usr/bin/fceux
+          ldd /tmp/fceux/usr/bin/fceux
+
+      - name: Create Debian package
+        run: ./pipelines/debpkg.pl
+
+      - name: Test package install
+        run: sudo apt-get install --assume-yes /tmp/fceux-*.deb
+
+      - name: Prepare artifact
+        run: cp /tmp/fceux-*.deb fceux-ubuntu-x64.deb
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: fceux-ubuntu-x64
+          path: fceux-ubuntu-x64.deb
+          if-no-files-found: error
+
+  gui-tests:
+    runs-on: ubuntu-24.04
+    env:
+      QT_QPA_PLATFORM: offscreen
+      SDL_AUDIODRIVER: dummy
+    steps:
+      - uses: actions/checkout@v5
+
+      # External test ROMs are fetched at job time only; they must never be
+      # committed to this repository. Update the manifest SHA-256 values when
+      # changing this ref.
+      - name: Fetch NES test ROMs
+        uses: actions/checkout@v5
+        with:
+          repository: christopherpow/nes-test-roms
+          ref: 95d8f621ae55cee0d09b91519a8989ae0e64753b
+          path: nes-test-roms
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --assume-yes \
+            cmake ninja-build pkg-config ccache python3 \
+            lua5.1-dev libsdl2-dev libminizip-dev libarchive-dev \
+            qtbase5-dev qt5-qmake qttools5-dev qttools5-dev-tools libqt5opengl5-dev qtmultimedia5-dev qtdeclarative5-dev \
+            libx264-dev libx265-dev \
+            libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev
+
+      - name: Cache ccache
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/ccache
+          key: ccache-linux-gui-tests-${{ github.sha }}
+          restore-keys: ccache-linux-gui-tests-
+
+      - name: Configure and build
+        run: |
+          cmake -S . -B build-gui-tests -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DFCEU_TEST_SERVER=ON \
+            -DFCEUX_TEST_ROM_DIR="$GITHUB_WORKSPACE/nes-test-roms" \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build build-gui-tests --target fceux --parallel
+          ccache --show-stats
+
+      - name: Runner unit tests
+        working-directory: tests/gui
+        run: python3 -m unittest -v test_runners
+
+      - name: GUI tests
+        run: |
+          set -o pipefail
+          ctest --test-dir build-gui-tests --verbose --no-tests=error -R '^gui_' \
+            | tee gui-tests.log
+          # CTest treats skipped tests as passing; skips here mean the ROMs were not found.
+          if grep -qE '\*\*\*(Skipped|Not Run)' gui-tests.log; then
+            echo "GUI tests were skipped; check FCEUX_TEST_ROM_DIR" >&2
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: gui-tests-log
+          path: gui-tests.log
+          if-no-files-found: ignore
+
+  publish-interim:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: interim-build-linux
+      cancel-in-progress: true
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: fceux-ubuntu-x64
+
+      - name: Upload to interim-build release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload interim-build fceux-ubuntu-x64.deb --clobber --repo "$GITHUB_REPOSITORY"

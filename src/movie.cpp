@@ -485,7 +485,12 @@ void MovieData::installValue(std::string& key, std::string& val)
 	}
 	else if (key == "length")
 	{
-		installInt(val, loadFrameCount);
+		int frameCount = -1;
+		installInt(val, frameCount);
+		if (frameCount >= 0)
+		{
+			loadFrameCount = frameCount;
+		}
 	}
 }
 
@@ -632,8 +637,14 @@ static void LoadFM2_binarychunk(MovieData& movieData, EMUFILE* fp, int size)
 	int todo = std::min<int>(size, flen);
 
 	int numRecords = todo/recordsize;
-	if (movieData.loadFrameCount!=-1 && movieData.loadFrameCount<numRecords)
+	if (movieData.loadFrameCount >= 0 && movieData.loadFrameCount < numRecords)
+	{
 		numRecords=movieData.loadFrameCount;
+	}
+	if (numRecords < 0)
+	{
+		numRecords = 0;
+	}
 
 	movieData.records.resize(numRecords);
 	for(int i=0;i<numRecords;i++)
@@ -1028,6 +1039,8 @@ void MovieData::dumpSaveramTo(std::vector<uint8>* buf, int compressionLevel)
 //begin playing an existing movie
 bool FCEUI_LoadMovie(const char *fname, bool _read_only, int _pauseframe)
 {
+	if(FCEU_HardcoreActive())
+		FCEU_DispMessage("Movie playback is disabled in Hardcore mode.", 0);
 	if(!FCEU_IsValidUI(FCEUI_PLAYMOVIE))
 		return true;	//adelikat: file did not fail to load, so let's return true here, just do nothing
 
@@ -1354,7 +1367,7 @@ void FCEU_DrawMovies(uint8 *XBuf)
 	if (frame_display)
 	{
 		char counterbuf[32] = {0};
-		int color = 0x20;
+		int color = FCEU_GUI_WHITE;
 		
 		if (movieMode == MOVIEMODE_PLAY)
 		{
@@ -1368,7 +1381,7 @@ void FCEU_DrawMovies(uint8 *XBuf)
 		} else if (movieMode == MOVIEMODE_FINISHED)
 		{
 			snprintf(counterbuf, sizeof(counterbuf), "%d/%d%s%s (finished)",currFrameCounter,(int)currMovieData.records.size(), GetMovieRecordModeStr(), GetMovieReadOnlyStr());
-			color = 0x17; //Show red to get attention
+			color = FCEU_GUI_RED; //Show red to get attention
 		} else if (movieMode == MOVIEMODE_TASEDITOR)
 		{
 			snprintf(counterbuf, sizeof(counterbuf),"%d",currFrameCounter);
@@ -1376,7 +1389,7 @@ void FCEU_DrawMovies(uint8 *XBuf)
 			snprintf(counterbuf, sizeof(counterbuf),"%d (no movie)",currFrameCounter);
 
 		if (counterbuf[0])
-			DrawTextTrans(ClipSidesOffset+XBuf+FCEU_TextScanlineOffsetFromBottom(30)+1, 256, (uint8*)counterbuf, color+0x80);
+			DrawTextTrans(ClipSidesOffset+XBuf+FCEU_TextScanlineOffsetFromBottom(30)+1, 256, (uint8*)counterbuf, color);
 	}
 	if (rerecord_display && movieMode != MOVIEMODE_INACTIVE)
 	{
@@ -1384,7 +1397,7 @@ void FCEU_DrawMovies(uint8 *XBuf)
 		snprintf(counterbuf, sizeof(counterbuf), "%d", currMovieData.rerecordCount);
 
 		if (counterbuf[0])
-			DrawTextTrans(ClipSidesOffset+XBuf+FCEU_TextScanlineOffsetFromBottom(50)+1, 256, (uint8*)counterbuf, 0x28+0x80);
+			DrawTextTrans(ClipSidesOffset+XBuf+FCEU_TextScanlineOffsetFromBottom(50)+1, 256, (uint8*)counterbuf, FCEU_GUI_YELLOW);
 	}
 }
 
@@ -1393,7 +1406,7 @@ void FCEU_DrawLagCounter(uint8 *XBuf)
 	if (lagCounterDisplay)
 	{
 		// If currently lagging - display red, else display green
-		uint8 color = (lagFlag) ? (0x16+0x80) : (0x2A+0x80);
+		uint8 color = (lagFlag) ? FCEU_GUI_RED : FCEU_GUI_GREEN;
 		snprintf(lagcounterbuf, sizeof(lagcounterbuf), "%d", lagCounter);
 		if(lagcounterbuf[0])
 			DrawTextTrans(ClipSidesOffset + XBuf + FCEU_TextScanlineOffsetFromBottom(40) + 1, 256, (uint8*)lagcounterbuf, color);
@@ -2107,4 +2120,3 @@ void FCEUI_MakeBackupMovie(bool dispMessage)
 			FCEUI_DispMessage("%s created",0,backupFn.c_str()); //Inform user of backup filename
 	}
 }
-

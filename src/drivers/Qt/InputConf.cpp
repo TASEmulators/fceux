@@ -81,9 +81,13 @@ InputConfDialog_t::InputConfDialog_t(QWidget *parent)
 	nesInputFrame = new QGroupBox(tr("NES-Style Input Ports"));
 	vbox1 = new QVBoxLayout();
 	newDeviceOptionBox = new QComboBox();
-	fourScoreEna = new QCheckBox(tr("Attach 4-Score (Implies four gamepads)"));
+	fourScoreEna = new QCheckBox(tr("Attach Four Score Adapter"));
 	port2Mic = new QCheckBox(tr("Replace Port 2 Start with Microphone"));
 	autoPreset = new QCheckBox(tr("Auto Load/Save Presets at ROM Open/Close"));
+	newDeviceOptionBox->setToolTip(tr("Choose whether to ignore, ask about, or automatically configure a newly connected gamepad."));
+	fourScoreEna->setToolTip(tr("Connect a Four Score adapter so supported games can use up to four gamepads."));
+	port2Mic->setToolTip(tr("Use the Port 2 Start input as the Famicom microphone signal."));
+	autoPreset->setToolTip(tr("Load the ROM-specific input preset when a game opens and save it when the game closes."));
 
 	hbox = new QHBoxLayout();
 	hbox->addWidget( new QLabel(tr("On New Gamepad Device Detection:")), 1);
@@ -120,6 +124,9 @@ InputConfDialog_t::InputConfDialog_t(QWidget *parent)
 	nesPortComboxBox[0] = new QComboBox();
 	nesPortComboxBox[1] = new QComboBox();
 	expPortComboxBox = new QComboBox();
+	nesPortComboxBox[0]->setToolTip(tr("Select the device connected to NES controller Port 1."));
+	nesPortComboxBox[1]->setToolTip(tr("Select the device connected to NES controller Port 2."));
+	expPortComboxBox->setToolTip(tr("Select the accessory connected to the Famicom expansion port."));
 
 	vbox = new QVBoxLayout();
 	hbox = new QHBoxLayout();
@@ -127,6 +134,7 @@ InputConfDialog_t::InputConfDialog_t(QWidget *parent)
 	vbox->addLayout(hbox);
 	hbox->addWidget(nesPortLabel[0] = new QLabel(tr("<None>")));
 	hbox->addWidget(nesPortConfButton[0] = new QPushButton(tr("Configure")));
+	nesPortConfButton[0]->setToolTip(tr("Configure bindings for the selected Port 1 device. Available for gamepads and LCD Zappers."));
 	vbox->addWidget(nesPortComboxBox[0]);
 
 	port1Frame->setLayout(vbox);
@@ -137,6 +145,7 @@ InputConfDialog_t::InputConfDialog_t(QWidget *parent)
 	vbox->addLayout(hbox);
 	hbox->addWidget(nesPortLabel[1] = new QLabel(tr("<None>")));
 	hbox->addWidget(nesPortConfButton[1] = new QPushButton(tr("Configure")));
+	nesPortConfButton[1]->setToolTip(tr("Configure bindings for the selected Port 2 device. Available for gamepads and LCD Zappers."));
 	vbox->addWidget(nesPortComboxBox[1]);
 
 	port2Frame->setLayout(vbox);
@@ -165,6 +174,8 @@ InputConfDialog_t::InputConfDialog_t(QWidget *parent)
 	vbox->addLayout(hbox);
 	hbox->addWidget(loadConfigButton = new QPushButton(tr("Load")));
 	hbox->addWidget(saveConfigButton = new QPushButton(tr("Save")));
+	loadConfigButton->setToolTip(tr("Load input settings from a .pre preset file."));
+	saveConfigButton->setToolTip(tr("Save input settings to a .pre preset file."));
 
 	presetFrame->setLayout(vbox);
 
@@ -174,6 +185,7 @@ InputConfDialog_t::InputConfDialog_t(QWidget *parent)
 	vbox->addLayout(hbox);
 	hbox->addWidget(expPortLabel = new QLabel(tr("<None>")));
 	hbox->addWidget(expPortConfButton = new QPushButton(tr("Configure")));
+	expPortConfButton->setToolTip(tr("Open the configuration dialog for the selected expansion port device. Disabled when the device has no configurable options."));
 	vbox->addWidget(expPortComboxBox);
 
 	expPortConfButton->setEnabled(false);
@@ -207,6 +219,7 @@ InputConfDialog_t::InputConfDialog_t(QWidget *parent)
 		nesPortComboxBox[i]->addItem(tr("<None>"), SI_NONE);
 		nesPortComboxBox[i]->addItem(tr("Gamepad"), SI_GAMEPAD);
 		nesPortComboxBox[i]->addItem(tr("Zapper"), SI_ZAPPER);
+		nesPortComboxBox[i]->addItem(tr("LCD Zapper (Advance)"), SI_LCDCOMP_ZAPPER);
 		nesPortComboxBox[i]->addItem(tr("Power Pad A"), SI_POWERPADA);
 		nesPortComboxBox[i]->addItem(tr("Power Pad B"), SI_POWERPADB);
 		nesPortComboxBox[i]->addItem(tr("Arkanoid Paddle"), SI_ARKANOID);
@@ -228,6 +241,7 @@ InputConfDialog_t::InputConfDialog_t(QWidget *parent)
 	expPortComboxBox->addItem(tr("<None>"), SIFC_NONE);
 	expPortComboxBox->addItem(tr("Arkanoid Paddle"), SIFC_ARKANOID);
 	expPortComboxBox->addItem(tr("Shadow"), SIFC_SHADOW);
+	expPortComboxBox->addItem(tr("4-Player Adapter"), SIFC_4PLAYER);
 	expPortComboxBox->addItem(tr("Hyper Shot Gun"), SIFC_HYPERSHOT);
 	expPortComboxBox->addItem(tr("Family Keyboard"), SIFC_FKB);
 	expPortComboxBox->addItem(tr("Mahjong"), SIFC_MAHJONG);
@@ -249,9 +263,9 @@ InputConfDialog_t::InputConfDialog_t(QWidget *parent)
 		}
 	}
 
-	connect(fourScoreEna, SIGNAL(stateChanged(int)), this, SLOT(fourScoreChanged(int)));
-	connect(port2Mic, SIGNAL(stateChanged(int)), this, SLOT(port2MicChanged(int)));
-	connect(autoPreset, SIGNAL(stateChanged(int)), this, SLOT(autoPresetChanged(int)));
+	connect(fourScoreEna, SIGNAL(toggled(bool)), this, SLOT(fourScoreChanged(bool)));
+	connect(port2Mic, SIGNAL(toggled(bool)), this, SLOT(port2MicChanged(bool)));
+	connect(autoPreset, SIGNAL(toggled(bool)), this, SLOT(autoPresetChanged(bool)));
 
 	connect(newDeviceOptionBox , SIGNAL(activated(int)), this, SLOT(newDeviceSettingsChange(int)));
 	connect(nesPortComboxBox[0], SIGNAL(activated(int)), this, SLOT(port1Select(int)));
@@ -334,7 +348,8 @@ void InputConfDialog_t::updatePortLabels(void)
 			}
 		}
 
-		nesPortConfButton[i]->setEnabled(curNesInput[i] == SI_GAMEPAD);
+		nesPortConfButton[i]->setEnabled(curNesInput[i] == SI_GAMEPAD ||
+				curNesInput[i] == SI_LCDCOMP_ZAPPER);
 	}
 
 	getInputSelection(2, &curNesInput[2], &usrNesInput[2]);
@@ -403,9 +418,9 @@ void InputConfDialog_t::expSelect(int index)
 	updatePortLabels();
 }
 //----------------------------------------------------------------------------
-void InputConfDialog_t::fourScoreChanged(int state)
+void InputConfDialog_t::fourScoreChanged(bool state)
 {
-	int value = (state == Qt::Unchecked) ? 0 : 1;
+	int value = (!state) ? 0 : 1;
 	//printf("Set 'SDL.FourScore' = %i\n", value);
 	g_config->setOption("SDL.FourScore", value);
 
@@ -413,15 +428,15 @@ void InputConfDialog_t::fourScoreChanged(int state)
 	updatePortLabels();
 }
 //----------------------------------------------------------------------------
-void InputConfDialog_t::port2MicChanged(int state)
+void InputConfDialog_t::port2MicChanged(bool state)
 {
 	setInputs();
 	updatePortLabels();
 }
 //----------------------------------------------------------------------------
-void InputConfDialog_t::autoPresetChanged(int state)
+void InputConfDialog_t::autoPresetChanged(bool state)
 {
-	int value = (state == Qt::Unchecked) ? 0 : 1;
+	int value = (!state) ? 0 : 1;
 	//printf("Set 'SDL.AutoInputPreset' = %i\n", value);
 	g_config->setOption("SDL.AutoInputPreset", value);
 }
@@ -439,6 +454,9 @@ void InputConfDialog_t::openPortConfig(int portNum)
 		break;
 	case SI_GAMEPAD:
 		consoleWindow->openGamePadConfWin();
+		break;
+	case SI_LCDCOMP_ZAPPER:
+		ConfigureLCDCompZapper(portNum);
 		break;
 	}
 }
@@ -511,9 +529,10 @@ void InputConfDialog_t::openLoadPresetFile(void)
 	}
 	qDebug() << "selected file path : " << filename.toLocal8Bit();
 
-	FCEU_WRAPPER_LOCK();
-	loadInputSettingsFromFile(filename.toLocal8Bit().constData());
-	FCEU_WRAPPER_UNLOCK();
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+		loadInputSettingsFromFile(filename.toLocal8Bit().constData());
+	}
 
 	updatePortLabels();
 	updatePortComboBoxes();
@@ -542,7 +561,7 @@ void InputConfDialog_t::openSavePresetFile(void)
 	dialog.setViewMode(QFileDialog::List);
 	dialog.setFilter(QDir::AllEntries | QDir::AllDirs | QDir::Hidden);
 	dialog.setLabelText(QFileDialog::Accept, tr("Save"));
-	dialog.setDefaultSuffix(tr(".pre"));
+	dialog.setDefaultSuffix(QStringLiteral(".pre"));
 
 	romFile = getRomFile();
 

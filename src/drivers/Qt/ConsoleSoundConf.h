@@ -27,7 +27,7 @@ public:
 	~ConsoleSndConfDialog_t(void);
 
 protected:
-	void closeEvent(QCloseEvent *event);
+	void closeEvent(QCloseEvent *event) override;
 
 	int  sndQuality;
 	QCheckBox *enaChkbox;
@@ -35,6 +35,8 @@ protected:
 	QCheckBox *enaLowPass;
 	QCheckBox *swapDutyChkbox;
 	QCheckBox *useGlobalFocus;
+	QComboBox *driverSelect;
+	QComboBox *deviceSelect;
 	QComboBox *qualitySelect;
 	QComboBox *rateSelect;
 	QSlider *bufSizeSlider;
@@ -56,6 +58,7 @@ protected:
 	void setComboBoxFromProperty(QComboBox *cbx, const char *property);
 	void setSliderFromProperty(QSlider *slider, QLabel *lbl, const char *property);
 	void setSliderEnables(void);
+	void populateDeviceSelect(void);
 
 private slots:
 	void closeWindow(void);
@@ -68,11 +71,13 @@ private slots:
 	void square2Changed(int value);
 	void noiseChanged(int value);
 	void pcmChanged(int value);
-	void enaSoundStateChange(int value);
-	void enaSpeakerMuteChange(int value);
-	void enaSoundLowPassChange(int value);
-	void swapDutyCallback(int value);
-	void useGlobalFocusChanged(int value);
+	void enaSoundStateChange(bool value);
+	void enaSpeakerMuteChange(bool value);
+	void enaSoundLowPassChange(bool value);
+	void swapDutyCallback(bool value);
+	void useGlobalFocusChanged(bool value);
+	void audioDriverChanged(int index);
+	void audioDeviceChanged(int index);
 	void soundQualityChanged(int index);
 	void soundRateChanged(int index);
 };

@@ -186,14 +186,13 @@ NetPlayServer::NetPlayServer(QObject *parent)
 	connect(consoleWindow, SIGNAL(cheatsChanged(void)), this, SLOT(onCheatsChanged(void)));
 	connect(consoleWindow, SIGNAL(pauseToggled(bool)), this, SLOT(onPauseToggled(bool)));
 
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	inputFrameCount = static_cast<uint32_t>(currFrameCounter);
 
 	if (currCartInfo != nullptr)
 	{
 		romCrc32 = currCartInfo->CRC32;
 	}
-	FCEU_WRAPPER_UNLOCK();
 }
 
 
@@ -217,12 +216,13 @@ int NetPlayServer::Create(QObject *parent)
 			printf("Error Creating Netplay Server!!!\n");
 		}
 	}
-	FCEU_WRAPPER_LOCK();
-	if (traceRegistrationHandle == nullptr)
 	{
-		traceRegistrationHandle = FCEUI_TraceInstructionRegister( NetPlayTraceInstruction );
+		FCEU_WRAPPER_SCOPED_LOCK();
+		if (traceRegistrationHandle == nullptr)
+		{
+			traceRegistrationHandle = FCEUI_TraceInstructionRegister( NetPlayTraceInstruction );
+		}
 	}
-	FCEU_WRAPPER_UNLOCK();
 
 	if (consoleWindow != nullptr)
 	{
@@ -239,16 +239,17 @@ int NetPlayServer::Destroy()
 		delete server;
 		server = nullptr;
 	}
-	FCEU_WRAPPER_LOCK();
-	if (traceRegistrationHandle != nullptr)
 	{
-		if ( !FCEUI_TraceInstructionUnregisterHandle( traceRegistrationHandle ) )
+		FCEU_WRAPPER_SCOPED_LOCK();
+		if (traceRegistrationHandle != nullptr)
 		{
-			printf("Unregister Trace Callback Error\n");
+			if ( !FCEUI_TraceInstructionUnregisterHandle( traceRegistrationHandle ) )
+			{
+				printf("Unregister Trace Callback Error\n");
+			}
+			traceRegistrationHandle = nullptr;
 		}
-		traceRegistrationHandle = nullptr;
 	}
-	FCEU_WRAPPER_UNLOCK();
 
 	if (consoleWindow != nullptr)
 	{
@@ -259,7 +260,7 @@ int NetPlayServer::Destroy()
 
 void NetPlayServer::newConnectionRdy(void)
 {
-	printf("New Connection Ready!\n");
+	//printf("New Connection Ready!\n");
 
 	processPendingConnections();
 }
@@ -278,9 +279,12 @@ void NetPlayServer::processPendingConnections(void)
 		{
 			// File is owned by the server
 			QTemporaryFile* debugFile = new QTemporaryFile( QDir::tempPath() + QString("/NetPlayServerConnection_XXXXXX.log"), this);
-			debugFile->open();
-			client->setDebugLog( debugFile );
-			printf("Client Debug File: %s\n", debugFile->fileName().toLocal8Bit().constData());
+			const bool success = debugFile->open();
+			if (success)
+			{
+				client->setDebugLog( debugFile );
+				//printf("Client Debug File: %s\n", debugFile->fileName().toLocal8Bit().constData());
+			}
 		}
 		client->setSocket(newSock);
 
@@ -290,7 +294,7 @@ void NetPlayServer::processPendingConnections(void)
 
 		newSock = nextPendingConnection();
 
-		printf("Added Client: %p   %zu\n", client, clientList.size() );
+		//printf("Added Client: %p   %zu\n", client, clientList.size() );
 
 		netPlayAuthReq msg;
 
@@ -466,7 +470,7 @@ int NetPlayServer::sendStateSyncReq( NetPlayClient *client )
 
 	{
 		int i = 0;
-		FCEU::autoScopedLock alock(inputMtx);
+		QMutexLocker lock(&inputMtx);
 		for (auto& inputFrame : input)
 		{
 			if (i < netPlayLoadStateResp::MaxCtrlFrames)
@@ -614,7 +618,7 @@ void NetPlayServer::releaseRole(NetPlayClient* client)
 void NetPlayServer::onRomLoad()
 {
 	//printf("New ROM Loaded!\n");
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	if (currCartInfo != nullptr)
 	{
@@ -635,7 +639,6 @@ void NetPlayServer::onRomLoad()
 		sendRomLoadReq( client );
 		sendStateSyncReq( client );
 	}
-	FCEU_WRAPPER_UNLOCK();
 }
 //-----------------------------------------------------------------------------
 void NetPlayServer::onRomUnload()
@@ -659,7 +662,7 @@ void NetPlayServer::onRomUnload()
 void NetPlayServer::onStateLoad()
 {
 	//printf("New State Loaded!\n");
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	opsCrc32 = 0;
 	netPlayFrameData.reset();
@@ -675,13 +678,12 @@ void NetPlayServer::onStateLoad()
 		sendRomLoadReq( client );
 		sendStateSyncReq( client );
 	}
-	FCEU_WRAPPER_UNLOCK();
 }
 //-----------------------------------------------------------------------------
 void NetPlayServer::onNesReset()
 {
 	//printf("NES Reset Event!\n");
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	opsCrc32 = 0;
 	netPlayFrameData.reset();
@@ -697,7 +699,6 @@ void NetPlayServer::onNesReset()
 		sendRomLoadReq( client );
 		sendStateSyncReq( client );
 	}
-	FCEU_WRAPPER_UNLOCK();
 }
 //-----------------------------------------------------------------------------
 void NetPlayServer::onCheatsChanged()
@@ -707,7 +708,7 @@ void NetPlayServer::onCheatsChanged()
 	{
 		return;
 	}
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	opsCrc32 = 0;
 	netPlayFrameData.reset();
@@ -723,7 +724,6 @@ void NetPlayServer::onCheatsChanged()
 		//sendRomLoadReq( client );
 		sendStateSyncReq( client );
 	}
-	FCEU_WRAPPER_UNLOCK();
 }
 //-----------------------------------------------------------------------------
 void NetPlayServer::onPauseToggled( bool isPaused )
@@ -740,15 +740,14 @@ void NetPlayServer::onPauseToggled( bool isPaused )
 //-----------------------------------------------------------------------------
 void NetPlayServer::resyncClient( NetPlayClient *client )
 {
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	sendRomLoadReq( client );
 	sendStateSyncReq( client );
-	FCEU_WRAPPER_UNLOCK();
 }
 //-----------------------------------------------------------------------------
 void NetPlayServer::resyncAllClients()
 {
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	opsCrc32 = 0;
 	netPlayFrameData.reset();
@@ -760,7 +759,6 @@ void NetPlayServer::resyncAllClients()
 	{
 		resyncClient( client );
 	}
-	FCEU_WRAPPER_UNLOCK();
 }
 //-----------------------------------------------------------------------------
 static void serverMessageCallback( void *userData, void *msgBuf, size_t msgSize )
@@ -831,18 +829,19 @@ void NetPlayServer::serverProcessMessage( NetPlayClient *client, void *msgBuf, s
 				if ( claimRole(client, msg->playerId) )
 				{
 					client->userName = msg->userName;
-					FCEU_WRAPPER_LOCK();
-					resyncClient(client);
-					client->state = 1;
-					if (FCEUI_EmulationPaused())
 					{
-						sendPauseAll();
+						FCEU_WRAPPER_SCOPED_LOCK();
+						resyncClient(client);
+						client->state = 1;
+						if (FCEUI_EmulationPaused())
+						{
+							sendPauseAll();
+						}
+						else
+						{
+							sendUnpauseAll();
+						}
 					}
-					else
-					{
-						sendUnpauseAll();
-					}
-					FCEU_WRAPPER_UNLOCK();
 					FCEU_DispMessage("%s Joined",0, client->userName.toLocal8Bit().constData());
 				}
 				else
@@ -907,9 +906,10 @@ void NetPlayServer::serverProcessMessage( NetPlayClient *client, void *msgBuf, s
 
 					if (client->desyncCount > forceResyncCount)
 					{
-						FCEU_WRAPPER_LOCK();
-						resyncClient( client );
-						FCEU_WRAPPER_UNLOCK();
+						{
+							FCEU_WRAPPER_SCOPED_LOCK();
+							resyncClient( client );
+						}
 
 						client->desyncCount = 0;
 					}
@@ -978,9 +978,8 @@ void NetPlayServer::serverProcessMessage( NetPlayClient *client, void *msgBuf, s
 		break;
 		case NETPLAY_SYNC_STATE_REQ:
 		{
-			FCEU_WRAPPER_LOCK();
+			FCEU_WRAPPER_SCOPED_LOCK();
 			resyncClient( client );
-			FCEU_WRAPPER_UNLOCK();
 		}
 		break;
 		case NETPLAY_SYNC_STATE_RESP:
@@ -1062,10 +1061,11 @@ void NetPlayServer::processClientRomLoadRequests(void)
 				::fwrite( romData, 1, romSize, fp );
 				::fclose(fp);
 
-				FCEU_WRAPPER_LOCK();
-				LoadGame( filepath.toLocal8Bit().constData(), true, true );
-				FCEUI_SetEmulationPaused(EMULATIONPAUSED_PAUSED);
-				FCEU_WRAPPER_UNLOCK();
+				{
+					FCEU_WRAPPER_SCOPED_LOCK();
+					LoadGame( filepath.toLocal8Bit().constData(), true, true );
+					FCEUI_SetEmulationPaused(EMULATIONPAUSED_PAUSED);
+				}
 
 				sendPauseAll();
 				resyncAllClients();
@@ -1110,12 +1110,11 @@ void NetPlayServer::processClientStateLoadRequests(void)
 
 			if (acceptStateLoadReq)
 			{
-				FCEU_WRAPPER_LOCK();
+				FCEU_WRAPPER_SCOPED_LOCK();
 				serverRequestedStateLoad = true;
 				// Clients will be resync'd during this load call.
 				FCEUSS_LoadFP( &em, SSLOADPARAM_NOBACKUP );
 				serverRequestedStateLoad = false;
-				FCEU_WRAPPER_UNLOCK();
 			}
 
 			::free(client->stateLoadData.buf);
@@ -1324,12 +1323,11 @@ NetPlayClient::NetPlayClient(QObject *parent, bool outGoing)
 		connect(consoleWindow, SIGNAL(romLoaded(void)), this, SLOT(onRomLoad(void)));
 		connect(consoleWindow, SIGNAL(romUnload(void)), this, SLOT(onRomUnload(void)));
 
-		FCEU_WRAPPER_LOCK();
+		FCEU_WRAPPER_SCOPED_LOCK();
 		if (currCartInfo != nullptr)
 		{
 			romCrc32 = currCartInfo->CRC32;
 		}
-		FCEU_WRAPPER_UNLOCK();
 	}
 }
 
@@ -1389,12 +1387,13 @@ int NetPlayClient::Create(QObject *parent)
 			printf("Error Creating Netplay Client!!!\n");
 		}
 	}
-	FCEU_WRAPPER_LOCK();
-	if (traceRegistrationHandle == nullptr)
 	{
-		traceRegistrationHandle = FCEUI_TraceInstructionRegister( NetPlayTraceInstruction );
+		FCEU_WRAPPER_SCOPED_LOCK();
+		if (traceRegistrationHandle == nullptr)
+		{
+			traceRegistrationHandle = FCEUI_TraceInstructionRegister( NetPlayTraceInstruction );
+		}
 	}
-	FCEU_WRAPPER_UNLOCK();
 
 	if (consoleWindow != nullptr)
 	{
@@ -1411,19 +1410,20 @@ int NetPlayClient::Destroy()
 		delete client;
 		client = nullptr;
 	}
-	FCEU_WRAPPER_LOCK();
-	if (traceRegistrationHandle != nullptr)
 	{
-		if ( !FCEUI_TraceInstructionUnregisterHandle( traceRegistrationHandle ) )
+		FCEU_WRAPPER_SCOPED_LOCK();
+		if (traceRegistrationHandle != nullptr)
 		{
-			printf("Unregister Trace Callback Error\n");
+			if ( !FCEUI_TraceInstructionUnregisterHandle( traceRegistrationHandle ) )
+			{
+				printf("Unregister Trace Callback Error\n");
+			}
+			traceRegistrationHandle = nullptr;
 		}
-		traceRegistrationHandle = nullptr;
-	}
-	// Reset frame throttling to normal incase client was dynamically adjusting frame rate.
-	FCEUD_SetEmulationSpeed(EMUSPEED_NORMAL);
+		// Reset frame throttling to normal incase client was dynamically adjusting frame rate.
+		FCEUD_SetEmulationSpeed(EMUSPEED_NORMAL);
 
-	FCEU_WRAPPER_UNLOCK();
+	}
 
 	if (consoleWindow != nullptr)
 	{
@@ -1434,7 +1434,7 @@ int NetPlayClient::Destroy()
 //-----------------------------------------------------------------------------
 void NetPlayClient::onRomLoad()
 {
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	if (currCartInfo != nullptr)
 	{
 		romCrc32 = currCartInfo->CRC32;
@@ -1443,7 +1443,6 @@ void NetPlayClient::onRomLoad()
 	{
 		romCrc32 = 0;
 	}
-	FCEU_WRAPPER_UNLOCK();
 }
 //-----------------------------------------------------------------------------
 void NetPlayClient::onRomUnload()
@@ -1946,7 +1945,7 @@ void NetPlayClient::clientProcessMessage( void *msgBuf, size_t msgSize )
 
 			QMessageBox* msgBox = new QMessageBox( QMessageBox::Critical, tr("NetPlay Error"), msgBoxTxt, QMessageBox::Ok, consoleWindow );
 			connect( msgBox->button(QMessageBox::Ok), SIGNAL(clicked(void)), msgBox, SLOT(accept(void)));
-			connect( msgBox, &QMessageBox::finished, this, [this, msgBox](){ msgBox->deleteLater(); } );
+			connect( msgBox, &QMessageBox::finished, this, [msgBox](){ msgBox->deleteLater(); } );
 			connect( msgBox, SIGNAL(destroyed(QObject*)), this, SLOT(onMessageBoxDestroy(QObject*)));
 			msgBox->show();
 
@@ -1981,28 +1980,31 @@ void NetPlayClient::clientProcessMessage( void *msgBuf, size_t msgSize )
 
 			QFile tmpFile( tempPath );
 			//tmpFile.setFileTemplate(QDir::tempPath() + QString("/tmpRom_XXXXXX.nes"));
-			tmpFile.open(QIODevice::ReadWrite);
-			QString filepath = tmpFile.fileName();
-			printf("Dumping Temp Rom to: %s\n", tmpFile.fileName().toLocal8Bit().constData());
-			tmpFile.write( romData, msgSize );
-			tmpFile.close();
+			const bool openSuccessful = tmpFile.open(QIODevice::ReadWrite);
+			if (openSuccessful)
+			{
+				QString filepath = tmpFile.fileName();
+				printf("Dumping Temp Rom to: %s\n", tmpFile.fileName().toLocal8Bit().constData());
+				tmpFile.write( romData, msgSize );
+				tmpFile.close();
 
-			FCEU_WRAPPER_LOCK();
-			fceuWrapperSetArchiveFileLoadIndex( msg->archiveIndex );
-			LoadGame( filepath.toLocal8Bit().constData(), true, true );
-			fceuWrapperClearArchiveFileLoadIndex();
+				{
+					FCEU_WRAPPER_SCOPED_LOCK();
+					fceuWrapperSetArchiveFileLoadIndex( msg->archiveIndex );
+					LoadGame( filepath.toLocal8Bit().constData(), true, true );
+					fceuWrapperClearArchiveFileLoadIndex();
 
-			opsCrc32 = 0;
-			netPlayFrameData.reset();
-			inputClear();
-			FCEU_WRAPPER_UNLOCK();
+					opsCrc32 = 0;
+					netPlayFrameData.reset();
+					inputClear();
+				}
+			}
 		}
 		break;
 		case NETPLAY_UNLOAD_ROM_REQ:
 		{
-			FCEU_WRAPPER_LOCK();
+			FCEU_WRAPPER_SCOPED_LOCK();
 			CloseGame();
-			FCEU_WRAPPER_UNLOCK();
 		}
 		break;
 		case NETPLAY_SYNC_STATE_RESP:
@@ -2018,7 +2020,7 @@ void NetPlayClient::clientProcessMessage( void *msgBuf, size_t msgSize )
 
 			EMUFILE_MEMORY em( stateData, stateDataSize );
 
-			FCEU_WRAPPER_LOCK();
+			FCEU_WRAPPER_SCOPED_LOCK();
 
 			bool dataValid = romMatch;
 
@@ -2078,7 +2080,6 @@ void NetPlayClient::clientProcessMessage( void *msgBuf, size_t msgSize )
 					FCEU_DeleteAllCheats();
 				}
 			}
-			FCEU_WRAPPER_UNLOCK();
 
 		}
 		break;
@@ -2271,10 +2272,10 @@ NetPlayHostDialog::NetPlayHostDialog(QWidget *parent)
 	debugModeCBox = new QCheckBox(tr("Debug Network Messaging"));
 	grid->addWidget( debugModeCBox, 4, 0, 1, 2 );
 
-	connect(passwordRequiredCBox, SIGNAL(stateChanged(int)), this, SLOT(passwordRequiredChanged(int)));
-	connect(allowClientRomReqCBox, SIGNAL(stateChanged(int)), this, SLOT(allowClientRomReqChanged(int)));
-	connect(allowClientStateReqCBox, SIGNAL(stateChanged(int)), this, SLOT(allowClientStateReqChanged(int)));
-	connect(enforceAppVersionChkCBox, SIGNAL(stateChanged(int)), this, SLOT(enforceAppVersionChkChanged(int)));
+	connect(passwordRequiredCBox, SIGNAL(toggled(bool)), this, SLOT(passwordRequiredChanged(bool)));
+	connect(allowClientRomReqCBox, SIGNAL(toggled(bool)), this, SLOT(allowClientRomReqChanged(bool)));
+	connect(allowClientStateReqCBox, SIGNAL(toggled(bool)), this, SLOT(allowClientStateReqChanged(bool)));
+	connect(enforceAppVersionChkCBox, SIGNAL(toggled(bool)), this, SLOT(enforceAppVersionChkChanged(bool)));
 
 	startButton = new QPushButton( tr("Start") );
 	startButton->setIcon(style()->standardIcon(QStyle::SP_DialogApplyButton));
@@ -2314,26 +2315,26 @@ void NetPlayHostDialog::closeWindow(void)
 	deleteLater();
 }
 //-----------------------------------------------------------------------------
-void NetPlayHostDialog::passwordRequiredChanged(int state)
+void NetPlayHostDialog::passwordRequiredChanged(bool state)
 {
-	passwordEntry->setEnabled( state != Qt::Unchecked );
+	passwordEntry->setEnabled( state );
 }
 //-----------------------------------------------------------------------------
-void NetPlayHostDialog::allowClientRomReqChanged(int state)
+void NetPlayHostDialog::allowClientRomReqChanged(bool state)
 {
-	g_config->setOption("SDL.NetPlayHostAllowClientRomLoadReq", state != Qt::Unchecked);
+	g_config->setOption("SDL.NetPlayHostAllowClientRomLoadReq", state);
 	g_config->save();
 }
 //-----------------------------------------------------------------------------
-void NetPlayHostDialog::allowClientStateReqChanged(int state)
+void NetPlayHostDialog::allowClientStateReqChanged(bool state)
 {
-	g_config->setOption("SDL.NetPlayHostAllowClientStateLoadReq", state != Qt::Unchecked);
+	g_config->setOption("SDL.NetPlayHostAllowClientStateLoadReq", state);
 	g_config->save();
 }
 //-----------------------------------------------------------------------------
-void NetPlayHostDialog::enforceAppVersionChkChanged(int state)
+void NetPlayHostDialog::enforceAppVersionChkChanged(bool state)
 {
-	g_config->setOption("SDL.NetPlayHostEnforceAppVersionChk", state != Qt::Unchecked);
+	g_config->setOption("SDL.NetPlayHostEnforceAppVersionChk", state);
 	g_config->save();
 }
 //-----------------------------------------------------------------------------
@@ -2827,12 +2828,12 @@ void NetPlayHostStatusDialog::onClientTreeContextMenu(const QPoint &pos)
 	printf("Custom Menu (%i,%i)\n", pos.x(), pos.y());
 
 	act = new QAction(tr("Resync Client"), &menu);
-	//act->setShortcut( QKeySequence(tr("R")));
+	//act->setShortcut( QKeySequence(QStringLiteral("R")));
 	//connect( act, SIGNAL(triggered(void)), this, SLOT(openTileEditor(void)) );
 	menu.addAction( act );
 
 	act = new QAction(tr("Drop Client"), &menu);
-	//act->setShortcut( QKeySequence(tr("D")));
+	//act->setShortcut( QKeySequence(QStringLiteral("D")));
 	//connect( act, SIGNAL(triggered(void)), this, SLOT(openTileEditor(void)) );
 	menu.addAction( act );
 
@@ -3073,6 +3074,26 @@ int NetPlayFrameWait(void)
 	return wait;
 }
 //----------------------------------------------------------------------------
+bool NetPlayWaitForInput(unsigned long timeoutMs)
+{
+	NetPlayClient *client = NetPlayClient::GetInstance();
+
+	if (client)
+	{
+		return client->waitForInput(timeoutMs);
+	}
+	else
+	{
+		NetPlayServer *server = NetPlayServer::GetInstance();
+
+		if (server)
+		{
+			return server->waitForInput(timeoutMs);
+		}
+	}
+	return false;
+}
+//----------------------------------------------------------------------------
 bool NetPlaySkipWait(void)
 {
 	bool skip = false;
@@ -3100,7 +3121,6 @@ void NetPlayReadInputFrame(uint8_t* joy)
 
 		if (server)
 		{
-			NetPlayFrameInput frameInput;
 			netPlayInputFrame = server->getNextInput();
 		}
 	}
@@ -3137,11 +3157,21 @@ template <typename T> void openSingletonDialog(QWidget* parent)
 //----------------------------------------------------------------------------
 void openNetPlayHostDialog(QWidget* parent)
 {
+	if (FCEU_HardcoreActive())
+	{
+		FCEU_DispMessage("NetPlay is disabled in Hardcore mode.", 0);
+		return;
+	}
 	openSingletonDialog<NetPlayHostDialog>(parent);
 }
 //----------------------------------------------------------------------------
 void openNetPlayJoinDialog(QWidget* parent)
 {
+	if (FCEU_HardcoreActive())
+	{
+		FCEU_DispMessage("NetPlay is disabled in Hardcore mode.", 0);
+		return;
+	}
 	openSingletonDialog<NetPlayJoinDialog>(parent);
 }
 //----------------------------------------------------------------------------
@@ -3256,7 +3286,7 @@ bool NetPlayStateLoadReq(EMUFILE* is)
 
 	bool shouldLoad = (client == nullptr) || serverRequestedStateLoad;
 
-	printf("NetPlay Load State: %i\n", shouldLoad);
+	//printf("NetPlay Load State: %i\n", shouldLoad);
 
 	if ( (client != nullptr) && !serverRequestedStateLoad)
 	{  // Send state to host

@@ -24,6 +24,10 @@
 #include <QGroupBox>
 #include <QPlainTextEdit>
 #include <QKeyEvent>
+#include <QHash>
+#include <QStaticText>
+
+#include "Qt/WindowLayoutManager.h"
 
 struct memByte_t
 {
@@ -159,17 +163,18 @@ class QHexEdit : public QWidget
 		QColor      rowColHlgtColor;
 		QColor      altColHlgtColor;
 	protected:
-		void paintEvent(QPaintEvent *event);
-		void keyPressEvent(QKeyEvent *event);
-		void keyReleaseEvent(QKeyEvent *event);
-		void mousePressEvent(QMouseEvent * event);
-		void mouseReleaseEvent(QMouseEvent * event);
-		void mouseMoveEvent(QMouseEvent * event);
-		void wheelEvent(QWheelEvent *event);
-		void resizeEvent(QResizeEvent *event);
-		void contextMenuEvent(QContextMenuEvent *event);
+		void paintEvent(QPaintEvent *event) override;
+		void keyPressEvent(QKeyEvent *event) override;
+		void keyReleaseEvent(QKeyEvent *event) override;
+		void mousePressEvent(QMouseEvent * event) override;
+		void mouseReleaseEvent(QMouseEvent * event) override;
+		void mouseMoveEvent(QMouseEvent * event) override;
+		void wheelEvent(QWheelEvent *event) override;
+		void resizeEvent(QResizeEvent *event) override;
+		void contextMenuEvent(QContextMenuEvent *event) override;
 
 		void calcFontData(void);
+		void drawCachedText( QPainter &painter, int x, int baseline, const QString &text );
 		void resetCursor(void);
 		bool textIsHighlighted(void);
 		void setHighlightEndCoord( int x, int y );
@@ -179,6 +184,9 @@ class QHexEdit : public QWidget
 		void loadClipboard( const char *txt );
 
 		QFont      font;
+		QHash<QString, QStaticText> textCache;
+		qreal textAscent;
+		bool profileTextSample = false;
 
 		int  getRomAddrColor( int addr, QColor &fg, QColor &bg );
 
@@ -275,7 +283,7 @@ class HexEditorFindDialog_t : public QDialog
 		QRadioButton *hexBtn;
 		QRadioButton *txtBtn;
 	protected:
-		void closeEvent(QCloseEvent *bar);
+		void closeEvent(QCloseEvent *bar) override;
 
 		HexEditorDialog_t *parent;
 
@@ -284,13 +292,16 @@ class HexEditorFindDialog_t : public QDialog
 		void runSearch(void);
 };
 
-class HexEditorDialog_t : public QDialog
+class HexEditorDialog_t : public QDialog, public WindowLayoutClient
 {
    Q_OBJECT
 
 	public:
 		HexEditorDialog_t(QWidget *parent = 0);
 		~HexEditorDialog_t(void);
+
+		void saveLayoutState( const QString &profileName, QSettings &settings ) override;
+		void loadLayoutState( const QString &profileName, QSettings &settings ) override;
 
 		void gotoAddress(int newAddr);
 		void populateBookmarkMenu(void);
@@ -303,7 +314,8 @@ class HexEditorDialog_t : public QDialog
 		HexEditorFindDialog_t  *findDialog;
 
 	protected:
-		void closeEvent(QCloseEvent *bar);
+		bool event(QEvent *event) override;
+		void closeEvent(QCloseEvent *bar) override;
 
 		QScrollBar *vbar;
 		QScrollBar *hbar;

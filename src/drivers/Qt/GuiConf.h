@@ -35,6 +35,8 @@ public:
 
 	void polish(QPalette &palette) override;
 	void polish(QApplication *app) override;
+	void drawPrimitive(PrimitiveElement element, const QStyleOption *option,
+		QPainter *painter, const QWidget *widget = nullptr) const override;
 
 private:
 	QStyle *styleBase(QStyle *style = Q_NULLPTR) const;
@@ -51,7 +53,7 @@ class guiStyleTestDialog : public QDialog
 		~guiStyleTestDialog(void);
 
 	protected:
-		void closeEvent(QCloseEvent *event);
+		void closeEvent(QCloseEvent *event) override;
 
 	public slots:
 		void closeWindow(void);
@@ -66,7 +68,7 @@ class guiColorPickerDialog_t : public QDialog
 		~guiColorPickerDialog_t(void);
 
 	protected:
-		void closeEvent(QCloseEvent *event);
+		void closeEvent(QCloseEvent *event) override;
 
 	private:
 		QColorDialog *colorDialog;
@@ -95,7 +97,6 @@ public:
 
 private:
 	QColor     color;
-	QCheckBox *cb;
 	QLabel    *lbl;
 	QPalette::ColorGroup group;
 	QPalette::ColorRole  role;
@@ -118,7 +119,7 @@ public:
 	~GuiPaletteEditDialog_t(void);
 
 protected:
-	void closeEvent(QCloseEvent *event);
+	void closeEvent(QCloseEvent *event) override;
 public slots:
 	void closeWindow(void);
 	void paletteSaveAs(void);
@@ -134,18 +135,24 @@ public:
 	~GuiConfDialog_t(void);
 
 protected:
-	void closeEvent(QCloseEvent *event);
+	void closeEvent(QCloseEvent *event) override;
 
 	//void loadQss( const char *filepath );
 
 	QCheckBox *useNativeFileDialog;
 	QCheckBox *useNativeMenuBar;
 	QCheckBox *pauseOnMenuAccess;
+	QCheckBox *toolWindowTaskbar;
 	QCheckBox *ctxMenuEnable;
 	QCheckBox *showSplashScreen;
+#if defined(Q_OS_LINUX)
+	QCheckBox *waylandPlatformOverride;
+#endif
 	QCheckBox *useCustomStyle;
 	QCheckBox *useCustomPalette;
 	QComboBox *styleComboBox;
+	QComboBox *presetComboBox;
+	QGroupBox *customStyleGroup;
 	QLineEdit *custom_qss_path;
 	QLineEdit *custom_qpal_path;
 
@@ -153,14 +160,19 @@ private:
 public slots:
 	void closeWindow(void);
 private slots:
-	void useNativeFileDialogChanged(int v);
-	void useNativeMenuBarChanged(int v);
-	void pauseOnMenuAccessChanged(int v);
-	void contextMenuEnableChanged(int v);
-	void showSplashScreenChanged(int v);
-	void useCustomQPaletteChanged(int v);
-	void useCustomStyleChanged(int v);
+	void useNativeFileDialogChanged(bool v);
+	void useNativeMenuBarChanged(bool v);
+	void pauseOnMenuAccessChanged(bool v);
+	void toolWindowTaskbarChanged(bool v);
+	void contextMenuEnableChanged(bool v);
+	void showSplashScreenChanged(bool v);
+#if defined(Q_OS_LINUX)
+	void waylandPlatformOverrideChanged(bool v);
+#endif
+	void useCustomQPaletteChanged(bool v);
+	void useCustomStyleChanged(bool v);
 	void styleChanged(int index);
+	void presetChanged(int index);
 	void openQss(void);
 	void clearQss(void);
 	void openQPal(void);

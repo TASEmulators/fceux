@@ -37,10 +37,15 @@
 #include <GL/gl.h>
 #endif
 
+#include "../../profiler.h"
+
 #include "Qt/nes_shm.h"
 #include "Qt/throttle.h"
+#include "Qt/VsyncMonitor.h"
 #include "Qt/fceuWrapper.h"
 #include "Qt/ConsoleViewerGL.h"
+#include "Qt/GLRedrawPacing.h"
+#include "Qt/ConsoleTextOverlay.h"
 #include "Qt/ConsoleUtilities.h"
 #include "Qt/ConsoleWindow.h"
 
@@ -55,6 +60,9 @@ ConsoleViewGL_t::ConsoleViewGL_t(QWidget *parent)
 	view_width  = 256;
 	view_height = 224;
 	gltexture   = 0;
+	overlayTexture = 0;
+	overlayTexW = 0;
+	overlayTexH = 0;
 	devPixRatio = 1.0f;
 	aspectRatio = 1.0f;
 	aspectX     = 1.0f;
@@ -169,7 +177,9 @@ void ConsoleViewGL_t::screenChanged( QScreen *screen )
 
 	buildTextures();
 
-	//printf("GL Ratio: %f  %ix%i\n", screen->devicePixelRatio(), w, h );
+	// The refresh period is measured per screen
+	videoVsyncResetRefresh();
+
 }
 
 int ConsoleViewGL_t::init( void )
@@ -305,6 +315,14 @@ void ConsoleViewGL_t::chkExtnsGL(void)
 	if ( c != NULL )
 	{
 		printf("GL Version: %s \n", c );
+		glInfo = QStringLiteral("OpenGL ") + QString::fromLatin1( reinterpret_cast<const char*>(c) );
+	}
+
+	c = glGetString( GL_RENDERER );
+
+	if ( (c != NULL) && !glInfo.isEmpty() )
+	{
+		glInfo += QStringLiteral(" (%1)").arg( QString::fromLatin1( reinterpret_cast<const char*>(c) ) );
 	}
 
   	c = glGetString( GL_EXTENSIONS );
@@ -364,6 +382,12 @@ void ConsoleViewGL_t::initializeGL(void)
 	glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
 
 	chkExtnsGL();
+
+	// The GL version is only known once the context has been created
+	if ( consoleWindow && !glInfo.isEmpty() )
+	{
+		consoleWindow->showStatusMessage( tr("Video driver: %1").arg( glInfo ) );
+	}
 	 //printf("GL Init!\n");
 
 	 buildTextures();
@@ -385,12 +409,17 @@ void ConsoleViewGL_t::cleanupGL(void)
 	 	glDeleteTextures(1, &gltexture);
 	 	gltexture=0;
 	 }
+	 destroyOverlayTexture();
 
 	 doneCurrent();
 }
 
 void ConsoleViewGL_t::resizeGL(int w, int h)
 {
+	FCEU_PROFILE_FUNC("Viewer GL resizeGL");
+	// The framebuffer is sized with the widget's own ratio, which can be set before
+	// the screen change notification arrives
+	devPixRatio = (float)devicePixelRatioF();
 	w = (int)( devPixRatio * w );
 	h = (int)( devPixRatio * h );
 	//printf("GL Resize: %i x %i \n", w, h );
@@ -516,6 +545,14 @@ void ConsoleViewGL_t::transfer2LocalBuffer(void)
 	}
 }
 
+QImage ConsoleViewGL_t::getFrameImage(void)
+{
+	if (!nes_shm)
+		return QImage();
+	return copyLocalBufferToImage(localBuf, localBufSize,
+		nes_shm->video.ncol, nes_shm->video.nrow);
+}
+
 void ConsoleViewGL_t::mousePressEvent(QMouseEvent * event)
 {
 	//printf("Mouse Button Press: (%i,%i) %x  %x\n", 
@@ -549,8 +586,10 @@ void  ConsoleViewGL_t::getNormalizedCursorPos( double &x, double &y )
 
 	//printf("Window Cursor (%i,%i) \n", cursor.x(), cursor.y() );
 
-	x = (double)(cursor.x() - sx) / (double)rw;
-	y = (double)(cursor.y() - sy) / (double)rh;
+	// The cursor is in device independent pixels, but the render rectangle
+	// (sx, sy, rw, rh) is in device pixels, so they differ when display scaling is used.
+	x = ((double)cursor.x() * devPixRatio - (double)sx) / (double)rw;
+	y = ((double)cursor.y() * devPixRatio - (double)sy) / (double)rh;
 
 	if ( x < 0.0 )
 	{
@@ -571,29 +610,229 @@ void  ConsoleViewGL_t::getNormalizedCursorPos( double &x, double &y )
 	//printf("Normalized Cursor (%f,%f) \n", x, y );
 }
 
+bool ConsoleViewGL_t::vblankMonitorPaced(void) const
+{
+	return (getTimingMode() == TIMING_MECH_VSYNC) && vsyncMonitorActive();
+}
+
 void ConsoleViewGL_t::renderFinished(void)
 {
+	if ( vblankMonitorPaced() )
+	{
+		// The vblank monitor thread paces the emulation and the draw was started shortly
+		// before the vblank. Under the desktop compositor the swap can return before the
+		// frame is shown, so wait for that vblank to keep the swap timing on the display.
+		if ( vsyncEnabled )
+		{
+			FCEU_PROFILE_FUNC("Viewer GL wait vblank");
+			vsyncMonitorWaitPresent();
+		}
+		videoBufferSwapMark();
+		return;
+	}
 	videoBufferSwapMark();
 
-	// Schedule draw timing inline with vsync
-	drawTimer->start();
+	int interval = 14;
+
+	// Swaps are only display paced when vsync is enabled
+	if ( vsyncEnabled )
+	{
+		videoVsyncSignalPost();
+
+		if ( getTimingMode() == TIMING_MECH_VSYNC )
+		{
+			// Start the next draw shortly before the predicted vblank so the swap
+			// blocks the GUI thread only briefly. Draw immediately while the
+			// refresh period is unknown so every swap lands on its own vblank.
+			double period = videoVsyncRefreshPeriod();
+
+			if ( period > 0.0 )
+			{
+				double margin = (period * 0.5 < 0.004) ? (period * 0.5) : 0.004;
+
+				interval = (int)( (period - margin) * 1000.0 );
+			}
+			else
+			{
+				interval = 0;
+			}
+		}
+	}
+
+	if ( getTimingMode() != TIMING_MECH_VSYNC && lastDrawStart.isValid() )
+	{
+		interval = glRedrawDelayMs(lastDrawStart.nsecsElapsed());
+	}
+
+	drawTimer->start(interval);
 }
 
 void ConsoleViewGL_t::queueRedraw(void)
 {
+	FCEU_PROFILE_FUNC("Viewer GL queueRedraw");
+	if ( vblankMonitorPaced() && isVisible() )
+	{
+		// A draw already scheduled for this vblank shows the newest frame
+		if ( drawTimer->isActive() )
+		{
+			return;
+		}
+		// Leave the GUI thread free for other events until shortly before the vblank
+		int delay = vsyncMonitorDrawDelayMs();
+
+		if ( delay > 0 )
+		{
+			drawTimer->start(delay);
+		}
+		else
+		{
+			drawNow();
+		}
+		return;
+	}
 	if (!drawTimer->isActive())
 	{
 		update();
 	}
 }
 
+// update() is delivered by a 5 ms timer on Windows, which adds jitter; paint now
+void ConsoleViewGL_t::drawNow(void)
+{
+	FCEU_PROFILE_FUNC("Viewer GL draw now");
+	injectDrawLoad();
+	vsyncMonitorDrawBegin();
+	repaint();
+}
+
 void ConsoleViewGL_t::onDrawSignal(void)
 {
+	FCEU_PROFILE_FUNC("Viewer GL draw timer");
+	if ( vblankMonitorPaced() && isVisible() )
+	{
+		drawNow();
+		return;
+	}
+	injectDrawLoad();
 	update();
+}
+
+void ConsoleViewGL_t::destroyOverlayTexture(void)
+{
+	if ( overlayTexture )
+	{
+		glDeleteTextures(1, &overlayTexture);
+		overlayTexture = 0;
+	}
+	overlayTexW = 0;
+	overlayTexH = 0;
+	ConsoleTextOverlay::instance()->invalidate();
+}
+
+// Draws the shared text overlay over the whole surface, including the area outside
+// of the emulator image.
+void ConsoleViewGL_t::drawTextOverlay(void)
+{
+	FCEU_PROFILE_FUNC("Viewer GL text overlay");
+
+	const ConsoleTextOverlay::Layer &layer = ConsoleTextOverlay::instance()->render(
+		QSize(view_width, view_height), devPixRatio, QRect(sx, view_height - sy - rh, rw, rh));
+
+	if ( (layer.pixels == nullptr) || (layer.width <= 0) || (layer.height <= 0) )
+	{
+		return;
+	}
+	bool fullUpload = false;
+
+	auto texSize = [this](int v) -> int
+	{
+		int p = 1;
+		while ( reqPwr2 && (p < v) ) p <<= 1;
+		return reqPwr2 ? p : v;
+	};
+
+	if ( (overlayTexture == 0) || (texSize(layer.width) != overlayTexW) || (texSize(layer.height) != overlayTexH) )
+	{
+		if ( overlayTexture )
+		{
+			glDeleteTextures(1, &overlayTexture);
+			overlayTexture = 0;
+		}
+		overlayTexW = texSize( layer.width  );
+		overlayTexH = texSize( layer.height );
+
+		glGenTextures(1, &overlayTexture);
+		glBindTexture( GL_TEXTURE_2D, overlayTexture);
+		glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST );
+		glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST );
+		glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE );
+		glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE );
+		glTexImage2D( GL_TEXTURE_2D, 0, GL_RGBA8, overlayTexW, overlayTexH, 0, GL_BGRA, GL_UNSIGNED_BYTE, 0 );
+		fullUpload = true;
+	}
+	glEnable(GL_TEXTURE_2D);
+	glBindTexture( GL_TEXTURE_2D, overlayTexture);
+
+	// Only the text rectangles are ever sampled, so only those need to be uploaded
+	if ( fullUpload || layer.changed )
+	{
+		FCEU_PROFILE_FUNC("Viewer GL text overlay upload");
+
+		glPixelStorei( GL_UNPACK_ROW_LENGTH, layer.width );
+
+		for ( const QRect &r : layer.textRects )
+		{
+			glTexSubImage2D( GL_TEXTURE_2D, 0, r.x(), r.y(), r.width(), r.height(),
+				GL_BGRA, GL_UNSIGNED_BYTE, layer.pixels + ((size_t)r.y() * layer.width) + r.x() );
+		}
+		glPixelStorei( GL_UNPACK_ROW_LENGTH, 0 );
+	}
+
+	if ( !layer.textRects.empty() )
+	{
+		glViewport(0, 0, view_width, view_height);
+
+		glMatrixMode(GL_MODELVIEW);
+		glPushMatrix();
+		glLoadIdentity();
+		glOrtho( 0.0, view_width, view_height, 0.0, -1.0, 1.0);
+
+		glEnable(GL_BLEND);
+		glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+		glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+
+		glBegin(GL_QUADS);
+		for ( const QRect &r : layer.textRects )
+		{
+			const float x1 = (float)r.left();
+			const float y1 = (float)r.top();
+			const float x2 = (float)(r.right() + 1);
+			const float y2 = (float)(r.bottom() + 1);
+
+			glTexCoord2f( x1 / overlayTexW, y1 / overlayTexH ); glVertex2f( x1, y1 );
+			glTexCoord2f( x2 / overlayTexW, y1 / overlayTexH ); glVertex2f( x2, y1 );
+			glTexCoord2f( x2 / overlayTexW, y2 / overlayTexH ); glVertex2f( x2, y2 );
+			glTexCoord2f( x1 / overlayTexW, y2 / overlayTexH ); glVertex2f( x1, y2 );
+		}
+		glEnd();
+
+		glPopMatrix();
+	}
+	glDisable(GL_TEXTURE_2D);
 }
 
 void ConsoleViewGL_t::paintGL(void)
 {
+	FCEU_PROFILE_FUNC("Viewer GL paintGL");
+	lastDrawStart.start();
+
+	// The pixel ratio can change after the last resize (window placed on a screen, scale change),
+	// so size the view from the widget as it is now so that the picture is centered in the framebuffer.
+	devPixRatio = (float)devicePixelRatioF();
+	view_width  = (int)( devPixRatio * width()  );
+	view_height = (int)( devPixRatio * height() );
+	gui_draw_area_width  = view_width;
+	gui_draw_area_height = view_height;
 	int texture_width  = nes_shm->video.ncol;
 	int texture_height = nes_shm->video.nrow;
 	int l=0, r=texture_width;
@@ -619,20 +858,26 @@ void ConsoleViewGL_t::paintGL(void)
 		}
 	}
 
+	// xscale and yscale are in device independent pixels, like the widget and window
+	// sizes that the window sizing code and the config derive from them. The
+	// viewport and view size are in device pixels.
 	if ( autoScaleEna )
 	{
-		xscale = xscaleTmp;
-		yscale = yscaleTmp;
+		xscale = xscaleTmp / devPixRatio;
+		yscale = yscaleTmp / devPixRatio;
 	}
 	else
 	{
-		if ( xscaleTmp > xscale )
+		const float xscaleMax = (float)(xscale * devPixRatio);
+		const float yscaleMax = (float)(yscale * devPixRatio);
+
+		if ( xscaleTmp > xscaleMax )
 		{
-			xscaleTmp = xscale;
+			xscaleTmp = xscaleMax;
 		}
-		if ( yscaleTmp > yscale )
+		if ( yscaleTmp > yscaleMax )
 		{
-			yscaleTmp = yscale;
+			yscaleTmp = yscaleMax;
 		}
 	}
 
@@ -759,6 +1004,9 @@ void ConsoleViewGL_t::paintGL(void)
 	glDisable(GL_TEXTURE_2D);
 	glDisable(GL_TEXTURE_RECTANGLE);
 
+	drawTextOverlay();
+
 	nes_shm->render_count++;
+	videoFramePresentMark();
 	 //printf("Paint GL!\n");
 }

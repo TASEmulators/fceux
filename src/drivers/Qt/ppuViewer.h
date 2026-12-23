@@ -3,7 +3,10 @@
 
 #pragma once
 
+#include <array>
+
 #include <QWidget>
+#include <QImage>
 #include <QDialog>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -34,9 +37,6 @@ struct ppuPatternTable_t
 			char   val;
 		} pixel[8][8];
 
-		int  x;
-		int  y;
-
 	} tile[16][16];
 
 	int  w;
@@ -57,6 +57,7 @@ class ppuPatternView_t : public QWidget
 		void setTileLabel( QLabel *l );
 		void setTileCoord( int x, int y );
 		void setHoverFocus( bool h );
+		void refresh(void);
 		QPoint convPixToTile( QPoint p );
 
 		bool getHoverFocus(void){ return hover2Focus; };
@@ -65,12 +66,12 @@ class ppuPatternView_t : public QWidget
 		QColor  selTileColor;
 		QColor  gridColor;
 	protected:
-		void paintEvent(QPaintEvent *event);
-		void resizeEvent(QResizeEvent *event);
-		void keyPressEvent(QKeyEvent *event);
-		void mouseMoveEvent(QMouseEvent *event);
-		void mousePressEvent(QMouseEvent * event);
-		void contextMenuEvent(QContextMenuEvent *event);
+		void paintEvent(QPaintEvent *event) override;
+		void resizeEvent(QResizeEvent *event) override;
+		void keyPressEvent(QKeyEvent *event) override;
+		void mouseMoveEvent(QMouseEvent *event) override;
+		void mousePressEvent(QMouseEvent * event) override;
+		void contextMenuEvent(QContextMenuEvent *event) override;
 
 		int patternIndex;
 		int viewWidth;
@@ -82,6 +83,15 @@ class ppuPatternView_t : public QWidget
 		QLabel *tileLabel;
 		QPoint  selTile;
 		ppuPatternTable_t *pattern;
+		QImage image;
+		bool drawn = false;
+		int drawnMode = -1;
+		bool drawnSprite16 = false;
+		bool drawnGrid = false;
+		bool drawnSelector = false;
+		QPoint drawnTile;
+		QRgb drawnGridColor = 0;
+		QRgb drawnSelColor = 0;
    public slots:
 	void toggleTileGridLines(void);
    private slots:
@@ -109,15 +119,16 @@ class tilePaletteView_t : public QWidget
 		~tilePaletteView_t(void);
 
 		void setIndex( int val );
+		void refresh(void);
 	protected:
-		void paintEvent(QPaintEvent *event);
-		void resizeEvent(QResizeEvent *event);
-		void mouseMoveEvent(QMouseEvent *event);
-		void contextMenuEvent(QContextMenuEvent *event);
-		int  heightForWidth(int w) const;
-		QSize  minimumSizeHint(void) const;
+		void paintEvent(QPaintEvent *event) override;
+		void resizeEvent(QResizeEvent *event) override;
+		void mouseMoveEvent(QMouseEvent *event) override;
+		void contextMenuEvent(QContextMenuEvent *event) override;
+		int  heightForWidth(int w) const override;
+		QSize  minimumSizeHint(void) const override;
 		QSize  maximumSizeHint(void) const;
-		QSize  sizeHint(void) const;
+		QSize  sizeHint(void) const override;
 		QPoint convPixToCell( QPoint p );
 
 	private:
@@ -127,6 +138,9 @@ class tilePaletteView_t : public QWidget
 		int  boxWidth;
 		int  boxHeight;
 		int  selBox;
+		bool drawn = false;
+		std::array<int, 4> palValue;
+		std::array<QRgb, 4> palColor;
 
 	private slots:
 		void openColorPicker(void);
@@ -154,12 +168,12 @@ class ppuTileView_t : public QWidget
 		void moveSelBoxUpDown(int i);
 		void moveSelBoxLeftRight(int i);
 	protected:
-		void paintEvent(QPaintEvent *event);
-		void resizeEvent(QResizeEvent *event);
-		void keyPressEvent(QKeyEvent *event);
-		void mouseMoveEvent(QMouseEvent *event);
-		void mousePressEvent(QMouseEvent * event);
-		void contextMenuEvent(QContextMenuEvent *event);
+		void paintEvent(QPaintEvent *event) override;
+		void resizeEvent(QResizeEvent *event) override;
+		void keyPressEvent(QKeyEvent *event) override;
+		void mouseMoveEvent(QMouseEvent *event) override;
+		void mousePressEvent(QMouseEvent * event) override;
+		void contextMenuEvent(QContextMenuEvent *event) override;
 
 		int patternIndex;
 		int paletteIndex;
@@ -204,10 +218,10 @@ class ppuTileEditColorPicker_t : public QWidget
 		static const int NUM_COLORS = 4;
 
 	protected:
-		void paintEvent(QPaintEvent *event);
-		void resizeEvent(QResizeEvent *event);
-		void mouseMoveEvent(QMouseEvent *event);
-		void mousePressEvent(QMouseEvent * event);
+		void paintEvent(QPaintEvent *event) override;
+		void resizeEvent(QResizeEvent *event) override;
+		void mouseMoveEvent(QMouseEvent *event) override;
+		void mousePressEvent(QMouseEvent * event) override;
 		int viewWidth;
 		int viewHeight;
 		int boxWidth;
@@ -238,8 +252,8 @@ class ppuTileEditor_t : public QDialog
 
 	protected:
 
-		void keyPressEvent(QKeyEvent *event);
-		void closeEvent(QCloseEvent *bar);
+		void keyPressEvent(QKeyEvent *event) override;
+		void closeEvent(QCloseEvent *bar) override;
 
 		QTimer     *updateTimer;
 	private:
@@ -268,7 +282,8 @@ class ppuViewerDialog_t : public QDialog
 		tilePaletteView_t *tilePalView[8];
 	protected:
 
-		void closeEvent(QCloseEvent *bar);
+		bool event(QEvent *event) override;
+		void closeEvent(QCloseEvent *bar) override;
 	private:
 
 		QGroupBox  *patternFrame[2];
@@ -281,16 +296,14 @@ class ppuViewerDialog_t : public QDialog
 		QSpinBox   *scanLineEdit;
 		QTimer     *updateTimer;
 
-		int         cycleCount;
-
 	public slots:
 		void closeWindow(void);
 	private slots:
 		void periodicUpdate(void);
-		void sprite8x16Changed0(int state);
-		void sprite8x16Changed1(int state);
-		void invertMaskChanged(int state);
-		void maskUnusedGraphicsChanged(int state);
+		void sprite8x16Changed0(bool state);
+		void sprite8x16Changed1(bool state);
+		void invertMaskChanged(bool state);
+		void maskUnusedGraphicsChanged(bool state);
 		void refreshSliderChanged(int value);
 		void scanLineChanged(int value);
 		void setClickFocus(void);
@@ -345,20 +358,21 @@ class oamPatternView_t : public QWidget
 		bool getHoverFocus(void){ return hover2Focus; };
 		void setGridVisibility(bool val);
 		bool getGridVisibility(void){ return showGrid; };
+		void refresh(void);
 
 		QColor gridColor;
 		QColor selTileColor;
 	protected:
-		void paintEvent(QPaintEvent *event);
-		void resizeEvent(QResizeEvent *event);
-		void keyPressEvent(QKeyEvent *event);
-		void mouseMoveEvent(QMouseEvent *event);
-		void mousePressEvent(QMouseEvent * event);
-		void contextMenuEvent(QContextMenuEvent *event);
-		int  heightForWidth(int w) const;
-		QSize  minimumSizeHint(void) const;
+		void paintEvent(QPaintEvent *event) override;
+		void resizeEvent(QResizeEvent *event) override;
+		void keyPressEvent(QKeyEvent *event) override;
+		void mouseMoveEvent(QMouseEvent *event) override;
+		void mousePressEvent(QMouseEvent * event) override;
+		void contextMenuEvent(QContextMenuEvent *event) override;
+		int  heightForWidth(int w) const override;
+		QSize  minimumSizeHint(void) const override;
 		QSize  maximumSizeHint(void) const;
-		QSize  sizeHint(void) const;
+		QSize  sizeHint(void) const override;
 
 		int  viewWidth;
 		int  viewHeight;
@@ -369,6 +383,12 @@ class oamPatternView_t : public QWidget
 		QPoint selSprite;
 		int    spriteIdx;
 	private:
+		QImage image;
+		bool   drawn = false;
+		int    drawnIdx = -1;
+		bool   drawnGrid = false;
+		QRgb   drawnGridColor = 0;
+		QRgb   drawnSelColor = 0;
 
 	private slots:
 		void openTilePpuViewer(void);
@@ -384,18 +404,20 @@ class oamTileView_t : public QWidget
 		~oamTileView_t(void);
 
 		void setIndex( int val );
+		void refresh(void);
 	protected:
-		void paintEvent(QPaintEvent *event);
-		void resizeEvent(QResizeEvent *event);
-		int  heightForWidth(int w) const;
-		QSize  minimumSizeHint(void) const;
+		void paintEvent(QPaintEvent *event) override;
+		void resizeEvent(QResizeEvent *event) override;
+		int  heightForWidth(int w) const override;
+		QSize  minimumSizeHint(void) const override;
 		QSize  maximumSizeHint(void) const;
-		QSize  sizeHint(void) const;
+		QSize  sizeHint(void) const override;
 
 	private:
 		int  viewWidth;
 		int  viewHeight;
 		int  spriteIdx;
+		QImage image;
 };
 
 class oamPaletteView_t : public QWidget
@@ -407,18 +429,22 @@ class oamPaletteView_t : public QWidget
 		~oamPaletteView_t(void);
 
 		void setIndex( int val );
+		void refresh(void);
 	protected:
-		void paintEvent(QPaintEvent *event);
-		void resizeEvent(QResizeEvent *event);
-		int  heightForWidth(int w) const;
-		QSize  minimumSizeHint(void) const;
+		void paintEvent(QPaintEvent *event) override;
+		void resizeEvent(QResizeEvent *event) override;
+		int  heightForWidth(int w) const override;
+		QSize  minimumSizeHint(void) const override;
 		QSize  maximumSizeHint(void) const;
-		QSize  sizeHint(void) const;
+		QSize  sizeHint(void) const override;
 
 	private:
 		int  viewWidth;
 		int  viewHeight;
 		int  palIdx;
+		bool drawn = false;
+		std::array<int, 4>  palValue;
+		std::array<QRgb, 4> palColor;
 };
 
 class oamPreview_t : public QWidget
@@ -431,15 +457,16 @@ class oamPreview_t : public QWidget
 
 		void setIndex(int val);
 		void setMinScale(int val);
+		void refresh(void);
 
 		QColor  boxColor;
 	protected:
-		void paintEvent(QPaintEvent *event);
-		void resizeEvent(QResizeEvent *event);
-		int  heightForWidth(int w) const;
-		QSize  minimumSizeHint(void) const;
+		void paintEvent(QPaintEvent *event) override;
+		void resizeEvent(QResizeEvent *event) override;
+		int  heightForWidth(int w) const override;
+		QSize  minimumSizeHint(void) const override;
 		QSize  maximumSizeHint(void) const;
-		QSize sizeHint(void) const;
+		QSize sizeHint(void) const override;
 
 	private:
 		int  viewWidth;
@@ -447,6 +474,9 @@ class oamPreview_t : public QWidget
 		int  selSprite;
 		int  cx;
 		int  cy;
+		QImage image;
+		QRect  drawnBox;
+		QRgb   drawnBoxColor;
 };
 
 class spriteViewerDialog_t : public QDialog
@@ -464,7 +494,8 @@ class spriteViewerDialog_t : public QDialog
 
 	protected:
 
-		void closeEvent(QCloseEvent *bar);
+		bool event(QEvent *event) override;
+		void closeEvent(QCloseEvent *bar) override;
 	private:
 		QTimer *updateTimer;
 		QRadioButton *useSprRam;
@@ -495,4 +526,3 @@ class spriteViewerDialog_t : public QDialog
 int openPPUViewWindow( QWidget *parent );
 int openOAMViewWindow( QWidget *parent );
 void setPPUSelPatternTile( int table, int x, int y );
-

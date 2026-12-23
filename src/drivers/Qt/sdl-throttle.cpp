@@ -23,7 +23,14 @@
 #include "Qt/sdl.h"
 #include "Qt/NetPlay.h"
 #include "Qt/throttle.h"
+#include "Qt/VsyncMonitor.h"
+#include "Qt/TimingSampleAverage.h"
+#ifdef __FCEU_TEST_SERVER_ENABLE__
+#include "Qt/TestServer.h"
+#endif
 #include "utils/timeStamp.h"
+#include "utils/preciseSleep.h"
+#include "../../profiler.h"
 
 #if defined(__linux__) || defined(__APPLE__) || defined(__unix__)
 #include <time.h>
@@ -33,11 +40,40 @@
 #include <sys/timerfd.h>
 #endif
 
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <cstdio>
+#include <mutex>
+
 static const double Slowest = 0.015625; // 1/64x speed (around 1 fps on NTSC)
 static const double Fastest = 32;       // 32x speed   (around 1920 fps on NTSC)
 static const double Normal  = 1.0;      // 1x speed    (around 60 fps on NTSC)
 
 static uint32 frameLateCounter = 0;
+
+// Frame presentation tracking; only touched on the GUI thread
+static const int presentPatternLen = 32;
+static uint32_t presentLatestId = 0;
+static uint32_t presentShownId = 0;
+static bool     presentHaveLatest = false;
+static bool     presentHaveShown = false;
+static unsigned int presentSwapCount = 0;
+static unsigned int presentRepeatCount = 0;
+static unsigned int presentDropCount = 0;
+static char     presentPattern[presentPatternLen];
+static int      presentPatternHead = 0;
+
+// Test load injection. Set by the GUI thread with the emulation wrapper lock held, and the
+// emulation thread applies the emulation delay with that lock held. The draw delay is only
+// used by the GUI thread.
+static bool   loadEnabled = false;
+static double loadEmuDelay = 0.0;
+static int    loadEmuEvery = 1;
+static double loadDrawDelay = 0.0;
+static int    loadDrawEvery = 1;
 static FCEU::timeStampRecord Lasttime, Nexttime, Latetime;
 static FCEU::timeStampRecord DesiredFrameTime, HalfFrameTime, QuarterFrameTime, DoubleFrameTime;
 static FCEU::timeStampRecord emuSignalTx, guiSignalRx, emuSignalLatency;
@@ -57,7 +93,12 @@ static double videoPeriodMax  = 0.0;
 static double emuLatencyCur  = 0.0;
 static double emuLatencyMin  = 1.0;
 static double emuLatencyMax  = 0.0;
-static bool   keepFrameTimeStats = false;
+static std::atomic<bool> keepFrameTimeStats(false);
+static std::mutex timingAverageMutex;
+static TimingSampleAverage framePeriodAverage, frameDeltaAverage, frameIdleAverage, frameWorkAverage;
+static TimingSampleAverage frameIdlePercentAverage, frameWorkPercentAverage;
+static TimingSampleAverage videoPeriodAverage, emuLatencyAverage;
+static unsigned int timingSampleCount = 60;
 static int InFrame = 0;
 double g_fpsScale = Normal; // used by sdl.cpp
 bool MaxSpeed = false;
@@ -133,27 +174,226 @@ static void setTimer( double hz )
 }
 #endif
 
+// Vsync paced timing: the GUI thread posts once per video buffer swap and the
+// emulation thread waits for that post instead of sleeping. The refresh period
+// is measured from the post intervals, and each swap grants the emulator
+// (refresh period / frame time) frames, so the emulation rate stays at the
+// target rate on displays that are not running at that rate.
+static std::atomic<bool> useVsyncSync(false);
+static std::atomic<bool> usePreciseSleep(false);
+static std::mutex vsyncMutex;
+static std::condition_variable vsyncCond;
+static bool   vsyncPending = false; // swap posted but not yet consumed
+static bool   vsyncStale   = false; // posts stopped; frames are timer paced until one arrives
+static double vsyncCredit  = 0.0;   // frames owed to the emulator
+static const std::chrono::milliseconds vsyncWaitTimeout(50);
+
+static const int    refreshWarmupSamples = 8;   // swaps ignored while the swap chain settles
+static const int    refreshBootSamples   = 32;  // swaps used for the initial estimate
+static const int    refreshMaxRejects    = 16;  // consecutive outliers before the estimate is dropped
+static const double refreshSnapTolerance = 0.01;
+static double refreshPeriod    = 0.0; // seconds; 0 until measured
+static double refreshLastPost  = 0.0;
+static double refreshBoot[refreshBootSamples];
+static int    refreshWarmup    = 0;
+static int    refreshBootCount = 0;
+static int    refreshRejects   = 0;
+
+static void resetVsyncState(void)
+{
+	std::lock_guard<std::mutex> lock(vsyncMutex);
+	vsyncPending = false;
+	vsyncStale   = false;
+	vsyncCredit  = 0.0;
+}
+
+void videoVsyncResetRefresh(void)
+{
+	std::lock_guard<std::mutex> lock(vsyncMutex);
+	refreshPeriod    = 0.0;
+	refreshLastPost  = 0.0;
+	refreshWarmup    = 0;
+	refreshBootCount = 0;
+	refreshRejects   = 0;
+}
+
+double videoVsyncRefreshPeriod(void)
+{
+	std::lock_guard<std::mutex> lock(vsyncMutex);
+	return refreshPeriod;
+}
+
+int getFramePacingState(void)
+{
+	if ( !useVsyncSync )
+	{
+		return PACING_TIMER;
+	}
+	double now = std::chrono::duration<double>( std::chrono::steady_clock::now().time_since_epoch() ).count();
+
+	std::lock_guard<std::mutex> lock(vsyncMutex);
+
+	if ( (refreshLastPost <= 0.0) || ((now - refreshLastPost) > 0.25) )
+	{
+		return PACING_VSYNC_NO_SWAPS;
+	}
+	return (refreshPeriod > 0.0) ? PACING_VSYNC_LOCKED : PACING_VSYNC_MEASURING;
+}
+
+static void updateRefreshEstimate( double period )
+{
+	if ( refreshPeriod <= 0.0 )
+	{
+		if ( refreshWarmup < refreshWarmupSamples )
+		{
+			refreshWarmup++;
+			return;
+		}
+		refreshBoot[refreshBootCount++] = period;
+
+		if ( refreshBootCount == refreshBootSamples )
+		{
+			std::sort( refreshBoot, refreshBoot + refreshBootCount );
+			refreshPeriod = refreshBoot[refreshBootCount / 2];
+			refreshBootCount = 0;
+			refreshRejects = 0;
+		}
+		return;
+	}
+
+	if ( period > (refreshPeriod * 0.75) && period < (refreshPeriod * 1.25) )
+	{
+		refreshPeriod += (period - refreshPeriod) * (1.0 / 64.0);
+		refreshRejects = 0;
+	}
+	else if ( ++refreshRejects >= refreshMaxRejects )
+	{	// Display change or a long stall; measure again
+		refreshPeriod    = 0.0;
+		refreshWarmup    = 0;
+		refreshBootCount = 0;
+		refreshRejects   = 0;
+	}
+}
+
+void videoVsyncSignalPost(void)
+{
+	double now = std::chrono::duration<double>( std::chrono::steady_clock::now().time_since_epoch() ).count();
+	{
+		std::lock_guard<std::mutex> lock(vsyncMutex);
+
+		if ( refreshLastPost > 0.0 )
+		{
+			updateRefreshEstimate( now - refreshLastPost );
+		}
+		refreshLastPost = now;
+		vsyncPending = true;
+	}
+	vsyncCond.notify_one();
+}
+
+// Frames the emulator is owed for one swap, rounded to an exact ratio when the
+// display rate is within a percent of an integer multiple or divisor of the frame rate.
+static double vsyncFramesPerSwap(void)
+{
+	double f = refreshPeriod / desired_frametime;
+
+	if ( f >= 1.0 )
+	{
+		double n = std::floor( f + 0.5 );
+
+		if ( std::fabs( (f / n) - 1.0 ) < refreshSnapTolerance )
+		{
+			f = n;
+		}
+	}
+	else if ( f > 0.0 )
+	{
+		double k = std::floor( (1.0 / f) + 0.5 );
+
+		if ( std::fabs( (f * k) - 1.0 ) < refreshSnapTolerance )
+		{
+			f = 1.0 / k;
+		}
+	}
+	return f;
+}
+
 int getTimingMode(void)
 {
+	if ( useVsyncSync )
+	{
+		return TIMING_MECH_VSYNC;
+	}
+	if ( usePreciseSleep )
+	{
+		return TIMING_MECH_PRECISE;
+	}
 #ifdef __linux__
 	if ( useTimerFD )
 	{
-		return 1;
+		return TIMING_MECH_TIMERFD;
 	}
 #endif
-	return 0;
+	return TIMING_MECH_SLEEP;
 }
 
 int setTimingMode( int mode )
 {
 #ifdef __linux__
-	useTimerFD = (mode == 1);
+	useTimerFD = (mode == TIMING_MECH_TIMERFD);
 #endif
+	useVsyncSync = (mode == TIMING_MECH_VSYNC);
+	usePreciseSleep = (mode == TIMING_MECH_PRECISE);
+	resetVsyncState();
+	videoVsyncResetRefresh();
+
+	if ( useVsyncSync )
+	{
+		vsyncMonitorStart();
+	}
+	else
+	{
+		vsyncMonitorStop();
+	}
 	return 0;
+}
+
+// Called with timingAverageMutex held.
+static void clearTimingAverages(void)
+{
+	framePeriodAverage.clear();
+	frameDeltaAverage.clear();
+	frameIdleAverage.clear();
+	frameWorkAverage.clear();
+	frameIdlePercentAverage.clear();
+	frameWorkPercentAverage.clear();
+	videoPeriodAverage.clear();
+	emuLatencyAverage.clear();
+}
+
+void setFrameTimingSampleCount(unsigned int count)
+{
+	if (count < 2 || count > 10000)
+	{
+		std::fprintf(stderr, "Invalid frame timing sample count: %u\n", count);
+		return;
+	}
+	std::lock_guard<std::mutex> lock(timingAverageMutex);
+	if (timingSampleCount != count)
+	{
+		timingSampleCount = count;
+		clearTimingAverages();
+	}
 }
 
 void setFrameTimingEnable( bool enable )
 {
+	std::lock_guard<std::mutex> lock(timingAverageMutex);
+	if (keepFrameTimeStats != enable)
+	{
+		clearTimingAverages();
+		videoLastTs = 0.0;
+	}
 	keepFrameTimeStats = enable;
 }
 
@@ -161,6 +401,9 @@ int  getFrameTimingStats( struct frameTimingStat_t *stats )
 {
 	stats->enabled   = keepFrameTimeStats;
 	stats->lateCount = frameLateCounter;
+	stats->swapCount = presentSwapCount;
+	stats->repeatCount = presentRepeatCount;
+	stats->dropCount = presentDropCount;
 
 	stats->frameTimeAbs.tgt = desired_frametime;
 	stats->frameTimeAbs.cur = frameDeltaCur;
@@ -205,6 +448,25 @@ int  getFrameTimingStats( struct frameTimingStat_t *stats )
 	stats->emuSignalDelay.min = emuLatencyMin;
 	stats->emuSignalDelay.max = emuLatencyMax;
 
+	{
+		std::lock_guard<std::mutex> lock(timingAverageMutex);
+		stats->frameTimeAbs.avg = stats->frameTimeDel.avg = 0.0;
+		stats->frameTimeIdle.avg = stats->frameTimeWork.avg = 0.0;
+		stats->videoTimeDel.avg = stats->emuSignalDelay.avg = 0.0;
+		stats->frameIdlePercentAvg = stats->frameWorkPercentAvg = 0.0;
+		stats->frameTimeAbs.stddev = stats->frameTimeDel.stddev = 0.0;
+		stats->frameTimeIdle.stddev = stats->frameTimeWork.stddev = 0.0;
+		stats->videoTimeDel.stddev = stats->emuSignalDelay.stddev = 0.0;
+		stats->frameIdlePercentStddev = stats->frameWorkPercentStddev = 0.0;
+		stats->frameAverageValid = framePeriodAverage.result(stats->frameTimeAbs.avg, stats->frameTimeAbs.stddev);
+		frameDeltaAverage.result(stats->frameTimeDel.avg, stats->frameTimeDel.stddev);
+		frameIdleAverage.result(stats->frameTimeIdle.avg, stats->frameTimeIdle.stddev);
+		frameWorkAverage.result(stats->frameTimeWork.avg, stats->frameTimeWork.stddev);
+		frameIdlePercentAverage.result(stats->frameIdlePercentAvg, stats->frameIdlePercentStddev);
+		frameWorkPercentAverage.result(stats->frameWorkPercentAvg, stats->frameWorkPercentStddev);
+		stats->videoAverageValid = videoPeriodAverage.result(stats->videoTimeDel.avg, stats->videoTimeDel.stddev);
+		stats->signalAverageValid = emuLatencyAverage.result(stats->emuSignalDelay.avg, stats->emuSignalDelay.stddev);
+	}
 	return 0;
 }
 
@@ -212,9 +474,18 @@ void videoBufferSwapMark(void)
 {
 	if ( keepFrameTimeStats )
 	{
+		std::lock_guard<std::mutex> lock(timingAverageMutex);
+		if (!keepFrameTimeStats)
+			return;
 		double ts = getHighPrecTimeStamp();
 
+		if (videoLastTs <= 0.0)
+		{
+			videoLastTs = ts;
+			return;
+		}
 		videoPeriodCur = ts - videoLastTs;
+		videoPeriodAverage.add(videoPeriodCur, timingSampleCount);
 
 		if ( videoPeriodCur < videoPeriodMin )
 		{
@@ -245,6 +516,11 @@ void guiSignalRecvMark(void)
 
 		emuLatencyCur = emuSignalLatency.toSeconds();
 
+		{
+			std::lock_guard<std::mutex> lock(timingAverageMutex);
+			if (keepFrameTimeStats)
+				emuLatencyAverage.add(emuLatencyCur, timingSampleCount);
+		}
 		if ( emuLatencyCur < emuLatencyMin )
 		{
 			emuLatencyMin = emuLatencyCur;
@@ -258,7 +534,16 @@ void guiSignalRecvMark(void)
 
 void resetFrameTiming(void)
 {
+	{
+		std::lock_guard<std::mutex> lock(timingAverageMutex);
+		clearTimingAverages();
+		videoLastTs = 0.0;
+	}
 	frameLateCounter = 0;
+	presentSwapCount = 0;
+	presentRepeatCount = 0;
+	presentDropCount = 0;
+	memset( presentPattern, ' ', sizeof(presentPattern) );
 	frameDeltaMax = 0.0;
 	frameDeltaMin = 1.0;
 	frameIdleMax = 0.0;
@@ -267,6 +552,149 @@ void resetFrameTiming(void)
 	videoPeriodMax = 0.0;
 	emuLatencyMin =  1.0;
 	emuLatencyMax =  0.0;
+}
+
+void videoFrameTransferMark(uint32_t frameId)
+{
+#ifdef __FCEU_TEST_SERVER_ENABLE__
+	testPresentationMark("transfer", frameId);
+#endif
+	// The blit count restarts when the video is reinitialized; start a new baseline
+	if ( presentHaveLatest && (frameId < presentLatestId) )
+	{
+		presentHaveShown = false;
+	}
+	presentLatestId = frameId;
+	presentHaveLatest = true;
+}
+
+void clearFramePresentHistory(void)
+{
+	memset( presentPattern, ' ', sizeof(presentPattern) );
+	presentPatternHead = 0;
+	presentHaveLatest = false;
+	presentHaveShown = false;
+}
+
+void videoFramePresentMark(void)
+{
+	char c;
+
+	if ( !presentHaveLatest )
+	{
+		return;
+	}
+
+	if ( !presentHaveShown )
+	{
+		presentHaveShown = true;
+		presentShownId = presentLatestId;
+		c = 'N';
+	}
+	else if ( presentLatestId == presentShownId )
+	{
+		presentRepeatCount++;
+		c = 'R';
+	}
+	else
+	{
+		uint32_t lost = presentLatestId - presentShownId - 1;
+
+		presentShownId = presentLatestId;
+
+		if ( lost )
+		{
+			presentDropCount += lost;
+			for (uint32_t i = 0; i < lost; i++)
+			{
+				presentPattern[presentPatternHead] = 'D';
+				presentPatternHead = (presentPatternHead + 1) % presentPatternLen;
+			}
+			c = 'N';
+		}
+		else
+		{
+			c = 'N';
+		}
+	}
+	presentSwapCount++;
+#ifdef __FCEU_TEST_SERVER_ENABLE__
+	testPresentationMark("present", presentLatestId);
+#endif
+	presentPattern[presentPatternHead] = c;
+	presentPatternHead = (presentPatternHead + 1) % presentPatternLen;
+}
+
+int getFramePresentPattern(char *buf, int bufSize)
+{
+	int n = 0;
+
+	for (int i = 0; (i < presentPatternLen) && (n < (bufSize - 1)); i++)
+	{
+		char c = presentPattern[(presentPatternHead + i) % presentPatternLen];
+
+		if ( c > ' ' )
+		{
+			buf[n++] = c;
+		}
+	}
+	buf[n] = 0;
+	return n;
+}
+
+void setLoadInjection(const loadInjection_t &conf)
+{
+	loadEnabled   = conf.enabled;
+	loadEmuDelay  = conf.emuDelayMs;
+	loadEmuEvery  = (conf.emuEveryN < 1) ? 1 : conf.emuEveryN;
+	loadDrawDelay = conf.drawDelayMs;
+	loadDrawEvery = (conf.drawEveryN < 1) ? 1 : conf.drawEveryN;
+}
+
+void getLoadInjection(loadInjection_t &conf)
+{
+	conf.enabled     = loadEnabled;
+	conf.emuDelayMs  = loadEmuDelay;
+	conf.emuEveryN   = loadEmuEvery;
+	conf.drawDelayMs = loadDrawDelay;
+	conf.drawEveryN  = loadDrawEvery;
+}
+
+static void busyWaitMs( double ms )
+{
+	auto end = std::chrono::steady_clock::now() + std::chrono::duration<double, std::milli>(ms);
+
+	while ( std::chrono::steady_clock::now() < end )
+	{
+	}
+}
+
+void injectEmuLoad(void)
+{
+	static int count = 0;
+
+	if ( loadEnabled && (loadEmuDelay > 0.0) )
+	{
+		if ( ++count >= loadEmuEvery )
+		{
+			count = 0;
+			busyWaitMs( loadEmuDelay );
+		}
+	}
+}
+
+void injectDrawLoad(void)
+{
+	static int count = 0;
+
+	if ( loadEnabled && (loadDrawDelay > 0.0) )
+	{
+		if ( ++count >= loadDrawEvery )
+		{
+			count = 0;
+			busyWaitMs( loadDrawDelay );
+		}
+	}
 }
 
 /* LOGMUL = exp(log(2) / 3)
@@ -288,6 +716,13 @@ RefreshThrottleFPS(void)
 	double hz;
 	int32_t fps = FCEUI_GetDesiredFPS(); // Do >> 24 to get in Hz
 	int32_t T;
+
+	// Hardcore mode only allows normal speed.
+	if ( FCEU_HardcoreActive() )
+	{
+		g_fpsScale = Normal;
+		MaxSpeed = false;
+	}
 
 	hz = ( ((double)fps) / 16777216.0 );
 
@@ -325,6 +760,7 @@ RefreshThrottleFPS(void)
 	Lasttime.zero();
 	Nexttime.zero();
 	InFrame=0;
+	resetVsyncState();
 
 #ifdef __linux__
 	setTimer( hz * g_fpsScale );
@@ -362,12 +798,152 @@ static int highPrecSleep( FCEU::timeStampRecord &ts )
 	return ret;
 }
 
+// Waits for time_left. With the precise mechanism, a wait that ends at the frame deadline sleeps to
+// shortly before it and spins for the rest; partial waits and paused waits only sleep.
+static void frameWait( FCEU::timeStampRecord &time_left, bool endsAtDeadline )
+{
+	if ( usePreciseSleep && endsAtDeadline )
+	{
+		FCEU::preciseSleepFor( std::chrono::microseconds( time_left.toMicroSeconds() ) );
+	}
+	else
+	{
+		highPrecSleep( time_left );
+	}
+}
+
+static void recordFrameStats( FCEU::timeStampRecord cur_time, FCEU::timeStampRecord idleStart )
+{
+	if ( !keepFrameTimeStats )
+	{
+		return;
+	}
+	FCEU::timeStampRecord diffTime = (cur_time - Lasttime);
+
+	frameDeltaCur = diffTime.toSeconds();
+
+	if ( frameDeltaCur < frameDeltaMin )
+	{
+		frameDeltaMin = frameDeltaCur;
+	}
+	if ( frameDeltaCur > frameDeltaMax )
+	{
+		frameDeltaMax = frameDeltaCur;
+	}
+
+	diffTime = (cur_time - idleStart);
+
+	frameIdleCur = diffTime.toSeconds();
+
+	{
+		std::lock_guard<std::mutex> lock(timingAverageMutex);
+		if (keepFrameTimeStats)
+		{
+			framePeriodAverage.add(frameDeltaCur, timingSampleCount);
+			frameDeltaAverage.add(frameDeltaCur - desired_frametime, timingSampleCount);
+			frameIdleAverage.add(frameIdleCur, timingSampleCount);
+			const double work = std::max(0.0, desired_frametime - frameIdleCur);
+			frameWorkAverage.add(work, timingSampleCount);
+			frameIdlePercentAverage.add(100.0 * frameIdleCur / desired_frametime, timingSampleCount);
+			frameWorkPercentAverage.add(100.0 * work / desired_frametime, timingSampleCount);
+		}
+	}
+	if ( frameIdleCur < frameIdleMin )
+	{
+		frameIdleMin = frameIdleCur;
+	}
+	if ( frameIdleCur > frameIdleMax )
+	{
+		frameIdleMax = frameIdleCur;
+	}
+}
+
+// Returns 0 when the frame is done waiting, 1 to keep waiting for the next
+// swap, or -1 when no swaps are arriving and the timer path must pace the frame.
+static int vsyncThrottle( FCEU::timeStampRecord &cur_time, FCEU::timeStampRecord idleStart )
+{
+	double lateLimit;
+
+	{
+		std::unique_lock<std::mutex> lock(vsyncMutex);
+
+		if ( refreshPeriod <= 0.0 )
+		{	// Still measuring the display refresh; pace frames with the timer
+			vsyncPending = false;
+			return -1;
+		}
+
+		if ( vsyncCredit < (1.0 - 1e-6) )
+		{
+			if ( vsyncStale && !vsyncPending )
+			{
+				return -1;
+			}
+			if ( !vsyncCond.wait_for( lock, vsyncWaitTimeout, [] { return vsyncPending; } ) )
+			{
+				vsyncStale = true;
+				return -1;
+			}
+			vsyncPending = false;
+			vsyncStale   = false;
+
+			if ( refreshPeriod <= 0.0 )
+			{	// Estimate was dropped while waiting
+				return -1;
+			}
+
+			double perSwap = vsyncFramesPerSwap();
+			double maxCredit = ((perSwap > 1.0) ? perSwap : 1.0) + 1.0;
+
+			vsyncCredit += perSwap;
+
+			// Bound the backlog so a stalled frame does not trigger a burst of catch up frames
+			if ( vsyncCredit > maxCredit )
+			{
+				vsyncCredit = maxCredit;
+			}
+
+			if ( vsyncCredit < (1.0 - 1e-6) )
+			{
+				return 1; /* Display is faster than the frame rate; skip this swap */
+			}
+		}
+		// Frames land on swaps, so the longest expected gap is a whole number of swaps
+		lateLimit = (std::ceil( (desired_frametime / refreshPeriod) - 1e-6 ) + 0.5) * refreshPeriod;
+
+		vsyncCredit -= 1.0;
+	}
+	cur_time.readNew();
+
+	if ( !Lasttime.isZero() )
+	{
+		recordFrameStats( cur_time, idleStart );
+
+		FCEU::timeStampRecord diffTime = (cur_time - Lasttime);
+
+		if ( diffTime.toSeconds() > lateLimit )
+		{
+			frameLateCounter++;
+		}
+	}
+	NetPlayThrottleControl();
+
+	// Keep the timer path state current in case it takes over
+	Lasttime = cur_time;
+	Nexttime = Lasttime + DesiredFrameTime;
+	Latetime = Nexttime + HalfFrameTime;
+	InFrame = 0;
+
+	return 0;
+}
+
 /**
  * Perform FPS speed throttling by delaying until the next time slot.
  */
 int
 SpeedThrottle(void)
 {
+	FCEU_PROFILE_FUNC("EMU frame pacing wait");
 	bool isEmuPaused = FCEUI_EmulationPaused() ? true : false;
 	bool noWaitActive = (NoWaiting & 0x01) ? true : false;
 	bool turboActive = (turbo || noWaitActive || NetPlaySkipWait());
@@ -382,6 +958,16 @@ SpeedThrottle(void)
     
 	cur_time.readNew();
 	idleStart = cur_time;
+
+	if ( useVsyncSync && !isEmuPaused )
+	{
+		int ret = vsyncThrottle( cur_time, idleStart );
+
+		if ( ret >= 0 )
+		{
+			return ret;
+		}
+	}
 
 	if (Lasttime.isZero())
 	{
@@ -446,7 +1032,7 @@ SpeedThrottle(void)
 	}
 	else if ( !time_left.isZero() )
 	{
-		highPrecSleep( time_left );
+		frameWait( time_left, !InFrame && !isEmuPaused );
 	}
 	else
 	{
@@ -459,7 +1045,7 @@ SpeedThrottle(void)
 #else
 	if ( !time_left.isZero() )
 	{
-		highPrecSleep( time_left );
+		frameWait( time_left, !InFrame && !isEmuPaused );
 	}
 	else
 	{
@@ -475,36 +1061,7 @@ SpeedThrottle(void)
 
 	if ( cur_time >= (Nexttime - QuarterFrameTime) )
 	{
-		if ( keepFrameTimeStats )
-		{
-			FCEU::timeStampRecord diffTime = (cur_time - Lasttime);
-
-			frameDeltaCur = diffTime.toSeconds();
-
-			if ( frameDeltaCur < frameDeltaMin )
-			{
-				frameDeltaMin = frameDeltaCur;
-			}
-			if ( frameDeltaCur > frameDeltaMax )
-			{
-				frameDeltaMax = frameDeltaCur;
-			}
-
-			diffTime = (cur_time - idleStart);
-
-			frameIdleCur = diffTime.toSeconds();
-
-			if ( frameIdleCur < frameIdleMin )
-			{
-				frameIdleMin = frameIdleCur;
-			}
-			if ( frameIdleCur > frameIdleMax )
-			{
-				frameIdleMax = frameIdleCur;
-			}
-			//printf("Frame Delta: %f us   min:%f   max:%f \n", frameDelta * 1e6, frameDeltaMin * 1e6, frameDeltaMax * 1e6 );
-			//printf("Frame Sleep Time: %f   Target Error: %f us\n", time_left * 1e6, (cur_time - Nexttime) * 1e6 );
-		}
+		recordFrameStats( cur_time, idleStart );
 		NetPlayThrottleControl();
 
 		Lasttime = Nexttime;

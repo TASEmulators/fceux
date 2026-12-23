@@ -45,14 +45,9 @@
 #include "fceu.h"
 #include "driver.h"
 #include "version.h"
+#include "profiler.h"
 #include "common/os_utils.h"
 
-#ifdef _USE_X264
-#include "x264.h"
-#endif
-#ifdef _USE_X265
-#include "x265.h"
-#endif
 #ifdef _USE_LIBAV
 #ifdef __cplusplus
 extern "C"
@@ -65,9 +60,55 @@ extern "C"
 #include "libswresample/swresample.h"
 }
 #endif
+
+// FFmpeg 7.1 deprecated the AVCodec capability arrays in favour of
+// avcodec_get_supported_config(); FFmpeg 9 removed them outright.
+#if LIBAVCODEC_VERSION_INT >= AV_VERSION_INT(61, 13, 100)
+static const enum AVPixelFormat *avCodecPixFmts(const AVCodec *codec)
+{
+	const enum AVPixelFormat *cfg = NULL;
+	avcodec_get_supported_config( NULL, codec, AV_CODEC_CONFIG_PIX_FORMAT, 0,
+			reinterpret_cast<const void**>(&cfg), NULL );
+	return cfg;
+}
+
+static const enum AVSampleFormat *avCodecSampleFmts(const AVCodec *codec)
+{
+	const enum AVSampleFormat *cfg = NULL;
+	avcodec_get_supported_config( NULL, codec, AV_CODEC_CONFIG_SAMPLE_FORMAT, 0,
+			reinterpret_cast<const void**>(&cfg), NULL );
+	return cfg;
+}
+
+static const int *avCodecSampleRates(const AVCodec *codec)
+{
+	const int *cfg = NULL;
+	avcodec_get_supported_config( NULL, codec, AV_CODEC_CONFIG_SAMPLE_RATE, 0,
+			reinterpret_cast<const void**>(&cfg), NULL );
+	return cfg;
+}
+
+#if LIBAVUTIL_VERSION_INT >= AV_VERSION_INT(57, 28, 100)
+static const AVChannelLayout *avCodecChLayouts(const AVCodec *codec)
+{
+	const AVChannelLayout *cfg = NULL;
+	avcodec_get_supported_config( NULL, codec, AV_CODEC_CONFIG_CHANNEL_LAYOUT, 0,
+			reinterpret_cast<const void**>(&cfg), NULL );
+	return cfg;
+}
+#endif
+#else
+static const enum AVPixelFormat *avCodecPixFmts(const AVCodec *codec){ return codec->pix_fmts; }
+static const enum AVSampleFormat *avCodecSampleFmts(const AVCodec *codec){ return codec->sample_fmts; }
+static const int *avCodecSampleRates(const AVCodec *codec){ return codec->supported_samplerates; }
+#if LIBAVUTIL_VERSION_INT >= AV_VERSION_INT(57, 28, 100)
+static const AVChannelLayout *avCodecChLayouts(const AVCodec *codec){ return codec->ch_layouts; }
+#endif
+#endif
 #endif
 
 #include "Qt/AviRecord.h"
+#include "Qt/AviEncoders.h"
 #include "Qt/avi/gwavi.h"
 #include "Qt/nes_shm.h"
 #include "Qt/throttle.h"
@@ -184,362 +225,82 @@ static void convertRgb_32_to_24( const unsigned char *src, unsigned char *dest, 
 //#define RV ((int)( 0.50000 * (1 << RGB2YUV_SHIFT) + 0.5))
 //#define RU ((int)(-0.16874 * (1 << RGB2YUV_SHIFT) + 0.5))
 
-#define BY ( (int)(0.114 * 219 / 255 * (1 << RGB2YUV_SHIFT) + 0.5))
-#define BV (-(int)(0.081 * 224 / 255 * (1 << RGB2YUV_SHIFT) + 0.5))
-#define BU ( (int)(0.500 * 224 / 255 * (1 << RGB2YUV_SHIFT) + 0.5))
-#define GY ( (int)(0.587 * 219 / 255 * (1 << RGB2YUV_SHIFT) + 0.5))
-#define GV (-(int)(0.419 * 224 / 255 * (1 << RGB2YUV_SHIFT) + 0.5))
-#define GU (-(int)(0.331 * 224 / 255 * (1 << RGB2YUV_SHIFT) + 0.5))
-#define RY ( (int)(0.299 * 219 / 255 * (1 << RGB2YUV_SHIFT) + 0.5))
-#define RV ( (int)(0.500 * 224 / 255 * (1 << RGB2YUV_SHIFT) + 0.5))
-#define RU (-(int)(0.169 * 224 / 255 * (1 << RGB2YUV_SHIFT) + 0.5))
+static constexpr int BY = ( (int)(0.114 * 219 / 255 * (1 << RGB2YUV_SHIFT) + 0.5));
+static constexpr int BV = (-(int)(0.081 * 224 / 255 * (1 << RGB2YUV_SHIFT) + 0.5));
+static constexpr int BU = ( (int)(0.500 * 224 / 255 * (1 << RGB2YUV_SHIFT) + 0.5));
+static constexpr int GY = ( (int)(0.587 * 219 / 255 * (1 << RGB2YUV_SHIFT) + 0.5));
+static constexpr int GV = (-(int)(0.419 * 224 / 255 * (1 << RGB2YUV_SHIFT) + 0.5));
+static constexpr int GU = (-(int)(0.331 * 224 / 255 * (1 << RGB2YUV_SHIFT) + 0.5));
+static constexpr int RY = ( (int)(0.299 * 219 / 255 * (1 << RGB2YUV_SHIFT) + 0.5));
+static constexpr int RV = ( (int)(0.500 * 224 / 255 * (1 << RGB2YUV_SHIFT) + 0.5));
+static constexpr int RU = (-(int)(0.169 * 224 / 255 * (1 << RGB2YUV_SHIFT) + 0.5));
 
-static const int Y_ADD = 16;
-static const int U_ADD = 128;
-static const int V_ADD = 128;
+static constexpr int Y_ADD = 16;
+static constexpr int U_ADD = 128;
+static constexpr int V_ADD = 128;
 
-template<int PixStride>
-void Convert_4byte_To_I420Frame(const void* data, unsigned char* dest, unsigned npixels, unsigned width)
+static inline unsigned char Convert_BGRA_To_Y(uint32_t pixel)
 {
-    const unsigned char* src = (const unsigned char*) data;
-    unsigned height = npixels / width;
-    
-    unsigned pos = 0;
-    unsigned ypos = 0;
-    unsigned vpos = npixels;
-    unsigned upos = vpos + npixels / 4;
-    unsigned stride = width*PixStride;
-    int Y, U, V;
+    return Y_ADD + ((RY * static_cast<int>((pixel >> 16) & 0xFF)
+                   + GY * static_cast<int>((pixel >> 8) & 0xFF)
+                   + BY * static_cast<int>(pixel & 0xFF)
+                   + (1 << (RGB2YUV_SHIFT - 1))) >> RGB2YUV_SHIFT);
+}
 
-    /*fprintf(stderr, "npixels=%u, width=%u, height=%u, ypos=%u,upos=%u,vpos=%u",
-        npixels,width,height, ypos,upos,vpos);*/
+static void Convert_4byte_To_I420Frame(const uint32_t* __restrict src,
+                                       unsigned char* __restrict dest,
+                                       unsigned npixels, unsigned width)
+{
+    const unsigned height = npixels / width;
+    const unsigned chromaWidth = width / 2;
+    // The input is BGRA; I420 stores the U plane before the V plane.
+    unsigned char* uPlane = dest + npixels;
+    unsigned char* vPlane = uPlane + npixels / 4;
 
-    /* This function is based on code from x264 svn version 711 */
-    /* TODO: Apply MMX optimization for 24-bit pixels */
-    
-    for(unsigned y=0; y<height; y += 2)
+    for (unsigned y = 0; y < height; ++y)
     {
-        for(unsigned x=0; x<width; x += 2)
+        const uint32_t* srcRow = src + y * width;
+        unsigned char* destRow = dest + y * width;
+        for (unsigned x = 0; x < width; ++x)
         {
-          {
-            int c[3], rgb[3][4];
-            
-            /* luma */
-            for(int n=0; n<3; ++n) c[n]  = rgb[n][0] = src[pos + n];
-            for(int n=0; n<3; ++n) c[n] += rgb[n][1] = src[pos + n + stride];
-            pos += PixStride;
-            
-            for(int n=0; n<3; ++n) c[n] += rgb[n][2] = src[pos + n];
-            for(int n=0; n<3; ++n) c[n] += rgb[n][3] = src[pos + n + stride];
-            pos += PixStride;
-
-            unsigned destpos[4] = { ypos, ypos+width, ypos+1, ypos+width+1 };
-            for(int n=0; n<4; ++n)
-            {
-                 Y = Y_ADD + ((RY * rgb[0][n]
-                              + GY * rgb[1][n]
-                              + BY * rgb[2][n]
-                               ) >> RGB2YUV_SHIFT);  // y
-
-		 dest[destpos[n]] = Y;
-            }
-            
-            U = (U_ADD + ((RU * c[0] + GU * c[1] + BU * c[2]) >> (RGB2YUV_SHIFT+2)) );
-            V = (V_ADD + ((RV * c[0] + GV * c[1] + BV * c[2]) >> (RGB2YUV_SHIFT+2)) ); 
-
-	    //printf("%i,%i = rgb( %i, %i, %i ) = yuv( %i, %i, %i )\n", x,y,
-	    //    	    rgb[0][3], rgb[1][3], rgb[2][3], Y, U, V );
-            dest[upos++] = U;
-            dest[vpos++] = V;
-          }
-            
-            ypos += 2;
+            destRow[x] = Convert_BGRA_To_Y(srcRow[x]);
         }
-        pos += stride;
-        ypos += width;
     }
-    
-    /*fprintf(stderr, ",yr=%u,ur=%u,vr=%u\n",
-        ypos,upos,vpos);*/
+
+    for (unsigned y = 0; y < height; y += 2)
+    {
+        const uint32_t* srcRow0 = src + y * width;
+        const uint32_t* srcRow1 = srcRow0 + width;
+        unsigned char* uRow = uPlane + (y / 2) * chromaWidth;
+        unsigned char* vRow = vPlane + (y / 2) * chromaWidth;
+
+        for (unsigned x = 0; x < width; x += 2)
+        {
+            const uint32_t p0 = srcRow0[x];
+            const uint32_t p1 = srcRow0[x + 1];
+            const uint32_t p2 = srcRow1[x];
+            const uint32_t p3 = srcRow1[x + 1];
+            const int r = static_cast<int>((p0 >> 16) & 0xFF)
+                        + static_cast<int>((p1 >> 16) & 0xFF)
+                        + static_cast<int>((p2 >> 16) & 0xFF)
+                        + static_cast<int>((p3 >> 16) & 0xFF);
+            const int g = static_cast<int>((p0 >> 8) & 0xFF)
+                        + static_cast<int>((p1 >> 8) & 0xFF)
+                        + static_cast<int>((p2 >> 8) & 0xFF)
+                        + static_cast<int>((p3 >> 8) & 0xFF);
+            const int b = static_cast<int>(p0 & 0xFF) + static_cast<int>(p1 & 0xFF)
+                        + static_cast<int>(p2 & 0xFF) + static_cast<int>(p3 & 0xFF);
+            const unsigned chromaX = x / 2;
+
+            uRow[chromaX] = U_ADD + ((RU * r + GU * g + BU * b
+                                     + (1 << (RGB2YUV_SHIFT + 1)))
+                                    >> (RGB2YUV_SHIFT + 2));
+            vRow[chromaX] = V_ADD + ((RV * r + GV * g + BV * b
+                                     + (1 << (RGB2YUV_SHIFT + 1)))
+                                    >> (RGB2YUV_SHIFT + 2));
+        }
+    }
 }
-//**************************************************************************************
-#ifdef _USE_X264
-
-namespace X264
-{
-static x264_param_t param;
-static x264_picture_t pic;
-static x264_picture_t pic_out;
-static x264_t *hdl = NULL;
-static x264_nal_t *nal = NULL;
-static int i_nal = 0;
-static int i_frame = 0;
-
-static int init( int width, int height )
-{
-	/* Get default params for preset/tuning */
-	if( x264_param_default_preset( &param, "medium", NULL ) < 0 )
-	{
-	    goto x264_init_fail;
-	}
-	
-	/* Configure non-default params */
-	param.i_bitdepth = 8;
-	param.i_csp = X264_CSP_I420;
-	param.i_width  = width;
-	param.i_height = height;
-	param.b_vfr_input = 0;
-	param.b_repeat_headers = 1;
-	param.b_annexb = 1;
-	
-	/* Apply profile restrictions. */
-	if( x264_param_apply_profile( &param, "high" ) < 0 )
-	{
-	    goto x264_init_fail;
-	}
-	
-	if( x264_picture_alloc( &pic, param.i_csp, param.i_width, param.i_height ) < 0 )
-	{
-	    goto x264_init_fail;
-	}
-
-	hdl = x264_encoder_open( &param );
-	if ( hdl == NULL )
-	{
-		goto x264_init_fail;
-	}
-	i_frame = 0;
-
-	return 0;
-
-x264_init_fail:
-	return -1;
-}
-
-static int encode_frame( unsigned char *inBuf, int width, int height )
-{
-	int luma_size = width * height;
-	int chroma_size = luma_size / 4;
-	int i_frame_size = 0;
-	int ofs;
-	unsigned int flags = 0;
-
-	ofs = 0;
-	memcpy( pic.img.plane[0], &inBuf[ofs], luma_size   ); ofs += luma_size;
-	memcpy( pic.img.plane[1], &inBuf[ofs], chroma_size ); ofs += chroma_size;
-	memcpy( pic.img.plane[2], &inBuf[ofs], chroma_size ); ofs += chroma_size;
-
-	pic.i_pts = i_frame++;
-
-	i_frame_size = x264_encoder_encode( hdl, &nal, &i_nal, &pic, &pic_out );
-
-	if ( i_frame_size < 0 )
-	{
-		return -1;
-	}
-	else if ( i_frame_size )
-	{
-		if ( pic_out.b_keyframe )
-		{
-			flags |= gwavi_t::IF_KEYFRAME;
-		}
-		gwavi->add_frame( nal->p_payload, i_frame_size, flags );
-	}
-	return i_frame_size;
-}
-
-static int close(void)
-{
-	int i_frame_size;
-	unsigned int flags = 0;
-
-	/* Flush delayed frames */
-	while( x264_encoder_delayed_frames( hdl ) )
-	{
-	    i_frame_size = x264_encoder_encode( hdl, &nal, &i_nal, NULL, &pic_out );
-
-	    if ( i_frame_size < 0 )
-	    {
-	        break;
-	    }
-	    else if ( i_frame_size )
-	    {
-		flags = 0;
-
-		if ( pic_out.b_keyframe )
-		{
-			flags |= gwavi_t::IF_KEYFRAME;
-		}
-		gwavi->add_frame( nal->p_payload, i_frame_size, flags );
-	    }
-	}
-	
-	x264_encoder_close( hdl );
-	x264_picture_clean( &pic );
-
-	return 0;
-}
-
-}; // End X264 namespace
-#endif
-//**************************************************************************************
-#ifdef _USE_X265
-
-namespace X265
-{
-static x265_param *param = NULL;
-static x265_picture *pic = NULL;
-static x265_picture pic_out;
-static x265_encoder *hdl = NULL;
-static x265_nal *nal = NULL;
-static unsigned int i_nal = 0;
-
-static int init( int width, int height )
-{
-	double fps;
-	unsigned int usec;
-
-	fps = getBaseFrameRate();
-
-	usec = (unsigned int)((1000000.0 / fps)+0.50);
-	
-	param = x265_param_alloc();
-
-	x265_param_default( param);
-
-	/* Get default params for preset/tuning */
-	//if( x265_param_default_preset( param, "medium", NULL ) < 0 )
-	//{
-	//    goto x265_init_fail;
-	//}
-	
-	/* Configure non-default params */
-	param->internalCsp = X265_CSP_I420;
-	param->sourceWidth  = width;
-	param->sourceHeight = height;
-	param->bRepeatHeaders = 1;
-	param->fpsNum   = 1000000;
-	param->fpsDenom = usec;
-	
-	/* Apply profile restrictions. */
-	//if( x265_param_apply_profile( param, "high" ) < 0 )
-	//{
-	//    goto x265_init_fail;
-	//}
-	
-	if( (pic = x265_picture_alloc()) == NULL )
-	{
-	    goto x265_init_fail;
-	}
-	x265_picture_init( param, pic );
-
-	hdl = x265_encoder_open( param );
-	if ( hdl == NULL )
-	{
-		goto x265_init_fail;
-	}
-
-	return 0;
-
-x265_init_fail:
-	return -1;
-}
-
-static int encode_frame( unsigned char *inBuf, int width, int height )
-{
-	int luma_size = width * height;
-	int chroma_size = luma_size / 4;
-	int ret = 0;
-	int ofs;
-	unsigned int flags = 0, totalPayload = 0;
-
-	ofs = 0;
-	pic->planes[0] = &inBuf[ofs]; ofs += luma_size;
-	pic->planes[1] = &inBuf[ofs]; ofs += chroma_size;
-	pic->planes[2] = &inBuf[ofs]; ofs += chroma_size;
-	pic->stride[0] = width;
-	pic->stride[1] = width/2;
-	pic->stride[2] = width/2;
-
-#if defined(MAX_SCALABLE_LAYERS) && (X265_BUILD >= 210) && (X265_BUILD < 213)
-	/* Handle API changes for scalable layers output in x265 4.0 */
-	x265_picture *pics[MAX_SCALABLE_LAYERS] = {NULL};
-	pics[0] = pic;
-	ret = x265_encoder_encode( hdl, &nal, &i_nal, pic, pics );
-#else
-	ret = x265_encoder_encode( hdl, &nal, &i_nal, pic, &pic_out );
-#endif
-
-	if ( ret <= 0 )
-	{
-		return -1;
-	}
-	else if ( i_nal > 0 )
-	{
-		flags = 0;
-		totalPayload = 0;
-
-		if ( IS_X265_TYPE_I(pic_out.sliceType) )
-		{
-			flags |= gwavi_t::IF_KEYFRAME;
-		}
-
-		for (unsigned int i=0; i<i_nal; i++)
-		{
-			totalPayload += nal[i].sizeBytes;
-		}
-		gwavi->add_frame( nal[0].payload, totalPayload, flags );
-	}
-	return ret;
-}
-
-static int close(void)
-{
-	int ret;
-	unsigned int flags = 0, totalPayload = 0;
-
-	/* Flush delayed frames */
-	while( hdl != NULL )
-	{
-#if defined(MAX_SCALABLE_LAYERS) && (X265_BUILD >= 210) && (X265_BUILD < 213)
-	    /* Handle API changes for scalable layers output in x265 4.0 */
-	    x265_picture *pics[MAX_SCALABLE_LAYERS] = {NULL};
-	    pics[0] = pic;
-	    ret = x265_encoder_encode( hdl, &nal, &i_nal, pic, pics );
-#else
-	    ret = x265_encoder_encode( hdl, &nal, &i_nal, NULL, &pic_out );
-#endif
-
-	    if ( ret <= 0 )
-	    {
-	        break;
-	    }
-	    else if ( i_nal > 0 )
-	    {
-		totalPayload = 0;
-		flags = 0;
-
-		if ( IS_X265_TYPE_I(pic_out.sliceType) )
-		{
-			flags |= gwavi_t::IF_KEYFRAME;
-		}
-		for (unsigned int i=0; i<i_nal; i++)
-		{
-			totalPayload += nal[i].sizeBytes;
-		}
-		gwavi->add_frame( nal[0].payload, totalPayload, flags );
-	    }
-	}
-	
-	x265_encoder_close( hdl );
-	x265_picture_free( pic ); 
-	x265_param_free( param );
-
-	return 0;
-}
-
-}; // End X265 namespace
-#endif
 //**************************************************************************************
 // Windows VFW Interface
 #ifdef WIN32
@@ -1188,19 +949,21 @@ static int initVideoStream( const char *codec_name, OutputStream *ost )
 	//printf("compression_level:%i\n", c->compression_level);
 	//printf("TAG:0x%08X\n", c->codec_tag);
 
-	if ( codec->pix_fmts )
+	const enum AVPixelFormat *pixFmts = avCodecPixFmts(codec);
+
+	if ( pixFmts )
 	{
 		if ( ost->pixelFormat == -1 )
 		{
 			// Auto select least lossy format to comvert to.
-			c->pix_fmt = avcodec_find_best_pix_fmt_of_list( codec->pix_fmts, AV_PIX_FMT_BGRA, 0, NULL);
+			c->pix_fmt = avcodec_find_best_pix_fmt_of_list( pixFmts, AV_PIX_FMT_BGRA, 0, NULL);
 		}
 
 		int i=0, formatOk=0;
-		while (codec->pix_fmts[i] != -1)
+		while (pixFmts[i] != -1)
 		{
-			//printf("Codec PIX_FMT: %i\n", codec->pix_fmts[i]);
-			if ( codec->pix_fmts[i] == c->pix_fmt )
+			//printf("Codec PIX_FMT: %i\n", pixFmts[i]);
+			if ( pixFmts[i] == c->pix_fmt )
 			{
 				printf("CODEC Supports PIX_FMT:%i\n", c->pix_fmt );
 				formatOk = 1;
@@ -1211,7 +974,7 @@ static int initVideoStream( const char *codec_name, OutputStream *ost )
 		{
 			printf("CODEC Does Not Support PIX_FMT:%i\n", c->pix_fmt);
 
-			c->pix_fmt = avcodec_find_best_pix_fmt_of_list( codec->pix_fmts, AV_PIX_FMT_BGRA, 0, NULL);
+			c->pix_fmt = avcodec_find_best_pix_fmt_of_list( pixFmts, AV_PIX_FMT_BGRA, 0, NULL);
 
 			printf("Changing to:%i\n", c->pix_fmt);
 		}
@@ -1347,19 +1110,21 @@ static int select_audio_channel_layout(const OutputStream *ost, const AVCodec *c
 	av_channel_layout_from_mask( &defaultLayout, AV_CH_LAYOUT_MONO );
 	#endif
 
-	if (!codec->ch_layouts)
+	const AVChannelLayout *chLayouts = avCodecChLayouts(codec);
+
+	if (!chLayouts)
 	{
 		return av_channel_layout_copy(dst, &defaultLayout);
 	}
 
-	best_ch_layout = p = codec->ch_layouts;
+	best_ch_layout = p = chLayouts;
 	while (p && p->nb_channels)
 	{
 		int nb_channels = p->nb_channels;
 
 		if ( ost->chanLayout > 0 )
 		{
-			if (ost->chanLayout == p->u.mask)
+			if (static_cast<uint64_t>(ost->chanLayout) == p->u.mask)
 			{
 				best_ch_layout   = p;
 				best_nb_channels = nb_channels;
@@ -1415,17 +1180,20 @@ static int initAudioStream( const char *codec_name, OutputStream *ost )
 
 	/* put sample parameters */
 
+	const enum AVSampleFormat *sampleFmts = avCodecSampleFmts(codec);
+	const int *sampleRates = avCodecSampleRates(codec);
+
 	// Sample Format Selection
 	if ( ost->sampleFormat > 0 )
 	{
 		c->sample_fmt  = (AVSampleFormat)ost->sampleFormat;
 
-		if ( codec->sample_fmts )
+		if ( sampleFmts )
 		{
 			int i=0, formatOk=0;
-			while ( codec->sample_fmts[i] != -1 )
+			while ( sampleFmts[i] != -1 )
 			{
-				if ( c->sample_fmt == codec->sample_fmts[i] )
+				if ( c->sample_fmt == sampleFmts[i] )
 				{
 					formatOk = true; break;
 				}
@@ -1433,13 +1201,13 @@ static int initAudioStream( const char *codec_name, OutputStream *ost )
 			}
 			if ( !formatOk )
 			{
-				c->sample_fmt = codec->sample_fmts  ? codec->sample_fmts[0] : AV_SAMPLE_FMT_S16;
+				c->sample_fmt = sampleFmts  ? sampleFmts[0] : AV_SAMPLE_FMT_S16;
 			}
 		}
 	}
 	else
 	{
-		c->sample_fmt = codec->sample_fmts ? codec->sample_fmts[0] : AV_SAMPLE_FMT_S16;
+		c->sample_fmt = sampleFmts ? sampleFmts[0] : AV_SAMPLE_FMT_S16;
 	}
 
 	// Sample Rate Selection
@@ -1447,12 +1215,12 @@ static int initAudioStream( const char *codec_name, OutputStream *ost )
 	{
 		c->sample_rate = ost->sampleRate;
 
-		if ( codec->supported_samplerates )
+		if ( sampleRates )
 		{
 			int i=0, formatOk=0;
-			while ( codec->supported_samplerates[i] != 0 )
+			while ( sampleRates[i] != 0 )
 			{
-				if ( c->sample_rate == codec->supported_samplerates[i] )
+				if ( c->sample_rate == sampleRates[i] )
 				{
 					formatOk = true; break;
 				}
@@ -1460,13 +1228,13 @@ static int initAudioStream( const char *codec_name, OutputStream *ost )
 			}
 			if ( !formatOk )
 			{
-				c->sample_rate    = codec->supported_samplerates ? codec->supported_samplerates[0] : audioSampleRate;
+				c->sample_rate    = sampleRates ? sampleRates[0] : audioSampleRate;
 			}
 		}
 	}
 	else
 	{
-		c->sample_rate    = codec->supported_samplerates ? codec->supported_samplerates[0] : audioSampleRate;
+		c->sample_rate    = sampleRates ? sampleRates[0] : audioSampleRate;
 	}
 
 	// Channel Layout Selection
@@ -2235,7 +2003,11 @@ int aviRecordOpenFile( const char *filepath )
 
 	avi_info.add_pair( "ILNG", QLocale::languageToString( locale.language() ).toLocal8Bit().constData() );
 
+#if QT_VERSION >= QT_VERSION_CHECK(6, 2, 0)
+	avi_info.add_pair( "IARL", QLocale::territoryToString( locale.territory() ).toLocal8Bit().constData() );
+#else
 	avi_info.add_pair( "IARL", QLocale::countryToString( locale.country() ).toLocal8Bit().constData() );
+#endif
 
 	avi_info.add_pair( "IMED", QSysInfo::prettyProductName().toLocal8Bit().constData() );
 
@@ -2345,10 +2117,10 @@ int aviRecordOpenFile( const char *filepath )
 
 	rawAudioBuf = (int16_t*)malloc( abufSize * sizeof(uint16_t) );
 
-	vbufHead = 0;
-	vbufTail = 0;
-	abufHead = 0;
-	abufTail = 0;
+	vbufHead.store(0, std::memory_order_relaxed);
+	vbufTail.store(0, std::memory_order_relaxed);
+	abufHead.store(0, std::memory_order_relaxed);
+	abufTail.store(0, std::memory_order_relaxed);
 
 	recordEnable = true;
 	return 0;
@@ -2370,11 +2142,11 @@ int aviRecordAddFrame( void )
 
 	numPixels  = nes_shm->video.ncol * nes_shm->video.nrow;
 
-	head = vbufHead;
+	head = vbufHead.load(std::memory_order_relaxed);
 
 	auto calcAvailSize = [&]()
 	{
-		availSize = (vbufTail - head);
+		availSize = (vbufTail.load(std::memory_order_acquire) - head);
 		if ( availSize <= 0 )
 		{
 			availSize += vbufSize;
@@ -2399,7 +2171,7 @@ int aviRecordAddFrame( void )
 
 		head = (head + 1) % vbufSize;
 	}
-	vbufHead = head;
+	vbufHead.store(head, std::memory_order_release);
 
 	return 0;
 }
@@ -2422,7 +2194,7 @@ int aviRecordAddAudioFrame( int32_t *buf, int numSamples )
 
 	// Get current buffer index values from atomic variables and store in stack variables
 	// Do loop processing with stack variables and then update atomics when finished
-	int head = abufHead;
+	int head = abufHead.load(std::memory_order_relaxed);
 
 	for (int i=0; i<numSamples; i++)
 	{
@@ -2430,7 +2202,7 @@ int aviRecordAddAudioFrame( int32_t *buf, int numSamples )
 
 		head = (head + 1) % abufSize;
 	}
-	abufHead = head;
+	abufHead.store(head, std::memory_order_release);
 
 	return 0;
 }
@@ -2454,10 +2226,10 @@ int aviRecordClose(void)
 	{
 		free(rawAudioBuf); rawAudioBuf = NULL;
 	}
-	vbufHead = 0;
-	abufHead = 0;
-	vbufTail = 0;
-	abufTail = 0;
+	vbufHead.store(0, std::memory_order_relaxed);
+	abufHead.store(0, std::memory_order_relaxed);
+	vbufTail.store(0, std::memory_order_relaxed);
+	abufTail.store(0, std::memory_order_relaxed);
 
 	return 0;
 }
@@ -2622,6 +2394,7 @@ void AviRecordDiskThread_t::run(void)
 	int audioHead = 0;
 	int audioTail = 0;
 
+	FCEU_PROFILER_SET_THREAD_NAME("AVI Record Disk");
 	fprintf( avLogFp, "AVI Record Disk Thread Start\n");
 
 	setPriority( QThread::HighestPriority );
@@ -2694,10 +2467,11 @@ void AviRecordDiskThread_t::run(void)
 	while ( !isInterruptionRequested() )
 	{
 		{
+			FCEU_PROFILE_FUNC("AVI VideoBuf Read");
 			// Get current buffer index values from atomic variables and store in stack variables
 			// Do loop processing with stack variables and then update atomics when finished
-			int vhead = vbufHead;
-			int vtail = vbufTail;
+			int vhead = vbufHead.load(std::memory_order_acquire);
+			int vtail = vbufTail.load(std::memory_order_relaxed);
 
 			while ( (numPixelsReady < numPixels) && (vtail != vhead) )
 			{
@@ -2705,32 +2479,33 @@ void AviRecordDiskThread_t::run(void)
 
 				vtail = (vtail + 1) % vbufSize;
 			}
-			vbufTail = vtail;
+			vbufTail.store(vtail, std::memory_order_release);
 		}
 
 		if ( numPixelsReady >= numPixels )
 		{
+			FCEU_PROFILE_FUNC("AVI Encode Frame");
 			//printf("Adding Frame:%i\n", frameCount++);
 
 			writeAudio = 1;
 
 			if ( localVideoFormat == AVI_I420)
 			{
-				Convert_4byte_To_I420Frame<4>(videoOut,rgb24,numPixels,width);
+				Convert_4byte_To_I420Frame(videoOut,rgb24,numPixels,width);
 				gwavi->add_frame( rgb24, (numPixels*3)/2 );
 			}
 			#ifdef _USE_X264
 			else if ( localVideoFormat == AVI_X264)
 			{
-				Convert_4byte_To_I420Frame<4>(videoOut,rgb24,numPixels,width);
-				X264::encode_frame( rgb24, width, height );
+				Convert_4byte_To_I420Frame(videoOut,rgb24,numPixels,width);
+				X264::encode_frame( *gwavi, rgb24, width, height );
 			}
 			#endif
 			#ifdef _USE_X265
 			else if ( localVideoFormat == AVI_X265)
 			{
-				Convert_4byte_To_I420Frame<4>(videoOut,rgb24,numPixels,width);
-				X265::encode_frame( rgb24, width, height );
+				Convert_4byte_To_I420Frame(videoOut,rgb24,numPixels,width);
+				X265::encode_frame( *gwavi, rgb24, width, height );
 			}
 			#endif
 			#ifdef WIN32
@@ -2744,7 +2519,7 @@ void AviRecordDiskThread_t::run(void)
 			#ifdef _USE_LIBAV
 			else if ( localVideoFormat == AVI_LIBAV)
 			{
-				//Convert_4byte_To_I420Frame<4>(videoOut,rgb24,numPixels,width);
+				//Convert_4byte_To_I420Frame(videoOut,rgb24,numPixels,width);
 				//convertRgb_32_to_24( (const unsigned char*)videoOut, rgb24,
 				//		width, height, numPixels, true );
 				LIBAV::encode_video_frame( (unsigned char*)videoOut );
@@ -2761,8 +2536,8 @@ void AviRecordDiskThread_t::run(void)
 
 			// Get current buffer index values from atomic variables and store in stack variables
 			// Do loop processing with stack variables and then update atomics when finished
-			audioHead = abufHead;
-			audioTail = abufTail;
+			audioHead = abufHead.load(std::memory_order_acquire);
+			audioTail = abufTail.load(std::memory_order_relaxed);
 			audioSamplesAvail = audioHead - audioTail;
 
 			if ( audioSamplesAvail < 0 )
@@ -2786,7 +2561,7 @@ void AviRecordDiskThread_t::run(void)
 						break;
 					}
 				}
-				abufTail = audioTail;
+				abufTail.store(audioTail, std::memory_order_release);
 
 				if ( numSamples > 0 )
 				{
@@ -2812,8 +2587,8 @@ void AviRecordDiskThread_t::run(void)
 		}
 	}
 
-	audioHead = abufHead;
-	audioTail = abufTail;
+	audioHead = abufHead.load(std::memory_order_acquire);
+	audioTail = abufTail.load(std::memory_order_relaxed);
 
 	// Write Leftover Audio Samples
 	audioSamplesAvail = audioHead - audioTail;
@@ -2835,7 +2610,7 @@ void AviRecordDiskThread_t::run(void)
 
 			audioTail = (audioTail + 1) % abufSize;
 		}
-		abufTail = audioTail;
+		abufTail.store(audioTail, std::memory_order_release);
 
 		if ( numSamples > 0 )
 		{
@@ -2861,13 +2636,13 @@ void AviRecordDiskThread_t::run(void)
 #ifdef _USE_X264
 	if ( localVideoFormat == AVI_X264)
 	{
-		X264::close();
+		X264::close( *gwavi );
 	}
 #endif
 #ifdef _USE_X265
 	if ( localVideoFormat == AVI_X265)
 	{
-		X265::close();
+		X265::close( *gwavi );
 	}
 #endif
 #ifdef _USE_LIBAV
@@ -2933,6 +2708,17 @@ LibavOptionsPage::LibavOptionsPage(QWidget *parent)
 	audioSamplefmt  = new QComboBox();
 	audioSampleRate = new QComboBox();
 	audioChanLayout = new QComboBox();
+	videoGbox->setToolTip(tr("Select video encoding settings for the next AVI recording."));
+	audioGbox->setToolTip(tr("Enable AVI audio recording in Movie Options to use these settings."));
+	videoEncSel->setToolTip(tr("Select the video encoder. Available encoders depend on the FFmpeg build."));
+	videoPixfmt->setToolTip(tr("Select the pixel format passed to the video encoder."));
+	audioEncSel->setToolTip(tr("Select the audio encoder. Available encoders depend on the FFmpeg build; AVI audio recording must be enabled."));
+	audioSamplefmt->setToolTip(tr("Select the audio sample representation used by the encoder. AVI audio recording must be enabled."));
+	audioSampleRate->setToolTip(tr("Select the audio sample rate in samples per second. AVI audio recording must be enabled."));
+	audioChanLayout->setToolTip(tr("Select the audio channel arrangement, such as mono or stereo. AVI audio recording must be enabled."));
+	videoEncSel->setWhatsThis(tr("FFmpeg provides multiple video encoders with different compression, compatibility, and performance characteristics. The available list depends on the FFmpeg build."));
+	videoPixfmt->setWhatsThis(tr("Pixel format controls the color representation passed to the video encoder. Some encoders accept only a subset of formats; Auto lets the encoder choose."));
+	audioSamplefmt->setWhatsThis(tr("Sample format specifies how audio samples are represented (for example integer or floating point, planar or packed). Supported formats depend on the selected audio encoder."));
 
 	vbox1->addWidget( videoGbox );
 	vbox1->addWidget( audioGbox );
@@ -2949,6 +2735,7 @@ LibavOptionsPage::LibavOptionsPage(QWidget *parent)
 	grid->addWidget( lbl, 1, 0);
 	grid->addWidget( videoPixfmt, 1, 1);
 	videoConfBtn = new QPushButton( tr("Options...") );
+	videoConfBtn->setToolTip(tr("Edit advanced options for the selected video encoder."));
 	grid->addWidget( videoConfBtn, 2, 1);
 
 	vbox = new QVBoxLayout();
@@ -2969,6 +2756,7 @@ LibavOptionsPage::LibavOptionsPage(QWidget *parent)
 	grid->addWidget( lbl, 3, 0);
 	grid->addWidget( audioChanLayout, 3, 1);
 	audioConfBtn = new QPushButton( tr("Options...") );
+	audioConfBtn->setToolTip(tr("Edit advanced options for the selected audio encoder. AVI audio recording must be enabled."));
 	grid->addWidget( audioConfBtn, 4, 1);
 
 	initCodecLists();
@@ -3020,21 +2808,23 @@ void LibavOptionsPage::initPixelFormatSelect(const char *codec_name)
 	{
 		return;
 	}
-	if ( c->pix_fmts )
+	const enum AVPixelFormat *pixFmts = avCodecPixFmts(c);
+
+	if ( pixFmts )
 	{
 		int i=0; //, formatOk=0;
-		while (c->pix_fmts[i] != -1)
+		while (pixFmts[i] != -1)
 		{
-			desc = av_pix_fmt_desc_get( c->pix_fmts[i] );
+			desc = av_pix_fmt_desc_get( pixFmts[i] );
 
 			if ( desc )
 			{
-				//printf("Codec PIX_FMT: %i: %s 0x%04X\t-  %s\n", c->pix_fmts[i],
-				//		desc->name, av_get_pix_fmt_loss(c->pix_fmts[i], AV_PIX_FMT_BGRA, 0), desc->alias);
+				//printf("Codec PIX_FMT: %i: %s 0x%04X\t-  %s\n", pixFmts[i],
+				//		desc->name, av_get_pix_fmt_loss(pixFmts[i], AV_PIX_FMT_BGRA, 0), desc->alias);
 
-				videoPixfmt->addItem( tr(desc->name), c->pix_fmts[i]);
+				videoPixfmt->addItem( tr(desc->name), pixFmts[i]);
 
-				if ( LIBAV::video_st.pixelFormat == c->pix_fmts[i] )
+				if ( LIBAV::video_st.pixelFormat == pixFmts[i] )
 				{
 					videoPixfmt->setCurrentIndex( videoPixfmt->count() - 1 );
 					formatOk = true;
@@ -3123,20 +2913,22 @@ void LibavOptionsPage::initSampleFormatSelect( const char *codec_name )
 	{
 		return;
 	}
-	if ( c->sample_fmts )
+	const enum AVSampleFormat *sampleFmts = avCodecSampleFmts(c);
+
+	if ( sampleFmts )
 	{
 		int i=0;
 		const char *fmtName;
 
-		while ( c->sample_fmts[i] != -1 )
+		while ( sampleFmts[i] != -1 )
 		{
-			fmtName = av_get_sample_fmt_name( c->sample_fmts[i] );
+			fmtName = av_get_sample_fmt_name( sampleFmts[i] );
 
 			if ( fmtName )
 			{
-				audioSamplefmt->addItem( tr(fmtName), c->sample_fmts[i] );
+				audioSamplefmt->addItem( tr(fmtName), sampleFmts[i] );
 
-				if ( LIBAV::audio_st.sampleFormat == c->sample_fmts[i] )
+				if ( LIBAV::audio_st.sampleFormat == sampleFmts[i] )
 				{
 					audioSamplefmt->setCurrentIndex( audioSamplefmt->count() - 1 );
 					formatOk = true;
@@ -3166,18 +2958,20 @@ void LibavOptionsPage::initSampleRateSelect( const char *codec_name )
 	{
 		return;
 	}
-	if ( c->supported_samplerates )
+	const int *sampleRates = avCodecSampleRates(c);
+
+	if ( sampleRates )
 	{
 		int i=0;
 		char rateName[64];
 
-		while ( c->supported_samplerates[i] != 0 )
+		while ( sampleRates[i] != 0 )
 		{
-			snprintf( rateName, sizeof(rateName), "%i", c->supported_samplerates[i] );
+			snprintf( rateName, sizeof(rateName), "%i", sampleRates[i] );
 
-			audioSampleRate->addItem( tr(rateName), c->supported_samplerates[i] );
+			audioSampleRate->addItem( tr(rateName), sampleRates[i] );
 
-			if ( LIBAV::audio_st.sampleRate == c->supported_samplerates[i] )
+			if ( LIBAV::audio_st.sampleRate == sampleRates[i] )
 			{
 				audioSampleRate->setCurrentIndex( audioSampleRate->count() - 1 );
 				formatOk = true;
@@ -3228,7 +3022,7 @@ void LibavOptionsPage::initChannelLayoutSelect( const char *codec_name )
 
 	}
 	#else
-	const AVChannelLayout *p = c->ch_layouts;
+	const AVChannelLayout *p = avCodecChLayouts(c);
 
 	while (p && p->nb_channels)
 	{
@@ -3238,7 +3032,7 @@ void LibavOptionsPage::initChannelLayoutSelect( const char *codec_name )
 
 		audioChanLayout->addItem( tr(layoutDesc), (unsigned long long)p->u.mask );
 
-		if ( LIBAV::audio_st.chanLayout == p->u.mask )
+		if ( static_cast<uint64_t>(LIBAV::audio_st.chanLayout) == p->u.mask )
 		{
 			audioChanLayout->setCurrentIndex( audioChanLayout->count() - 1 );
 			formatOk = true;
@@ -3703,6 +3497,11 @@ LibavEncOptWin::~LibavEncOptWin(void)
 	//printf("Destroy Encoder Options Config Window\n");
 
 	LIBAV::saveCodecConfig(type, codec_name, ctx);
+
+	if ( ctx != NULL )
+	{
+		avcodec_free_context(&ctx);
+	}
 }
 //----------------------------------------------------------------------------
 void LibavEncOptWin::closeEvent(QCloseEvent *event)
@@ -4002,7 +3801,7 @@ LibavEncOptInputWin::LibavEncOptInputWin( LibavEncOptItem *itemIn, QWidget *pare
 
 			grid->addWidget( new QLabel( tr("Value:")   ), 3, 0 );
 
-			c = new QCheckBox( tr("Checked=true") );
+			c = new QCheckBox(tr("Enabled"));
 
 			c->setChecked( val != 0 );
 
@@ -4312,6 +4111,14 @@ LibgwaviOptionsPage::LibgwaviOptionsPage(QWidget *parent)
 	audioSamplefmt  = new QComboBox();
 	audioSampleRate = new QComboBox();
 	audioChanLayout = new QComboBox();
+	videoGbox->setToolTip(tr("Select video encoding settings for the next AVI recording."));
+	audioGbox->setToolTip(tr("Enable AVI audio recording in Movie Options to use these settings."));
+	videoEncSel->setToolTip(tr("Select the video encoder. Available encoders depend on this AVI backend."));
+	videoPixfmt->setToolTip(tr("Select the pixel format passed to the video encoder."));
+	audioEncSel->setToolTip(tr("Select the audio encoder. AVI audio recording must be enabled."));
+	audioSamplefmt->setToolTip(tr("Select the audio sample representation used by the encoder. AVI audio recording must be enabled."));
+	audioSampleRate->setToolTip(tr("Select the audio sample rate in samples per second. AVI audio recording must be enabled."));
+	audioChanLayout->setToolTip(tr("Select the audio channel arrangement, such as mono or stereo. AVI audio recording must be enabled."));
 
 	vbox1->addWidget( videoGbox );
 	vbox1->addWidget( audioGbox );
@@ -4328,6 +4135,7 @@ LibgwaviOptionsPage::LibgwaviOptionsPage(QWidget *parent)
 	grid->addWidget( lbl, 1, 0);
 	grid->addWidget( videoPixfmt, 1, 1);
 	videoConfBtn = new QPushButton( tr("Options...") );
+	videoConfBtn->setToolTip(tr("This AVI backend does not provide video encoder options."));
 	grid->addWidget( videoConfBtn, 2, 1);
 	videoConfBtn->setEnabled(false);
 
@@ -4349,6 +4157,7 @@ LibgwaviOptionsPage::LibgwaviOptionsPage(QWidget *parent)
 	grid->addWidget( lbl, 3, 0);
 	grid->addWidget( audioChanLayout, 3, 1);
 	audioConfBtn = new QPushButton( tr("Options...") );
+	audioConfBtn->setToolTip(tr("This AVI backend does not provide audio encoder options."));
 	grid->addWidget( audioConfBtn, 4, 1);
 	audioConfBtn->setEnabled(false);
 
@@ -4391,10 +4200,10 @@ void LibgwaviOptionsPage::initCodecLists(void)
 	videoEncSel->addItem( tr("RGB24 (Uncompressed)"), AVI_RGB24 );
 	videoEncSel->addItem( tr("I420  (YUV 4:2:0)")   , AVI_I420  );
 	#ifdef _USE_X264
-	videoEncSel->addItem( tr("X264  (H.264)")   , AVI_X264  );
+	videoEncSel->addItem( QStringLiteral("X264  (H.264)")   , AVI_X264  );
 	#endif
 	#ifdef _USE_X265
-	videoEncSel->addItem( tr("X265  (H.265)")   , AVI_X265  );
+	videoEncSel->addItem( QStringLiteral("X265  (H.265)")   , AVI_X265  );
 	#endif
 	#ifdef WIN32
 	videoEncSel->addItem( tr("VfW (Video for Windows)"), AVI_VFW);
@@ -4426,23 +4235,23 @@ void LibgwaviOptionsPage::initPixelFormatSelect( int encoder )
 	{
 		default:
 		case AVI_I420:
-			videoPixfmt->addItem( tr("YUV 420"), AVI_I420 );
+			videoPixfmt->addItem( QStringLiteral("YUV 420"), AVI_I420 );
 		break;
 #ifdef _USE_X264
 		case AVI_X264:
-			videoPixfmt->addItem( tr("YUV 420"), AVI_I420 );
+			videoPixfmt->addItem( QStringLiteral("YUV 420"), AVI_I420 );
 		break;
 #endif
 #ifdef _USE_X265
 		case AVI_X265:
-			videoPixfmt->addItem( tr("YUV 420"), AVI_I420 );
+			videoPixfmt->addItem( QStringLiteral("YUV 420"), AVI_I420 );
 		break;
 #endif
 #ifdef WIN32
 		case AVI_VFW:
 #endif
 		case AVI_RGB24:
-			videoPixfmt->addItem( tr("RGB24"), AVI_RGB24 );
+			videoPixfmt->addItem( QStringLiteral("RGB24"), AVI_RGB24 );
 		break;
 	}
 }

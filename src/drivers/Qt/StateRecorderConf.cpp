@@ -61,19 +61,26 @@ StateRecorderDialog_t::StateRecorderDialog_t(QWidget *parent)
 	historyDuration = new QSpinBox();
 	snapFrameSelBtn = new QRadioButton( tr("By Frames") );
 	snapTimeSelBtn  = new QRadioButton( tr("By Time") );
+	recorderEnable->setToolTip(tr("Start recording state history automatically when a ROM is loaded."));
+	snapFrameSelBtn->setToolTip(tr("Take a snapshot after the selected number of emulated frames."));
+	snapTimeSelBtn->setToolTip(tr("Take a snapshot after the selected time interval."));
 
 	recorderEnable->setChecked( FCEU_StateRecorderIsEnabled() );
 
-	connect( recorderEnable, SIGNAL(stateChanged(int)), this, SLOT(enableChanged(int)) );
+	connect( recorderEnable, SIGNAL(toggled(bool)), this, SLOT(enableChanged(bool)) );
 
 	snapFrames->setMinimum(1);
 	snapFrames->setMaximum(10000);
 	snapSeconds->setMinimum(0);
-	snapSeconds->setMaximum(60);
+	snapSeconds->setMaximum(59);
 	snapMinutes->setMinimum(0);
 	snapMinutes->setMaximum(60);
 	historyDuration->setMinimum(1);
 	historyDuration->setMaximum(180);
+	snapFrames->setToolTip(tr("Frames between snapshots, from 1 to 10000."));
+	snapMinutes->setToolTip(tr("Whole minutes between snapshots, from 0 to 60. The total interval must be greater than zero."));
+	snapSeconds->setToolTip(tr("Additional seconds between snapshots, from 0 to 59. The total interval must be greater than zero."));
+	historyDuration->setToolTip(tr("Retain snapshots from the most recent 1 to 180 minutes; longer history uses more memory."));
 
 	opt = 10;
 	g_config->getOption("SDL.StateRecorderFramesBetweenSnaps", &opt);
@@ -118,15 +125,16 @@ StateRecorderDialog_t::StateRecorderDialog_t(QWidget *parent)
 	hbox  = new QHBoxLayout();
 
 	cmprLvlCbox = new QComboBox();
+	cmprLvlCbox->setToolTip(tr("Select snapshot compression: 0 disables compression; higher levels use more CPU to reduce storage."));
 	cmprLvlCbox->addItem( tr("0 - None"), 0 );
-	cmprLvlCbox->addItem( tr("1"), 1 );
-	cmprLvlCbox->addItem( tr("2"), 2 );
-	cmprLvlCbox->addItem( tr("3"), 3 );
-	cmprLvlCbox->addItem( tr("4"), 4 );
-	cmprLvlCbox->addItem( tr("5"), 5 );
-	cmprLvlCbox->addItem( tr("6"), 6 );
-	cmprLvlCbox->addItem( tr("7"), 7 );
-	cmprLvlCbox->addItem( tr("8"), 8 );
+	cmprLvlCbox->addItem( QStringLiteral("1"), 1 );
+	cmprLvlCbox->addItem( QStringLiteral("2"), 2 );
+	cmprLvlCbox->addItem( QStringLiteral("3"), 3 );
+	cmprLvlCbox->addItem( QStringLiteral("4"), 4 );
+	cmprLvlCbox->addItem( QStringLiteral("5"), 5 );
+	cmprLvlCbox->addItem( QStringLiteral("6"), 6 );
+	cmprLvlCbox->addItem( QStringLiteral("7"), 7 );
+	cmprLvlCbox->addItem( QStringLiteral("8"), 8 );
 	cmprLvlCbox->addItem( tr("9 - Max"), 9 );
 
 	opt = 0;
@@ -151,6 +159,7 @@ StateRecorderDialog_t::StateRecorderDialog_t(QWidget *parent)
 	hbox1->addWidget( snapTimeSelBtn  );
 
 	snapFramesGroup = new QGroupBox(tr("Frames Between Snapshots:"));
+	snapFramesGroup->setToolTip(tr("Frame-based snapshot interval; available when By Frames is selected."));
 	hbox1  = new QHBoxLayout();
 	snapFramesGroup->setLayout(hbox1);
 	snapFramesGroup->setEnabled(snapFrameSelBtn->isChecked());
@@ -160,6 +169,7 @@ StateRecorderDialog_t::StateRecorderDialog_t(QWidget *parent)
 	hbox1->addWidget( new QLabel( tr("Range (1 - 10000)") ) );
 
 	snapTimeGroup = new QGroupBox(tr("Time Between Snapshots:"));
+	snapTimeGroup->setToolTip(tr("Time-based snapshot interval; available when By Time is selected."));
 	hbox1  = new QHBoxLayout();
 	snapTimeGroup->setLayout(hbox1);
 	snapTimeGroup->setEnabled(snapTimeSelBtn->isChecked());
@@ -190,6 +200,7 @@ StateRecorderDialog_t::StateRecorderDialog_t(QWidget *parent)
 	g_config->getOption("SDL.StateRecorderPauseOnLoad", &opt);
 
 	pauseOnLoadCbox = new QComboBox();
+	pauseOnLoadCbox->setToolTip(tr("Choose whether loading a state continues, pauses temporarily, or stays paused until resumed."));
 	pauseOnLoadCbox->addItem( tr("No"), StateRecorderConfigData::NO_PAUSE );
 	pauseOnLoadCbox->addItem( tr("Temporary"), StateRecorderConfigData::TEMPORARY_PAUSE );
 	pauseOnLoadCbox->addItem( tr("Full"), StateRecorderConfigData::FULL_PAUSE );
@@ -204,6 +215,7 @@ StateRecorderDialog_t::StateRecorderDialog_t(QWidget *parent)
 	pauseDuration->setMinimum(0);
 	pauseDuration->setMaximum(60);
 	pauseDuration->setValue(opt);
+	pauseDuration->setToolTip(tr("Temporary pause duration after loading a state, from 0 to 60 seconds."));
 
 	vbox1->addWidget(pauseOnLoadCbox);
 
@@ -225,6 +237,10 @@ StateRecorderDialog_t::StateRecorderDialog_t(QWidget *parent)
 	snapMemSizeLbl   = new QLineEdit();
 	totalMemUsageLbl = new QLineEdit();
 	saveTimeLbl      = new QLineEdit();
+	numSnapsLbl->setToolTip(tr("Estimated number of snapshots retained for the selected interval and history duration."));
+	snapMemSizeLbl->setToolTip(tr("Estimated storage used by one snapshot."));
+	totalMemUsageLbl->setToolTip(tr("Estimated storage for the retained snapshot history."));
+	saveTimeLbl->setToolTip(tr("Estimated time to save one snapshot; actual time depends on the system and game state."));
 
 	     numSnapsLbl->setReadOnly(true);
 	  snapMemSizeLbl->setReadOnly(true);
@@ -295,7 +311,7 @@ StateRecorderDialog_t::StateRecorderDialog_t(QWidget *parent)
 	frame->setLayout(hbox);
 
 	bufUsage = new QProgressBar();
-	bufUsage->setToolTip( tr("% use of history record buffer.") );
+	bufUsage->setToolTip(tr("Percentage of the state-history buffer currently in use."));
 	bufUsage->setOrientation( Qt::Horizontal );
 	bufUsage->setMinimum(   0 );
 	bufUsage->setMaximum( 100 );
@@ -312,6 +328,7 @@ StateRecorderDialog_t::StateRecorderDialog_t(QWidget *parent)
 
 	closeButton = new QPushButton( tr("Close") );
 	applyButton = new QPushButton( tr("Apply") );
+	applyButton->setToolTip(tr("Apply and save the selected recorder settings. A running recorder must be restarted for changes to take effect."));
 
 	closeButton->setIcon( style()->standardIcon( QStyle::SP_DialogCloseButton ) );
 	applyButton->setIcon( style()->standardIcon( QStyle::SP_DialogApplyButton ) );
@@ -415,27 +432,28 @@ void StateRecorderDialog_t::applyChanges(void)
 
 	packConfig( config );
 
-	FCEU_WRAPPER_LOCK();
-	FCEU_StateRecorderSetEnabled( recorderEnable->isChecked() );
-	FCEU_StateRecorderSetConfigData( config );
-	if (FCEU_StateRecorderRunning())
 	{
-		QMessageBox msgBox(QMessageBox::Question, tr("State Recorder"),
-				tr("New settings will not take effect until state recorder is restarted. Do you wish to restart?"),
-				QMessageBox::No | QMessageBox::Yes, this);
-
-		msgBox.setDefaultButton( QMessageBox::Yes );
-
-		int ret = msgBox.exec();
-
-		if ( ret == QMessageBox::Yes )
+		FCEU_WRAPPER_SCOPED_LOCK();
+		FCEU_StateRecorderSetEnabled( recorderEnable->isChecked() );
+		FCEU_StateRecorderSetConfigData( config );
+		if (FCEU_StateRecorderRunning())
 		{
-			FCEU_StateRecorderStop();
-			FCEU_StateRecorderStart();
-			updateStatusDisplay();
+			QMessageBox msgBox(QMessageBox::Question, tr("State Recorder"),
+					tr("New settings will not take effect until state recorder is restarted. Do you wish to restart?"),
+					QMessageBox::No | QMessageBox::Yes, this);
+
+			msgBox.setDefaultButton( QMessageBox::Yes );
+
+			int ret = msgBox.exec();
+
+			if ( ret == QMessageBox::Yes )
+			{
+				FCEU_StateRecorderStop();
+				FCEU_StateRecorderStart();
+				updateStatusDisplay();
+			}
 		}
 	}
-	FCEU_WRAPPER_UNLOCK();
 
 	g_config->setOption("SDL.StateRecorderHistoryDurationMin", historyDuration->value() );
 	g_config->setOption("SDL.StateRecorderTimingMode", snapTimeSelBtn->isChecked() ? 1 : 0);
@@ -451,7 +469,7 @@ void StateRecorderDialog_t::applyChanges(void)
 //----------------------------------------------------------------------------
 void StateRecorderDialog_t::startStopClicked(void)
 {
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	bool isRunning = FCEU_StateRecorderRunning();
 
 	if (isRunning)
@@ -463,8 +481,6 @@ void StateRecorderDialog_t::startStopClicked(void)
 		FCEU_StateRecorderStart();
 	}
 	updateStatusDisplay();
-
-	FCEU_WRAPPER_UNLOCK();
 }
 //----------------------------------------------------------------------------
 void StateRecorderDialog_t::snapFrameModeClicked(void)
@@ -488,6 +504,12 @@ void StateRecorderDialog_t::snapTimeModeClicked(void)
 void StateRecorderDialog_t::updateStartStopBuffon(void)
 {
 	bool isRunning = FCEU_StateRecorderRunning();
+	const bool hardcore = FCEU_HardcoreActive();
+
+	startStopButton->setEnabled(!hardcore);
+	startStopButton->setToolTip(hardcore
+		? tr("The state recorder is not available in RetroAchievements hardcore mode.")
+		: (isRunning ? tr("Stop recording state history.") : tr("Start recording state history.")));
 
 	if (isRunning)
 	{
@@ -527,6 +549,10 @@ void StateRecorderDialog_t::updateRecorderStatusLabel(void)
 	{
 		recStatusLbl->setText( tr("Recording") );
 	}
+	else if (FCEU_HardcoreActive())
+	{
+		recStatusLbl->setText( tr("Off (hardcore mode)") );
+	}
 	else
 	{
 		recStatusLbl->setText( tr("Off") );
@@ -542,18 +568,18 @@ void StateRecorderDialog_t::updateStatusDisplay(void)
 //----------------------------------------------------------------------------
 void StateRecorderDialog_t::updatePeriodic(void)
 {
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	updateStatusDisplay();
-	FCEU_WRAPPER_UNLOCK();
 }
 //----------------------------------------------------------------------------
-void StateRecorderDialog_t::enableChanged(int val)
+void StateRecorderDialog_t::enableChanged(bool val)
 {
 	bool ena = val ? true : false;
 
-	FCEU_WRAPPER_LOCK();
-	FCEU_StateRecorderSetEnabled( ena );
-	FCEU_WRAPPER_UNLOCK();
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+		FCEU_StateRecorderSetEnabled( ena );
+	}
 
 	g_config->setOption("SDL.StateRecorderEnable", ena );
 	g_config->save();
@@ -617,7 +643,7 @@ void StateRecorderDialog_t::recalcMemoryUsage(void)
 		constexpr int numIterations = 10;
 		double ts_start, ts_end;
 
-		FCEU_WRAPPER_LOCK();
+		FCEU_WRAPPER_SCOPED_LOCK();
 
 		EMUFILE_MEMORY em;
 		int compressionLevel = cmprLvlCbox->currentData().toInt();
@@ -636,8 +662,6 @@ void StateRecorderDialog_t::recalcMemoryUsage(void)
 		saveTimeMs = (ts_end - ts_start) * 1000.0 / static_cast<double>(numIterations);
 
 		fsnapSize = static_cast<float>( em.size() );
-
-		FCEU_WRAPPER_UNLOCK();
 	}
 
 	if (fsnapSize >= oneKiloByte)

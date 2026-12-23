@@ -4,9 +4,26 @@ set( APP_NAME fceux)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOUIC ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 if (${PUBLIC_RELEASE})
 	add_definitions( -DPUBLIC_RELEASE=1 )
+endif()
+
+if (NOT WIN32)
+	if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+		option(GLVND "Prefer GLVND OpenGL libraries" ON)
+	endif()
+
+	set(FCEUX_OPENGL_PREFERENCE LEGACY)
+	if (GLVND)
+		set(FCEUX_OPENGL_PREFERENCE GLVND)
+	endif()
+
+	# Keep Qt's OpenGL lookup and FCEUX's later lookup on the same preference.
+	if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+		set(OpenGL_GL_PREFERENCE "${FCEUX_OPENGL_PREFERENCE}")
+	endif()
 endif()
 
 if ( ${QT6} )
@@ -28,7 +45,40 @@ if (NOT DEFINED QT)
 			set( QT 5 )
 		endif()
 	endif()
+	if (NOT DEFINED QT)
+		message( STATUS "Qt findpackage failed. Qt Version could not be determined.")
+		set( QT 5 )
+	endif()
 endif()
+
+option(FCEU_PROFILER_ENABLE "Enable the built-in FCEU performance profiler (near-zero cost while not capturing)" ON)
+option(FCEU_TEST_SERVER "Enable the opt-in Qt GUI test server" OFF)
+
+if (FCEU_TEST_SERVER)
+	if (PUBLIC_RELEASE)
+		message(FATAL_ERROR "FCEU_TEST_SERVER cannot be enabled for PUBLIC_RELEASE builds")
+	endif()
+	add_definitions(-D__FCEU_TEST_SERVER_ENABLE__)
+endif()
+
+# RetroAchievements support uses the bundled rcheevos rc_client sources.
+option(RETRO_ACHIEVEMENTS "Enable RetroAchievements support" ON)
+set(RCHEEVOS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/rcheevos")
+
+set(RCHEEVOS_SOURCE "")
+if (RETRO_ACHIEVEMENTS)
+	if (EXISTS "${RCHEEVOS_DIR}/include/rc_client.h" AND EXISTS "${RCHEEVOS_DIR}/src/rc_client.c" AND EXISTS "${RCHEEVOS_DIR}/LICENSE")
+		file(GLOB_RECURSE RCHEEVOS_SOURCE CONFIGURE_DEPENDS "${RCHEEVOS_DIR}/src/*.c")
+		list(FILTER RCHEEVOS_SOURCE EXCLUDE REGEX "/libretro/|/rc_libretro\\.c$")
+		message( STATUS "RetroAchievements: enabled (bundled rcheevos from ${RCHEEVOS_DIR})")
+	else()
+		message( FATAL_ERROR "RetroAchievements: bundled rcheevos sources are missing or incomplete in '${RCHEEVOS_DIR}'")
+	endif()
+else()
+	message( STATUS "RetroAchievements: disabled")
+endif()
+
+find_package(Vulkan QUIET)
 
 if ( ${FCEU_PROFILER_ENABLE} )
 	message( STATUS "FCEU Profiler Enabled")
@@ -40,21 +90,10 @@ if ( ${QT} EQUAL 6 )
 	set( Qt Qt6 )
 	find_package( Qt6 REQUIRED COMPONENTS Widgets OpenGL OpenGLWidgets)
 	find_package( Qt6 REQUIRED COMPONENTS Network)
-	find_package( Qt6 COMPONENTS Help QUIET)
 	find_package( Qt6 COMPONENTS Qml)
 	find_package( Qt6 COMPONENTS UiTools)
-	add_definitions( ${Qt6Widgets_DEFINITIONS} ${Qt6Qml_DEFINITIONS} ${Qt6Network_DEFINITIONS} ${Qt6Help_DEFINITIONS} ${Qt6OpenGLWidgets_DEFINITIONS} )
-	# add_definitions(${Qt6UiTools_DEFINITIONS}) # Leave ${Qt6UiTools_DEFINITIONS} out as this is causing a build error
-	include_directories( ${Qt6Widgets_INCLUDE_DIRS} ${Qt6Qml_INCLUDE_DIRS} ${Qt6UiTools_INCLUDE_DIRS} ${Qt6Network_INCLUDE_DIRS} ${Qt6Help_INCLUDE_DIRS} ${Qt6OpenGLWidgets_INCLUDE_DIRS} )
-
-	if (${Qt6Help_FOUND})
-		message( STATUS "Qt6 Help Module Found")
-		if (${QHELP})
-			add_definitions( -D_USE_QHELP )
-		endif()
-	else()
-		message( STATUS "Qt6 Help Module Not Found")
-	endif()
+	find_package( Qt6 COMPONENTS Multimedia QUIET)
+	include_directories( ${Qt6Widgets_INCLUDE_DIRS} ${Qt6Qml_INCLUDE_DIRS} ${Qt6UiTools_INCLUDE_DIRS} ${Qt6Network_INCLUDE_DIRS} ${Qt6OpenGLWidgets_INCLUDE_DIRS} )
 
 	if (${Qt6Network_FOUND})
 		message( STATUS "Qt6 Network Module Found")
@@ -80,25 +119,16 @@ else()
 	message( STATUS "GUI Frontend: Qt5")
 	set( Qt Qt5 )
 	find_package( Qt5 REQUIRED COMPONENTS Widgets OpenGL)
-	find_package( Qt5 COMPONENTS Help QUIET)
 	find_package( Qt5 COMPONENTS Network)
 	find_package( Qt5 COMPONENTS Qml)
 	find_package( Qt5 COMPONENTS UiTools)
-	add_definitions( ${Qt5Widgets_DEFINITIONS} ${Qt5Qml_DEFINITIONS} ${Qt5UiTools_DEFINITIONS} ${Qt5Network_DEFINITIONS} ${Qt5Help_DEFINITIONS} )
-	include_directories( ${Qt5Widgets_INCLUDE_DIRS} ${Qt5Qml_INCLUDE_DIRS} ${Qt5UiTools_INCLUDE_DIRS} ${Qt5Network_INCLUDE_DIRS} ${Qt5Help_INCLUDE_DIRS} )
-
-	if (${Qt5Help_FOUND})
-		message( STATUS "Qt5 Help Module Found")
-		if (${QHELP})
-			add_definitions( -D_USE_QHELP )
-		endif()
-	else()
-		message( STATUS "Qt5 Help Module Not Found")
-	endif()
+	find_package( Qt5 COMPONENTS Multimedia QUIET)
+	add_definitions( ${Qt5Widgets_DEFINITIONS} ${Qt5Qml_DEFINITIONS} ${Qt5UiTools_DEFINITIONS} ${Qt5Network_DEFINITIONS} )
+	include_directories( ${Qt5Widgets_INCLUDE_DIRS} ${Qt5Qml_INCLUDE_DIRS} ${Qt5UiTools_INCLUDE_DIRS} ${Qt5Network_INCLUDE_DIRS} )
 
 	if (${Qt5Network_FOUND})
 		message( STATUS "Qt5 Network Module Found")
-		add_definitions( -D__FCEU_NETWORK_ENABLE__ )
+		add_definitions( -D__FCEU_QNETWORK_ENABLE__ )
 	else()
 		message( STATUS "Qt5 Network Module Not Found")
 	endif()
@@ -120,6 +150,10 @@ endif()
 
 if(WIN32)
      find_package(OpenGL REQUIRED)
+     if (LIBARCHIVE_INSTALL_PREFIX)
+        set(ZLIB_ROOT "${LIBARCHIVE_INSTALL_PREFIX}")
+     endif()
+     find_package(ZLIB REQUIRED)
      #find_package(Qt5 COMPONENTS Widgets OpenGL REQUIRED)
      #add_definitions( ${Qt5Widgets_DEFINITIONS}  )
      #include_directories( ${Qt5Widgets_INCLUDE_DIRS} )
@@ -129,36 +163,30 @@ if(WIN32)
      add_definitions( -D_USE_LIBARCHIVE )
      add_definitions( /wd4267 /wd4244 )
      #add_definitions( /wd4018 ) # Integer comparison sign mismatch warnings
-     include_directories( ${SDL_INSTALL_PREFIX}/SDL2/include )
-     include_directories( ${LIBARCHIVE_INSTALL_PREFIX}/libarchive/include )
-     include_directories( ${CMAKE_CURRENT_SOURCE_DIR}/drivers/win/zlib )
+     include_directories( ${SDL_INSTALL_PREFIX}/include )
+     include_directories( ${LIBARCHIVE_INSTALL_PREFIX}/include )
      set( OPENGL_LDFLAGS  OpenGL::GL )
-     set( SDL2_LDFLAGS  ${SDL_INSTALL_PREFIX}/SDL2/lib/x64/SDL2.lib )
-     set( LIBARCHIVE_LDFLAGS  ${LIBARCHIVE_INSTALL_PREFIX}/libarchive/lib/archive.lib )
+     set( SDL2_LDFLAGS  ${SDL_INSTALL_PREFIX}/lib/x64/SDL2.lib )
+     set( LIBARCHIVE_LDFLAGS  ${LIBARCHIVE_INSTALL_PREFIX}/lib/archive.lib )
      set( SYS_LIBS  wsock32 ws2_32 vfw32 Htmlhelp )
      set(APP_ICON_RESOURCES_WINDOWS  ${CMAKE_SOURCE_DIR}/icons/fceux.rc )
 
      if ( ${USE_LIBAV} )
         add_definitions( -D_USE_LIBAV ${LIBAV_CFLAGS} )
-        include_directories( ${FFMPEG_INSTALL_PREFIX}/ffmpeg/include )
-        set( LIBAV_LDFLAGS  ${FFMPEG_INSTALL_PREFIX}/ffmpeg/lib/avcodec.lib
-        	                 ${FFMPEG_INSTALL_PREFIX}/ffmpeg/lib/avformat.lib
-                	         ${FFMPEG_INSTALL_PREFIX}/ffmpeg/lib/avutil.lib
-                        	 ${FFMPEG_INSTALL_PREFIX}/ffmpeg/lib/swscale.lib
-                        	 ${FFMPEG_INSTALL_PREFIX}/ffmpeg/lib/swresample.lib )
+        include_directories( ${FFMPEG_INSTALL_PREFIX}/include )
+        set( LIBAV_LDFLAGS  ${FFMPEG_INSTALL_PREFIX}/lib/avcodec.lib
+        	                 ${FFMPEG_INSTALL_PREFIX}/lib/avformat.lib
+                	         ${FFMPEG_INSTALL_PREFIX}/lib/avutil.lib
+                        	 ${FFMPEG_INSTALL_PREFIX}/lib/swscale.lib
+                        	 ${FFMPEG_INSTALL_PREFIX}/lib/swresample.lib )
      endif()
 
 else(WIN32)
   # Non Windows System
   # UNIX (Linux or Mac OSX)
 
-	if ( ${GLVND} )
-		message( STATUS "OpenGL preference: GLVND")
-		set (OpenGL_GL_PREFERENCE  GLVND)
-	else()
-		message( STATUS "OpenGL preference: LEGACY")
-		set (OpenGL_GL_PREFERENCE  LEGACY)
-	endif()
+  set(OpenGL_GL_PREFERENCE "${FCEUX_OPENGL_PREFERENCE}")
+  message(STATUS "OpenGL preference: ${OpenGL_GL_PREFERENCE}")
 
   # Use the built-in cmake find_package functions to find dependencies
   # Use package PkgConfig to detect headers/library what find_package cannot find.
@@ -169,16 +197,6 @@ else(WIN32)
   add_definitions( -Wall  -Wno-write-strings  -Wno-parentheses  -Wno-unused-local-typedefs  -fPIC )
   #add_definitions( -Wno-sign-compare )  # Integer comparison sign mismatch warnings
   add_definitions( -DFCEUDEF_DEBUGGER )
-
-  #if ( ${QT6} )
-  #	find_package( Qt6 COMPONENTS Widgets OpenGL OpenGLWidgets REQUIRED)
-  #	add_definitions( ${Qt6Widgets_DEFINITIONS} ${Qt6OpenGLWidgets_DEFINITIONS} )
-  #	include_directories( ${Qt6Widgets_INCLUDE_DIRS} ${QtOpenGLWidgets_INCLUDE_DIRS} )
-  #else()
-  #	find_package( Qt5 COMPONENTS Widgets OpenGL REQUIRED)
-  #	add_definitions( ${Qt5Widgets_DEFINITIONS}  )
-  #	include_directories( ${Qt5Widgets_INCLUDE_DIRS} )
-  #endif()
   add_definitions( -D__QT_DRIVER__  -DQT_DEPRECATED_WARNINGS )
 
   if ( ${GPROF_ENABLE} )
@@ -194,6 +212,14 @@ else(WIN32)
 	message( STATUS "Address Sanitizer Enabled" )
   else()
 	message( STATUS "Address Sanitizer Disabled" )
+  endif()
+
+  if ( ${TSAN_ENABLE} )
+	add_definitions( -fsanitize=thread )
+	set( TSAN_LDFLAGS  -ltsan)
+	message( STATUS "Thread Sanitizer Enabled" )
+  else()
+	message( STATUS "Thread Sanitizer Disabled" )
   endif()
 
   # Check for libminizip
@@ -296,7 +322,8 @@ else ()
    # Use Internal LUA
         message( STATUS "Using Internal Lua" )
 
-   add_definitions( -D_S9XLUA_H  -I${CMAKE_CURRENT_SOURCE_DIR}/lua/src )
+   add_definitions( -D_S9XLUA_H )
+   include_directories( ${CMAKE_CURRENT_SOURCE_DIR}/lua/src )
 
         set( LUA_ENGINE_SOURCE  
       ${CMAKE_CURRENT_SOURCE_DIR}/lua/src/lapi.c 
@@ -336,11 +363,12 @@ endif()
 if ( ${ZLIB_FOUND} )
 
   message( STATUS "Using System zlib ${ZLIB_VERSION_STRING}" )
-  #add_definitions( ${ZLIB_CFLAGS} )
   include_directories( ${ZLIB_INCLUDE_DIRS} )
 else()
 
    message( STATUS "Using Internal zlib" )
+
+   include_directories( ${CMAKE_CURRENT_SOURCE_DIR}/drivers/win/zlib )
 
    set( ZLIB_SOURCE 
        ${CMAKE_CURRENT_SOURCE_DIR}/drivers/win/zlib/adler32.c 
@@ -356,7 +384,6 @@ else()
        ${CMAKE_CURRENT_SOURCE_DIR}/drivers/win/zlib/infutil.c 
        ${CMAKE_CURRENT_SOURCE_DIR}/drivers/win/zlib/trees.c 
        ${CMAKE_CURRENT_SOURCE_DIR}/drivers/win/zlib/uncompr.c 
-       ${CMAKE_CURRENT_SOURCE_DIR}/drivers/win/zlib/unzip.c 
        ${CMAKE_CURRENT_SOURCE_DIR}/drivers/win/zlib/zutil.c 
    	)
 endif()
@@ -393,6 +420,7 @@ set(SRC_CORE
   	${CMAKE_CURRENT_SOURCE_DIR}/unif.cpp
   	${CMAKE_CURRENT_SOURCE_DIR}/video.cpp
   	${CMAKE_CURRENT_SOURCE_DIR}/vsuni.cpp
+  	${CMAKE_CURRENT_SOURCE_DIR}/boardctl.cpp
   	${CMAKE_CURRENT_SOURCE_DIR}/wave.cpp
   	${CMAKE_CURRENT_SOURCE_DIR}/x6502.cpp
 	${LUA_ENGINE_SOURCE}
@@ -601,8 +629,16 @@ set(SRC_CORE
   	${CMAKE_CURRENT_SOURCE_DIR}/utils/memory.cpp
   	${CMAKE_CURRENT_SOURCE_DIR}/utils/mutex.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/utils/timeStamp.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/utils/preciseSleep.cpp
 )
 
+
+if (NOT MINIZIP_FOUND)
+	list(APPEND SRC_CORE
+		${CMAKE_CURRENT_SOURCE_DIR}/utils/unzip.cpp
+		${CMAKE_CURRENT_SOURCE_DIR}/utils/ioapi.cpp
+	)
+endif()
 
 set(SRC_DRIVERS_COMMON
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/common/args.cpp
@@ -625,21 +661,30 @@ set(SRC_DRIVERS_SDL
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/ConsoleViewerSDL.cpp  
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/ConsoleViewerQWidget.cpp  
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/ConsoleViewerInterface.cpp  
+  ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/ConsoleTextOverlay.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/TextOverlayDisplay.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/InputConf.cpp  
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/GamePadConf.cpp  
+  ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/BoardControl.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/FamilyKeyboard.cpp  
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/HotKeyConf.cpp  
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/TimingConf.cpp  
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/FrameTimingStats.cpp  
+  ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/ProfilerCapture.cpp  
+  ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/ProfilerDialog.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/ProfilerCaptureFile.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/ProfilerViewer.cpp  
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/PaletteConf.cpp  
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/PaletteEditor.cpp  
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/ColorMenu.cpp  
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/GuiConf.cpp  
-  ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/HelpPages.cpp  
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/MoviePlay.cpp  
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/MovieRecord.cpp  
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/MovieOptions.cpp  
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/LuaControl.cpp  
+  ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/LuaConsoleOutput.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/LuaSourceDebugger.cpp  
+  ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/LuaUi.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/CheatsConf.cpp  
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/GameGenie.cpp  
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/HexEditor.cpp  
@@ -647,10 +692,13 @@ set(SRC_DRIVERS_SDL
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/CodeDataLogger.cpp  
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/SymbolicDebug.cpp  
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/ConsoleDebugger.cpp  
+  ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/WindowLayoutManager.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/ConsoleUtilities.cpp  
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/ConsoleVideoConf.cpp  
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/ConsoleSoundConf.cpp  
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/StateRecorderConf.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/StateSlotViewer.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/StateRecorderTimeline.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/iNesHeaderEditor.cpp  
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/QtScriptManager.cpp  
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/SplashScreen.cpp  
@@ -665,10 +713,17 @@ set(SRC_DRIVERS_SDL
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/input.cpp  
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/nes_shm.cpp  
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/keyscan.cpp  
-  ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/sdl-sound.cpp  
+  ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/AudioDriverInterface.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/AudioDriverManager.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/AudioDriverSDL.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/sdl-video.cpp  
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/sdl-joystick.cpp  
+  ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/GamePadEvents.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/GamePadFileBrowser.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/GamePadMenuBrowser.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/GamePadNavigator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/sdl-throttle.cpp  
+  ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/VsyncMonitor.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/unix-netplay.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/NetPlay.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/AviRecord.cpp
@@ -697,6 +752,124 @@ set(SRC_DRIVERS_SDL
 )
 
 set(SOURCES ${SRC_CORE} ${SRC_DRIVERS_COMMON} ${SRC_DRIVERS_SDL})
+if (X264_FOUND)
+	list(APPEND SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/AviX264.cpp)
+endif()
+if (X265_FOUND)
+	list(APPEND SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/AviX265.cpp)
+endif()
+if (FCEU_TEST_SERVER)
+	list(APPEND SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/TestServer.cpp)
+endif()
+
+include(CheckCXXSourceCompiles)
+if (Vulkan_FOUND)
+	message( STATUS "Vulkan SDK found: ${Vulkan_INCLUDE_DIR}")
+	set(CMAKE_REQUIRED_LIBRARIES ${Qt}::Gui Vulkan::Vulkan)
+	check_cxx_source_compiles("#include <QVulkanInstance>\nint main() { QVulkanInstance instance; return instance.isValid(); }" FCEUX_QT_HAS_VULKAN)
+	unset(CMAKE_REQUIRED_LIBRARIES)
+	if (FCEUX_QT_HAS_VULKAN)
+		message( STATUS "Qt Vulkan support found; enabling Vulkan video renderer")
+	else()
+		message( STATUS "Qt Vulkan support not found; disabling Vulkan video renderer (see CMakeFiles/CMakeError.log)")
+	endif()
+else()
+	message( STATUS "Vulkan SDK not found; disabling Vulkan video renderer (on Windows, check that VULKAN_SDK is set)")
+endif()
+
+if (Vulkan_FOUND AND FCEUX_QT_HAS_VULKAN)
+	list(APPEND SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/ConsoleViewerVulkan.cpp)
+endif()
+
+# QRhiWidget video driver: needs Qt 6.7 or newer, the QRhi headers and Qt Shader Tools.
+# Some distributions (Debian, Ubuntu) ship rhi/qrhi.h with the Qt GUI private headers.
+set(FCEUX_QT_RHI_ENABLED OFF)
+set(FCEUX_QT_RHI_PRIVATE OFF)
+if ( ${QT} EQUAL 6 )
+	if (Qt6Widgets_VERSION VERSION_LESS 6.7)
+		message( STATUS "Qt ${Qt6Widgets_VERSION} has no QRhiWidget (needs 6.7); disabling QRhi video renderer")
+	else()
+		find_package( Qt6 COMPONENTS ShaderTools QUIET)
+		set(_fceux_rhi_check_source "#include <rhi/qrhi.h>\n#include <QRhiWidget>\nint main() { QRhiNullInitParams params; return QRhi::probe(QRhi::Null, &params) ? 0 : 1; }")
+		set(CMAKE_REQUIRED_LIBRARIES Qt6::Gui Qt6::Widgets)
+		check_cxx_source_compiles("${_fceux_rhi_check_source}" FCEUX_QT_HAS_RHI)
+		if (NOT FCEUX_QT_HAS_RHI)
+			# QRhi is a semi-public API that Qt ships with the private headers on some distributions
+			set(QT_NO_PRIVATE_MODULE_WARNING ON)
+			find_package( Qt6 COMPONENTS GuiPrivate QUIET)
+			if (TARGET Qt6::GuiPrivate)
+				set(CMAKE_REQUIRED_LIBRARIES Qt6::Gui Qt6::GuiPrivate Qt6::Widgets)
+				check_cxx_source_compiles("${_fceux_rhi_check_source}" FCEUX_QT_HAS_RHI_PRIVATE)
+				set(FCEUX_QT_RHI_PRIVATE ${FCEUX_QT_HAS_RHI_PRIVATE})
+			endif()
+		endif()
+		unset(CMAKE_REQUIRED_LIBRARIES)
+		if (NOT (FCEUX_QT_HAS_RHI OR FCEUX_QT_RHI_PRIVATE))
+			message( STATUS "Qt QRhi headers not found; disabling QRhi video renderer (on Debian/Ubuntu install qt6-base-private-dev)")
+		elseif (NOT Qt6ShaderTools_FOUND)
+			message( STATUS "Qt Shader Tools not found; disabling QRhi video renderer (on Debian/Ubuntu install qt6-shadertools-dev)")
+		else()
+			message( STATUS "Qt QRhi support found; enabling QRhi video renderer")
+			set(FCEUX_QT_RHI_ENABLED ON)
+			list(APPEND SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/ConsoleViewerRhi.cpp)
+		endif()
+	endif()
+endif()
+
+if (${Qt}Multimedia_FOUND)
+	message( STATUS "${Qt} Multimedia Module Found; enabling Qt audio driver")
+	list(APPEND SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/AudioDriverQt.cpp)
+else()
+	message( STATUS "${Qt} Multimedia Module Not Found; disabling Qt audio driver")
+endif()
+
+if (RETRO_ACHIEVEMENTS)
+	list(APPEND SOURCES ${RCHEEVOS_SOURCE}
+		${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/RetroAchievements/RetroAchievements.cpp
+		${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/RetroAchievements/RetroAchievementsConf.cpp
+		${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/RetroAchievements/RetroAchievementsImages.cpp
+		${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/RetroAchievements/RetroAchievementsList.cpp
+		${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/RetroAchievements/RetroAchievementsOverlay.cpp
+		${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/RetroAchievements/RetroAchievementsToast.cpp
+		${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/RetroAchievements/retroachievements.qrc)
+endif()
+
+# Translations: every src/translations/fceux_<locale>.ts is compiled to a .qm file
+# and embedded into the executable under the ":/i18n" resource prefix.
+# See scripts/updateTranslations.sh for creating and updating the .ts files.
+file(GLOB FCEUX_TS_FILES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/translations/fceux_*.ts)
+
+if (FCEUX_TS_FILES)
+	find_package( ${Qt} COMPONENTS LinguistTools QUIET)
+
+	if (${${Qt}LinguistTools_FOUND})
+		message( STATUS "${Qt} LinguistTools Found; embedding translations")
+		if (${QT} EQUAL 6)
+			qt6_add_translation( FCEUX_QM_FILES ${FCEUX_TS_FILES} )
+		else()
+			qt5_add_translation( FCEUX_QM_FILES ${FCEUX_TS_FILES} )
+		endif()
+
+		set(FCEUX_QM_QRC ${CMAKE_CURRENT_BINARY_DIR}/translations.qrc)
+		set(FCEUX_QM_QRC_CONTENT "<RCC>\n  <qresource prefix=\"/i18n\">\n")
+		foreach(qm_file ${FCEUX_QM_FILES})
+			get_filename_component(qm_name ${qm_file} NAME)
+			string(APPEND FCEUX_QM_QRC_CONTENT "    <file alias=\"${qm_name}\">${qm_file}</file>\n")
+		endforeach()
+		string(APPEND FCEUX_QM_QRC_CONTENT "  </qresource>\n</RCC>\n")
+		file(WRITE ${FCEUX_QM_QRC} "${FCEUX_QM_QRC_CONTENT}")
+		# AUTORCC can't be used here because the .qm files are build outputs
+		set_source_files_properties(${FCEUX_QM_QRC} PROPERTIES SKIP_AUTORCC ON)
+		if (${QT} EQUAL 6)
+			qt6_add_resources( FCEUX_QM_RCC_SOURCES ${FCEUX_QM_QRC} )
+		else()
+			qt5_add_resources( FCEUX_QM_RCC_SOURCES ${FCEUX_QM_QRC} )
+		endif()
+		list(APPEND SOURCES ${FCEUX_QM_RCC_SOURCES})
+	else()
+		message( STATUS "${Qt} LinguistTools Not Found; translations disabled")
+	endif()
+endif()
 
 # Put build timestamp into BUILD_TS environment variable and from there into
 # the FCEUX_BUILD_TIMESTAMP preprocessor definition.
@@ -727,6 +900,7 @@ set_source_files_properties( ${APP_ICON} PROPERTIES MACOSX_PACKAGE_LOCATION "Res
 
 add_executable(  ${APP_NAME}  MACOSX_BUNDLE ${APP_ICON} ${SOURCES} ../resources.qrc 
 	${CMAKE_CURRENT_BINARY_DIR}/fceux_git_info.cpp)
+target_compile_definitions(${APP_NAME} PRIVATE GL_SILENCE_DEPRECATION)
 elseif (WIN32)
 
 add_executable(  ${APP_NAME}  ${SOURCES} ../resources.qrc 
@@ -737,10 +911,11 @@ add_executable(  ${APP_NAME}  ${SOURCES} ../resources.qrc
 	${CMAKE_CURRENT_BINARY_DIR}/fceux_git_info.cpp)
 endif()
 
+target_compile_features(${APP_NAME} PRIVATE cxx_std_17)
+
 target_link_libraries( ${APP_NAME}
-   ${ASAN_LDFLAGS}  ${GPROF_LDFLAGS}
+   ${ASAN_LDFLAGS} ${TSAN_LDFLAGS} ${GPROF_LDFLAGS}
    ${${Qt}Widgets_LIBRARIES}
-   ${${Qt}Help_LIBRARIES}
    ${${Qt}Qml_LIBRARIES}
    ${${Qt}UiTools_LIBRARIES}
    ${${Qt}Network_LIBRARIES}
@@ -753,10 +928,105 @@ target_link_libraries( ${APP_NAME}
  	${SYS_LIBS}
 )
 
+if (FCEU_TEST_SERVER)
+	target_compile_definitions(${APP_NAME} PRIVATE
+		FCEUX_BUILD_CONFIG="$<CONFIG>"
+		FCEUX_BUILD_COMPILER="${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}"
+	)
+	if (BUILD_TESTING)
+		include(${CMAKE_SOURCE_DIR}/tests/gui/GuiTests.cmake)
+	endif()
+endif()
+
+if (Vulkan_FOUND AND FCEUX_QT_HAS_VULKAN)
+	target_compile_definitions(${APP_NAME} PRIVATE FCEUX_HAS_QT_VULKAN)
+	target_link_libraries(${APP_NAME} Vulkan::Vulkan)
+endif()
+
+if (FCEUX_QT_RHI_ENABLED)
+	target_compile_definitions(${APP_NAME} PRIVATE FCEUX_HAS_QT_RHI)
+	target_link_libraries(${APP_NAME} Qt6::Gui)
+	if (FCEUX_QT_RHI_PRIVATE)
+		target_link_libraries(${APP_NAME} Qt6::GuiPrivate)
+	endif()
+	qt_add_shaders(${APP_NAME} "fceux_rhi_shaders"
+		PREFIX "/shaders"
+		BASE ${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/shaders
+		FILES
+			${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/shaders/rhiquad.vert
+			${CMAKE_CURRENT_SOURCE_DIR}/drivers/Qt/shaders/rhiquad.frag
+	)
+endif()
+
+if (${Qt}Multimedia_FOUND)
+	target_compile_definitions(${APP_NAME} PRIVATE FCEUX_HAS_QT_AUDIO)
+	target_link_libraries(${APP_NAME} ${Qt}::Multimedia)
+endif()
+
+if (RETRO_ACHIEVEMENTS)
+	target_compile_definitions(${APP_NAME} PRIVATE FCEUX_HAS_RETRO_ACHIEVEMENTS=1 RC_CLIENT_SUPPORTS_HASH=1)
+	target_include_directories(${APP_NAME} PRIVATE ${RCHEEVOS_DIR}/include)
+endif()
+
+if(NOT MSVC)
+	# Add minizip subdirectory so #include<unzip.h> works without the "minizip" subdirectory in the directive
+	target_include_directories(${APP_NAME} PRIVATE ${MINIZIP_INCLUDE_DIRS}/minizip)
+endif()
+
+# Qt GUI guide (HTML): build a version-stamped copy when Python 3 is available, otherwise
+# use the pages committed in web/qt-guide.
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if (Python3_Interpreter_FOUND)
+	set(FCEUX_QT_GUIDE_DIR ${CMAKE_BINARY_DIR}/qt-guide)
+	get_property(_fceux_python_override_set CACHE Python3_EXECUTABLE PROPERTY TYPE SET)
+	if (_fceux_python_override_set)
+		get_property(_fceux_python_override CACHE Python3_EXECUTABLE PROPERTY VALUE)
+	else()
+		set(_fceux_python_override "")
+	endif()
+	# Python discovery in BuildQtGuide.cmake is slow on Windows, so only run it when a guide input changes.
+	file(GLOB_RECURSE _fceux_qt_guide_sources CONFIGURE_DEPENDS
+		${CMAKE_SOURCE_DIR}/documentation/qt-guide/*)
+	set(_fceux_qt_guide_stamp ${CMAKE_CURRENT_BINARY_DIR}/qt_guide.stamp)
+	add_custom_command(
+		OUTPUT ${_fceux_qt_guide_stamp}
+		COMMAND ${CMAKE_COMMAND}
+			"-DFCEUX_PYTHON3_EXECUTABLE=${_fceux_python_override}"
+			"-DPython3_ROOT_DIR=${Python3_ROOT_DIR}"
+			"-DFCEUX_QT_GUIDE_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
+			"-DFCEUX_QT_GUIDE_OUTPUT_DIR=${FCEUX_QT_GUIDE_DIR}"
+			-P "${CMAKE_SOURCE_DIR}/scripts/BuildQtGuide.cmake"
+		COMMAND ${CMAKE_COMMAND} -E touch ${_fceux_qt_guide_stamp}
+		DEPENDS
+			${_fceux_qt_guide_sources}
+			${CMAKE_SOURCE_DIR}/scripts/build_qt_guide.py
+			${CMAKE_SOURCE_DIR}/scripts/BuildQtGuide.cmake
+			${CMAKE_SOURCE_DIR}/src/version.h
+			${CMAKE_SOURCE_DIR}/src/drivers/Qt/config.cpp
+			${CMAKE_SOURCE_DIR}/fceux1.png
+		COMMENT "Building Qt GUI guide"
+		VERBATIM)
+	add_custom_target(qt_guide ALL DEPENDS ${_fceux_qt_guide_stamp})
+else()
+	message(STATUS "Python 3 not found, installing the pre-built Qt GUI guide from web/qt-guide")
+	set(FCEUX_QT_GUIDE_DIR ${CMAKE_SOURCE_DIR}/web/qt-guide)
+endif()
+
+# Lets Help > Documentation > Local find the guide installed by the Unix install rule below.
+if (UNIX AND NOT APPLE)
+	target_compile_definitions( ${APP_NAME} PRIVATE
+		FCEUX_QT_GUIDE_REL_DIR="${CMAKE_INSTALL_DOCDIR}/qt-guide"
+		FCEUX_QT_GUIDE_FULL_DIR="${CMAKE_INSTALL_FULL_DOCDIR}/qt-guide" )
+endif()
+
 if (WIN32)
 	#   target_link_libraries( ${APP_NAME} wsock32 ws2_32 )
 
    set_target_properties(${APP_NAME} PROPERTIES WIN32_EXECUTABLE TRUE)
+   option(FCEUX_QT_DEVELOPER_SETUP "Deploy Windows Qt dependencies for local Visual Studio development" OFF)
+   if(FCEUX_QT_DEVELOPER_SETUP)
+      include("${CMAKE_SOURCE_DIR}/scripts/WindowsQtDeveloper.cmake")
+   endif()
 endif()
 
 if (APPLE)
@@ -770,10 +1040,18 @@ set(APP \${CMAKE_INSTALL_PREFIX}/${APP_NAME}.app)
 
 install( DIRECTORY ${CMAKE_SOURCE_DIR}/output/.
 	DESTINATION ${APP_NAME}.app/Contents/Resources COMPONENT Extra )
+install( DIRECTORY ${FCEUX_QT_GUIDE_DIR}/
+	DESTINATION ${APP_NAME}.app/Contents/Resources/qt-guide COMPONENT Extra )
+
+if (RETRO_ACHIEVEMENTS)
+	install( FILES ${RCHEEVOS_DIR}/LICENSE
+		DESTINATION ${APP_NAME}.app/Contents/Resources/licenses
+		RENAME rcheevos-LICENSE COMPONENT Runtime )
+endif()
 
 set(CPACK_PACKAGE_ICON ${CMAKE_SOURCE_DIR}/fceux.icns )
 set(CPACK_GENERATOR "DragNDrop")
-include(CPACK)
+include(CPack)
 
 # macdeployqt tool that comes with Qt: https://doc.qt.io/qt-5/macos-deployment.html#macdeploy
 # Compared to fixup_bundle, correctly finds and installs Qt-specific resources as well as non-Qt dependencies
@@ -786,24 +1064,49 @@ find_package(Perl REQUIRED)
 
 install( CODE "
 	message(STATUS \"Deploying and fixing up dependencies in app: ${APP}\")
-	execute_process(COMMAND \"${MACDEPLOYQT}\" \"${APP}\" -verbose=1)
+	set(_deploy_verbosity 1)
+	set(_deploy_output)
+	if(DEFINED ENV{FCEUX_MACDEPLOYQT_LOG})
+		set(_deploy_verbosity 3)
+		set(_deploy_output OUTPUT_FILE \"\$ENV{FCEUX_MACDEPLOYQT_LOG}\"
+		                   ERROR_FILE \"\$ENV{FCEUX_MACDEPLOYQT_LOG}\")
+	endif()
+	execute_process(COMMAND \"${MACDEPLOYQT}\" \"${APP}\" -verbose=\${_deploy_verbosity}
+	                \${_deploy_output}
+	                RESULT_VARIABLE MACDEPLOYQT_RESULT)
+	if(NOT \"\${MACDEPLOYQT_RESULT}\" STREQUAL \"0\")
+		message(FATAL_ERROR \"macdeployqt failed: \${MACDEPLOYQT_RESULT}\")
+	endif()
 	execute_process(COMMAND \"${PERL_EXECUTABLE}\"
 	                        \"${CMAKE_SOURCE_DIR}/scripts/macOSX_BundleFix.pl\"
-	                        \"${CMAKE_BINARY_DIR}/_CPack_Packages\")
+	                        \"${APP}\"
+	                RESULT_VARIABLE BUNDLE_FIX_RESULT)
+	if(NOT \"\${BUNDLE_FIX_RESULT}\" STREQUAL \"0\")
+		message(FATAL_ERROR \"macOS bundle fix failed: \${BUNDLE_FIX_RESULT}\")
+	endif()
 		"
 	COMPONENT Runtime
 	)
 
 else(APPLE)
 
+configure_file(${CMAKE_SOURCE_DIR}/fceux.desktop.in ${CMAKE_BINARY_DIR}/fceux.desktop)
+
 install( TARGETS  ${APP_NAME}  
 	RUNTIME  DESTINATION  bin )
 
 install( FILES     ${CMAKE_CURRENT_SOURCE_DIR}/auxlib.lua                DESTINATION share/fceux/luaScripts  )
 install( DIRECTORY ${CMAKE_SOURCE_DIR}/output/.                          DESTINATION share/fceux  )
+install( DIRECTORY ${FCEUX_QT_GUIDE_DIR}/                                DESTINATION ${CMAKE_INSTALL_DOCDIR}/qt-guide  )
 install( FILES     ${CMAKE_SOURCE_DIR}/fceux1.png                        DESTINATION share/pixmaps  )
-install( FILES     ${CMAKE_SOURCE_DIR}/fceux.desktop                     DESTINATION share/applications  )
+install( FILES     ${CMAKE_BINARY_DIR}/fceux.desktop                     DESTINATION share/applications  )
 install( FILES     ${CMAKE_SOURCE_DIR}/documentation/fceux.6             DESTINATION ${CMAKE_INSTALL_MANDIR}/man6  )
 install( FILES     ${CMAKE_SOURCE_DIR}/documentation/fceux-net-server.6  DESTINATION ${CMAKE_INSTALL_MANDIR}/man6  )
+
+if (RETRO_ACHIEVEMENTS)
+	install( FILES ${RCHEEVOS_DIR}/LICENSE
+		DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/doc/fceux
+		RENAME rcheevos-LICENSE )
+endif()
 
 endif(APPLE)

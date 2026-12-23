@@ -3,6 +3,7 @@
 #pragma once
 
 #include <QWidget>
+#include <QImage>
 #include <QDialog>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -95,12 +96,12 @@ class ppuNameTableView_t : public QWidget
 		QColor tileGridColor;
 		QColor attrGridColor;
 	protected:
-		void paintEvent(QPaintEvent *event);
-		void resizeEvent(QResizeEvent *event);
-		void keyPressEvent(QKeyEvent *event);
-		void mouseMoveEvent(QMouseEvent *event);
-		void mousePressEvent(QMouseEvent * event);
-		void contextMenuEvent(QContextMenuEvent *event);
+		void paintEvent(QPaintEvent *event) override;
+		void resizeEvent(QResizeEvent *event) override;
+		void keyPressEvent(QKeyEvent *event) override;
+		void mouseMoveEvent(QMouseEvent *event) override;
+		void mousePressEvent(QMouseEvent * event) override;
+		void contextMenuEvent(QContextMenuEvent *event) override;
 		void computeNameTableProperties( int NameTable, int TileX, int TileY );
 		int  convertXY2TableTile( int x, int y, int *tableIdxOut, int *tileXout, int *tileYout );
 		int  calcTableTileAddr( int table, int tileX, int tileY );
@@ -118,6 +119,7 @@ class ppuNameTableView_t : public QWidget
 		QPoint selTileLoc;
 		QRect  viewRect;
 		QScrollArea  *scrollArea;
+		QImage tableImage;
 
 		bool  ensureVis;
 		bool  hover2Focus;
@@ -139,8 +141,8 @@ class ppuNameTableTileView_t : public QWidget
 		void setTile( int table, int x, int y );
 
 	protected:
-		void paintEvent(QPaintEvent *event);
-		void resizeEvent(QResizeEvent *event);
+		void paintEvent(QPaintEvent *event) override;
+		void resizeEvent(QResizeEvent *event) override;
 
 		int viewWidth;
 		int viewHeight;
@@ -159,12 +161,12 @@ class ppuNameTablePaletteView_t : public QWidget
 
 		void setTile( int table, int x, int y );
 	protected:
-		void paintEvent(QPaintEvent *event);
-		void resizeEvent(QResizeEvent *event);
-		int  heightForWidth(int w) const;
-		QSize  minimumSizeHint(void) const;
+		void paintEvent(QPaintEvent *event) override;
+		void resizeEvent(QResizeEvent *event) override;
+		int  heightForWidth(int w) const override;
+		QSize  minimumSizeHint(void) const override;
 		QSize  maximumSizeHint(void) const;
-		QSize  sizeHint(void) const;
+		QSize  sizeHint(void) const override;
 
 	private:
 		int  viewWidth;
@@ -185,7 +187,8 @@ class ppuNameTableViewerDialog_t : public QDialog
 		void setPropertyLabels( int TileID, int TileX, int TileY, int NameTable, int PPUAddress, int AttAddress, int Attrib, int palAddr );
 
 	protected:
-		void closeEvent(QCloseEvent *bar);
+		bool event(QEvent *event) override;
+		void closeEvent(QCloseEvent *bar) override;
 
 		void changeRate( int divider );
 
@@ -226,11 +229,11 @@ class ppuNameTableViewerDialog_t : public QDialog
 	private slots:
 		void periodicUpdate(void);
 		void updateMirrorText(void);
-		void showAttrbChanged(int state);
-		void ignorePaletteChanged(int state);
-		void showTileGridChanged(int state);
-		void showAttrGridChanged(int state);
-		void showScrollLinesChanged(int state);
+		void showAttrbChanged(bool state);
+		void ignorePaletteChanged(bool state);
+		void showTileGridChanged(bool state);
+		void showAttrGridChanged(bool state);
+		void showScrollLinesChanged(bool state);
 		void scanLineChanged(int value);
 		void menuScrollLinesChanged( bool checked ); 
 		void menuTileGridLinesChanged( bool checked ); 
@@ -254,4 +257,3 @@ class ppuNameTableViewerDialog_t : public QDialog
 };
 
 int openNameTableViewWindow( QWidget *parent );
-

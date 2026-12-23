@@ -3,7 +3,7 @@
 int FCEU_InitVirtualVideo(void);
 void FCEU_KillVirtualVideo(void);
 int SaveSnapshot(void);
-int SaveSnapshot(char[]);
+int SaveSnapshot(const char*);
 void ResetScreenshotsCounter();
 uint32 GetScreenPixel(int x, int y, bool usebackup);
 int GetScreenPixelPalette(int x, int y, bool usebackup);
@@ -51,6 +51,12 @@ extern GUIMESSAGE guiMessage;
 extern GUIMESSAGE subtitleMessage;
 
 extern bool vidGuiMsgEna;
+
+// Optional driver hook for emulator messages. Called (possibly from the emulator
+// thread) with each message. Return true if the driver displays the message itself,
+// which suppresses the overlay on the video.
+typedef bool (*GuiMessageHandler_t)(const char *msg, bool isMovieMsg);
+void FCEU_SetGuiMessageHandler(GuiMessageHandler_t handler);
 
 void FCEU_DrawNumberRow(uint8 *XBuf, int *nstatus, int cur);
 

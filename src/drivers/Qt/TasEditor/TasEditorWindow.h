@@ -10,6 +10,7 @@
 #include <map>
 
 #include <QWidget>
+#include <QtGlobal>
 #include <QDialog>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -38,6 +39,12 @@
 #include <QProgressBar>
 #include <QStackedWidget>
 #include <QClipboard>
+
+#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
+typedef Qt::CheckState TasCheckState;
+#else
+typedef int TasCheckState;
+#endif
 
 #include "Qt/config.h"
 #include "Qt/ConsoleUtilities.h"
@@ -253,6 +260,7 @@ class QPianoRoll : public QWidget
 		QScrollBar *hbar;
 		QScrollBar *vbar;
 		QColor      windowColor;
+		QColor      headerTextColor;
 		QColor      headerLightsColors[11];
 		QColor      hotChangesColors[16];
 
@@ -355,7 +363,7 @@ class TasFindNoteWindow : public QDialog
 		~TasFindNoteWindow(void);
 
 	protected:
-		void closeEvent(QCloseEvent *event);
+		void closeEvent(QCloseEvent *event) override;
 
 		QLineEdit     *searchPattern;
 		QCheckBox     *matchCase;
@@ -384,7 +392,7 @@ class TasEditorSplitter : public QSplitter
 		~TasEditorSplitter(void);
 
 	protected:
-		void resizeEvent(QResizeEvent *event);
+		void resizeEvent(QResizeEvent *event) override;
 
 		bool panelInitDone;
 };
@@ -432,7 +440,7 @@ class TasEditorWindow : public QDialog
 		QPoint getPreviewPopupCoordinates(void);
 
 	protected:
-		void closeEvent(QCloseEvent *event);
+		void closeEvent(QCloseEvent *event) override;
 
 		QMenuBar  *buildMenuBar(void);
 		void buildPianoRollDisplay(void);
@@ -552,10 +560,10 @@ class TasEditorWindow : public QDialog
 		void importMovieFile(void);
 		void exportMovieFile(void);
 		void openOnlineDocs(void);
-		void recordingChanged(int);
+		void recordingChanged(bool);
 		void recordInputChanged(int);
-		void superImposedChanged(int);
-		void usePatternChanged(int);
+		void superImposedChanged(TasCheckState);
+		void usePatternChanged(bool);
 		void playbackPauseCB(void);
 		void playbackFrameRewind(void);
 		void playbackFrameForward(void);

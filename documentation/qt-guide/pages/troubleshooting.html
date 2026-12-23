@@ -1,0 +1,34 @@
+<h2 id="fds-bios">Famicom Disk System games do not start</h2>
+<p>FDS games need the Famicom Disk System BIOS (<code>disksys.rom</code>), which is not distributed with FCEUX.
+Choose <strong>Emulation &gt; FDS &gt; Load BIOS</strong> and select your BIOS file. The file should be 8 KB in size.
+FCEUX copies it to its <a href="configuration.html">storage directory</a>.</p>
+
+<h2 id="game-genie">Game Genie ROM not found</h2>
+<p>The Game Genie ROM is loaded from <code>gg.rom</code> in the storage directory. Use
+<strong>Emulation &gt; Load Game Genie ROM</strong> to select it.</p>
+
+<h2 id="settings-location">Settings are not where I expect them</h2>
+<p>The startup messages in <strong>Help &gt; Message Log</strong> report the selected storage directory and each
+configuration file that was loaded. See <a href="configuration.html">Configuration and Storage</a>. To
+switch directories, start FCEUX with <code>--choose-config-location</code>.</p>
+
+<h2 id="menu-hidden">The menu bar disappeared</h2>
+<p>Press <kbd>Alt+/</kbd> to show it again, or turn off <strong>Options &gt; Hide Menu</strong> and
+<strong>Options &gt; Auto Hide Menu on Fullscreen</strong>.</p>
+
+<h2 id="audio">No sound or audio problems</h2>
+<ul>
+	<li>Check <strong>Options &gt; Sound Config</strong> for the enable, mute and volume settings.</li>
+	<li>Try the other audio driver with <code>--audioDriver 0</code> (SDL) or <code>--audioDriver 1</code> (Qt).
+	See <a href="command-line.html#sound">Command Line Options</a>.</li>
+</ul>
+
+<h2 id="movie-desync">A movie does not stay in sync</h2>
+<p>Movies must be played with the game and the settings they were recorded with, including the correct region.
+Check <strong>Emulation &gt; Region</strong> and <strong>Emulation &gt; RAM Init</strong>. The <code>--newppu</code> option
+changes emulation and can also change the result of a recording.</p>
+
+<h2 id="report">Report a problem</h2>
+<p>Open an issue on <a href="https://github.com/TASEmulators/fceux/issues">GitHub</a>. Include the FCEUX version from
+<strong>Help &gt; About FCEUX</strong>, your operating system, the steps to reproduce the problem and the contents of the
+Message Log.</p>

@@ -38,6 +38,7 @@
 #include "Qt/SymbolicDebug.h"
 #include "Qt/ConsoleUtilities.h"
 #include "Qt/ColorMenu.h"
+#include "Qt/WindowLayoutManager.h"
 #include "../../debug.h"
 
 struct dbg_asm_entry_t
@@ -192,9 +193,9 @@ class QAsmView : public QWidget
 		void setHighlightEndCoord( int x, int y );
 		void loadClipboard( const char *txt );
 		void drawText( QPainter *painter, int x, int y, const char *txt );
-		void drawAsmLine( QPainter *painter, int x, int y, const char *txt );
-		void drawLabelLine( QPainter *painter, int x, int y, const char *txt );
-		void drawCommentLine( QPainter *painter, int x, int y, const char *txt );
+		void drawAsmLine( QPainter *painter, int x, int y, const char *txt, const QColor *background = nullptr );
+		void drawLabelLine( QPainter *painter, int x, int y, const char *txt, const QColor *background = nullptr );
+		void drawCommentLine( QPainter *painter, int x, int y, const char *txt, const QColor *background = nullptr );
 		void drawPointerPC( QPainter *painter, int xl, int yl );
 
 	private:
@@ -316,7 +317,21 @@ class ppuRegPopup : public fceuCustomToolTip
 	private:
 };
 
-class ppuCtrlRegDpy : public QLineEdit
+class DebuggerStatusEdit : public QLineEdit
+{
+public:
+	DebuggerStatusEdit(int minimumCharacters, int maximumCharacters, QWidget *parent = nullptr);
+
+protected:
+	bool event(QEvent *event) override;
+
+private:
+	void updateWidth();
+	int minimumCharacters;
+	int maximumCharacters;
+};
+
+class ppuCtrlRegDpy : public DebuggerStatusEdit
 {
    Q_OBJECT
 
@@ -467,13 +482,16 @@ class DebuggerBreakpointEditor : public QDialog
 		void conditionTextChanged( const QString &text );
 };
 
-class ConsoleDebugger : public QDialog
+class ConsoleDebugger : public QDialog, public WindowLayoutClient
 {
    Q_OBJECT
 
 	public:
 		ConsoleDebugger(QWidget *parent = 0);
 		~ConsoleDebugger(void);
+
+		void saveLayoutState( const QString &profileName, QSettings &settings ) override;
+		void loadLayoutState( const QString &profileName, QSettings &settings ) override;
 
 		void updateWindowData(enum QAsmView::UpdateType type);
 		void updateRegisterView(void);
@@ -592,6 +610,10 @@ class ConsoleDebugger : public QDialog
 		void buildBmListDisplay(void);
 		void loadDisplayViews(void);
 		void saveDisplayViews(void);
+		void loadDisplayViews( QSettings &settings, const QString &prefix, bool restoreGeom );
+		void saveDisplayViews( QSettings &settings, const QString &prefix, bool saveGeom );
+		void clearDisplayTabs(void);
+		bool frameInDisplayTabs( QWidget *frame );
 
 		QMenuBar *buildMenuBar(void);
 		QToolBar *buildToolBar(void);

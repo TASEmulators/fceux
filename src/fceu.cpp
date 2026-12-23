@@ -43,6 +43,7 @@
 #include "input.h"
 #include "file.h"
 #include "vsuni.h"
+#include "boardctl.h"
 #include "ines.h"
 #ifdef __WIN_DRIVER__
 #include "drivers/win/pref.h"
@@ -78,8 +79,6 @@ extern void RefreshThrottleFPS();
 #else
 #ifdef __QT_DRIVER__
 #include "drivers/Qt/sdl.h"
-#else
-#include "drivers/sdl/sdl.h"
 #endif
 #endif
 
@@ -145,21 +144,6 @@ FCEUGI::~FCEUGI()
 	}
 }
 
-bool CheckFileExists(const char* filename) {
-	//This function simply checks to see if the given filename exists
-	if (!filename) return false;
-	fstream test;
-	test.open(filename, fstream::in);
-
-	if (test.fail()) {
-		test.close();
-		return false;
-	} else {
-		test.close();
-		return true;
-	}
-}
-
 void FCEU_TogglePPU(void) {
 	newppu ^= 1;
 	if (newppu) {
@@ -180,6 +164,10 @@ static void FCEU_CloseGame(void)
 {
 	if (GameInfo)
 	{
+#ifdef FCEUX_HAS_RETRO_ACHIEVEMENTS
+		FCEUD_RetroAchievementsGameClosed();
+#endif
+
 		if (AutoResumePlay)
 		{
 			// save "-resume" savestate
@@ -213,6 +201,8 @@ static void FCEU_CloseGame(void)
 		}
 
 		GameInterface(GI_CLOSE);
+
+		FCEU_BoardClearControls();
 
 		FCEU_StateRecorderStop();
 
@@ -303,10 +293,9 @@ int AllocGenieRW(void) {
 }
 
 void FlushGenieRW(void) {
-	int32 x;
 
 	if (RWWrap) {
-		for (x = 0; x < 0x8000; x++) {
+		for (int32 x = 0; x < 0x8000; x++) {
 			ARead[x + 0x8000] = AReadG[x];
 			BWrite[x + 0x8000] = BWriteG[x];
 		}
@@ -404,6 +393,7 @@ static DECLFR(ARAMH) {
 
 void ResetGameLoaded(void) {
 	if (GameInfo) FCEU_CloseGame();
+	FCEU_BoardClearControls();
 	EmulationPaused = 0; //mbg 5/8/08 - loading games while paused was bad news. maybe this fixes it
 	GameStateRestore = 0;
 	PPU_hook = nullptr;
@@ -530,6 +520,7 @@ FCEUGI *FCEUI_LoadGameVirtual(const char *name, int OverwriteVidMode, bool silen
 
 		if (GameInfo->type != GIT_NSF && 
 			FSettings.GameGenie && 
+			!FCEU_HardcoreActive() &&
 			FCEU_OpenGenie())
 		{
 			FCEUI_SetGameGenie(false);
@@ -563,7 +554,7 @@ FCEUGI *FCEUI_LoadGameVirtual(const char *name, int OverwriteVidMode, bool silen
 		if (GameInfo->type != GIT_NSF && !disableAutoLSCheats)
 			FCEU_LoadGameCheats(0);
 
-		if (AutoResumePlay)
+		if (AutoResumePlay && !FCEU_HardcoreActive())
 		{
 			// load "-resume" savestate
 			if (FCEUSS_Load(FCEU_MakeFName(FCEUMKF_RESUMESTATE, 0, 0).c_str(), false))
@@ -605,6 +596,13 @@ FCEUGI *FCEUI_LoadGameVirtual(const char *name, int OverwriteVidMode, bool silen
 
 	FCEU_fclose(fp);
 
+#ifdef FCEUX_HAS_RETRO_ACHIEVEMENTS
+	if (GameInfo)
+	{
+		FCEUD_RetroAchievementsGameLoaded();
+	}
+#endif
+
 	if ( FCEU_StateRecorderIsEnabled() )
 	{
 		FCEU_StateRecorderStart();
@@ -617,6 +615,49 @@ FCEUGI *FCEUI_LoadGame(const char *name, int OverwriteVidMode, bool silent)
 {
 	return FCEUI_LoadGameVirtual(name, OverwriteVidMode, silent);
 }
+
+#ifdef FCEUX_HAS_RETRO_ACHIEVEMENTS
+bool FCEU_ReadLoadedRomImage(std::vector<uint8> &image)
+{
+	image.clear();
+
+	if (!GameInfo || !GameInfo->filename || GameInfo->loadedFromTmpFile)
+	{
+		return false;
+	}
+	// Same path form the loader reports for a file inside an archive.
+	std::string path;
+
+	if (GameInfo->archiveFilename)
+	{
+		path = GameInfo->archiveFilename;
+		path += "|";
+	}
+	path += GameInfo->filename;
+
+	const char* romextensions[] = { "nes", "fds", "nsf", 0 };
+	int userCancel = 0;
+	FCEUFILE *fp = FCEU_fopen(path.c_str(), LoadedRomFNamePatchToUse[0] ? LoadedRomFNamePatchToUse : nullptr,
+		"rb", 0, -1, romextensions, &userCancel);
+
+	if (!fp)
+	{
+		return false;
+	}
+	image.resize(fp->stream->size());
+	fp->stream->fseek(0, SEEK_SET);
+
+	const bool ok = !image.empty() && (fp->stream->fread(image.data(), image.size()) == image.size());
+
+	FCEU_fclose(fp);
+
+	if (!ok)
+	{
+		image.clear();
+	}
+	return ok;
+}
+#endif
 
 
 //Return: Flag that indicates whether the function was succesful or not.
@@ -743,14 +784,16 @@ extern unsigned int frameAdvHoldTimer;
 
 ///Skip may be passed in, if FRAMESKIP is #defined, to cause this to emulate more than one frame
 void FCEUI_Emulate(uint8 **pXBuf, int32 **SoundBuf, int32 *SoundBufSize, int skip) {
-	FCEU_PROFILE_FUNC(prof, "Emulate Single Frame");
+	FCEU_PROFILE_FUNC("Emulate Single Frame");
 	//skip initiates frame skip if 1, or frame skip and sound skip if 2
 	FCEU_MAYBE_UNUSED int r;
 	int ssize;
 
 	JustFrameAdvanced = false;
 
-	if (frameAdvanceRequested)
+	FCEU_StateRecorderPollPauseState();
+
+	if (frameAdvanceRequested && !FCEU_HardcoreActive())
 	{
 #ifdef __QT_DRIVER__
 		uint32_t frameAdvanceDelayScaled = frameAdvance_Delay * (PAL ? 20 : 16);
@@ -844,6 +887,10 @@ void FCEUI_Emulate(uint8 **pXBuf, int32 **SoundBuf, int32 *SoundBufSize, int ski
 	if (geniestage != 1) FCEU_ApplyPeriodicCheats();
 	r = FCEUPPU_Loop(skip);
 
+#ifdef FCEUX_HAS_RETRO_ACHIEVEMENTS
+	FCEUD_RetroAchievementsFrame();
+#endif
+
 	if (skip != 2) ssize = FlushEmulateSound();  //If skip = 2 we are skipping sound processing
 
 	//flush tracer once a frame, since we're likely to end up back at a user interaction loop after this with emulation paused
@@ -919,6 +966,9 @@ void FCEUI_CloseGame(void) {
 void ResetNES(void) {
 	FCEUMOV_AddCommand(FCEUNPCMD_RESET);
 	if (!GameInfo) return;
+#ifdef FCEUX_HAS_RETRO_ACHIEVEMENTS
+	FCEUD_RetroAchievementsReset();
+#endif
 	GameInterface(GI_RESETM2);
 	FCEUSND_Reset();
 	FCEUPPU_Reset();
@@ -1016,6 +1066,9 @@ void hand(X6502 *X, int type, uint32 A) {
 void PowerNES(void) {
 	FCEUMOV_AddCommand(FCEUNPCMD_POWER);
 	if (!GameInfo) return;
+#ifdef FCEUX_HAS_RETRO_ACHIEVEMENTS
+	FCEUD_RetroAchievementsReset();
+#endif
 
 	//reseed random, unless we're in a movie
 	extern int disableBatteryLoading;
@@ -1268,6 +1321,8 @@ void FCEUI_ClearEmulationFrameStepped()
 //mbg merge 7/18/06 added
 //ideally maybe we shouldnt be using this, but i need it for quick merging
 void FCEUI_SetEmulationPaused(int val) {
+	if (FCEU_HardcoreActive())
+		val &= ~EMULATIONPAUSED_FA;
 	EmulationPaused = val;
 	if(EmulationPaused)
 		FCEUD_FlushTrace();
@@ -1286,6 +1341,8 @@ void FCEUI_FrameAdvanceEnd(void) {
 }
 
 void FCEUI_FrameAdvance(void) {
+	if (FCEU_HardcoreActive())
+		return;
 	frameAdvance_Delay_count = 0;
 	frameAdvanceRequested = true;
 }
@@ -1382,6 +1439,21 @@ int FCEU_TextScanlineOffsetFromBottom(int y) {
 }
 
 bool FCEU_IsValidUI(EFCEUI ui) {
+	if (FCEU_HardcoreActive())
+	{
+		switch (ui) {
+		case FCEUI_LOADSTATE:
+		case FCEUI_QUICKLOAD:
+		// Playback of recorded input and the TAS editor are not allowed either.
+		case FCEUI_PLAYMOVIE:
+		case FCEUI_PLAYFROMBEGINNING:
+		case FCEUI_TASEDITOR:
+			return false;
+		default:
+			break;
+		}
+	}
+
 	switch (ui) {
 	case FCEUI_OPENGAME:
 	case FCEUI_CLOSEGAME:
@@ -1441,6 +1513,53 @@ bool FCEU_IsValidUI(EFCEUI ui) {
 	}
 
 	return true;
+}
+
+bool FCEU_HardcoreActive(void)
+{
+#ifdef FCEUX_HAS_RETRO_ACHIEVEMENTS
+	return FCEUD_RetroAchievementsIsHardcore();
+#else
+	return false;
+#endif
+}
+
+void FCEU_HardcoreModeChanged(void)
+{
+	if (!GameInfo)
+		return;
+
+	if (FCEU_HardcoreActive())
+	{
+		frameAdvanceRequested = false;
+		EmulationPaused &= ~EMULATIONPAUSED_FA;
+
+		// The history of the state recorder is only good for rewinding.
+		FCEU_StateRecorderStop();
+
+#ifdef _S9XLUA_H
+		FCEU_LuaStop();
+#endif
+
+		// A running movie or the Game Genie would still influence the game after the reset.
+		if (FCEUMOV_Mode(MOVIEMODE_PLAY | MOVIEMODE_RECORD | MOVIEMODE_FINISHED))
+			FCEUI_StopMovie();
+
+		if (geniestage)
+			FCEU_CloseGenie();
+
+		// Switching to hardcore mid-session must start the game over. This also drops the
+		// cheats that are applied to the memory.
+		PowerNES();
+	}
+	else
+	{
+		RebuildSubCheats();
+
+		// Back to what the user configured.
+		if (FCEU_StateRecorderIsEnabled())
+			FCEU_StateRecorderStart();
+	}
 }
 
 //---------------------
@@ -1521,9 +1640,6 @@ bool FCEUXLoad(const char *name, FCEUFILE *fp) {
 	//validate header
 	if (memcmp(&head, "NES\x1a", 4))
 		return 0;
-
-	int mapper = (head.ROM_type >> 4);
-	mapper |= (head.ROM_type2 & 0xF0);
 
 	//choose what kind of cart to use.
 	cart = (FCEUXCart*)new NROM();

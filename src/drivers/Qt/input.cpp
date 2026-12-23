@@ -22,6 +22,12 @@
 #include <QFileDialog>
 #include <QInputDialog>
 #include <QApplication>
+#include <QDialog>
+#include <QKeyEvent>
+#include <QTimer>
+#include <QLabel>
+#include <QPushButton>
+#include <QVBoxLayout>
 
 #include "Qt/main.h"
 #include "Qt/dface.h"
@@ -37,6 +43,8 @@
 #include "Qt/sdl.h"
 #include "Qt/sdl-video.h"
 #include "Qt/sdl-joystick.h"
+#include "Qt/GamePadEvents.h"
+#include "Qt/GamePadNavigator.h"
 
 #include "common/cheat.h"
 #include "../../movie.h"
@@ -50,6 +58,7 @@
 
 #include <cstring>
 #include <cstdio>
+#include <atomic>
 
 /** GLOBALS **/
 int NoWaiting = 0;
@@ -130,6 +139,11 @@ static uint32 MahjongData = 0;
 static uint32 FTrainerData = 0;
 static uint8 TopRiderData = 0;
 static uint8 BWorldData[1 + 13 + 1];
+static uint32 lcdcompzapperbuf[2] = {0};
+static ButtConfig lcdcompzappersc[2][2] = {
+	{ { BUTTC_KEYBOARD, 0, 'z', 0 }, { BUTTC_KEYBOARD, 0, 'x', 0 } },
+	{ { BUTTC_KEYBOARD, 0, 'z', 0 }, { BUTTC_KEYBOARD, 0, 'x', 0 } }
+};
 
 static void UpdateFKB(void);
 static void UpdateGamepad(void);
@@ -139,7 +153,8 @@ static void UpdateMahjong(void);
 static void UpdateFTrainer(void);
 static void UpdateTopRider(void);
 
-static uint32 JSreturn = 0;
+static std::atomic<uint32_t> JSreturnGui = 0;
+static uint32_t JSreturnEmu = 0;
 
 #include "keyscan.h"
 static uint8_t g_keyState[SDL_NUM_SCANCODES];
@@ -203,8 +218,14 @@ const uint8_t *QtSDL_getKeyboardState( int *bufSize )
 
 uint32 GetGamepadPressedImmediate(void)
 {
-	//printf("JSreturn: 0x%08X\n", JSreturn);
-	return JSreturn;
+	//printf("JSreturn: 0x%08X\n", JSreturnGui);
+	return JSreturnGui.load(std::memory_order_relaxed);
+}
+
+// Atomically retrieve inputs (must be called EMU thread)
+void emuThreadPollInputs()
+{
+	JSreturnEmu = JSreturnGui.load(std::memory_order_relaxed);
 }
 
 #define keyonly(__a) _keyonly(MKK(__a))
@@ -512,6 +533,24 @@ void gamepad_function_key_t::sendKeyPressEvent(int idx)
 {
 	bool hasShortcut = false;
 
+	if ( consoleWindow && ((hk[idx] == HK_OPEN_ROM) || (hk[idx] == HK_GAMEPAD_MENU)) )
+	{
+		// Opening a ROM, or a menu action that does so, reloads the gamepad
+		// bindings, which frees this object and the list currently being
+		// iterated, so defer until the input update has returned to the event loop.
+		consoleWin_t *cw = consoleWindow;
+
+		if ( hk[idx] == HK_OPEN_ROM )
+		{
+			QTimer::singleShot(0, cw, [cw]() { cw->openROMFile(true); });
+		}
+		else
+		{
+			QTimer::singleShot(0, cw, [cw]() { cw->openGamePadMenu(); });
+		}
+		return;
+	}
+
 	// If the hot key has a shortcut associated with it, 
 	// activate shortcut directly instead of attempting to send key sequence events.
 	if ( (hk[idx] >= 0) && (hk[idx] < HK_MAX) )
@@ -522,6 +561,14 @@ void gamepad_function_key_t::sendKeyPressEvent(int idx)
 		{
 			emit s->activated();
 			hasShortcut = true;
+		}
+		else
+		{
+			// Bindings loaded from file only store the hot key index, and the
+			// hot key's keyboard mapping may have changed since binding, so
+			// always use its current key sequence.
+			keySeq[idx].key      = Hotkeys[ hk[idx] ].qkey.value;
+			keySeq[idx].modifier = Hotkeys[ hk[idx] ].qkey.modifier;
 		}
 	}
 
@@ -596,7 +643,7 @@ void gamepad_function_key_t::updateStatus(void)
   * */
 void TogglePause(void)
 {
-	FCEUI_ToggleEmulationPause();
+	fceuWrapperTogglePause();
 
 	int no_cursor;
 	g_config->getOption("SDL.NoFullscreenCursor", &no_cursor);
@@ -691,7 +738,7 @@ void FCEUD_MovieRecordTo(void)
 	//	return;													// no filename selected, quit the whole thing
 	//}
 	//std::string s = QInputDialog::getText( consoleWindow, QObject::tr("Movie Recording"), 
-	//			QObject::tr("Enter Author Name"), QLineEdit::Normal, QObject::tr(""), &ok ).toLocal8Bit().constData();
+	//			QObject::tr("Enter Author Name"), QLineEdit::Normal, QStringLiteral(""), &ok ).toLocal8Bit().constData();
 
 	//std::wstring author (s.begin (), s.end ());
 
@@ -738,7 +785,7 @@ unsigned int *GetKeyboard(void)
 	return (unsigned int *)(keystate);
 }
 
-static void FKB_CheckShortcutConflicts(void)
+void updateFamilyKeyboardShortcuts(void)
 {
 	bool fkbActv;
 	QShortcut *shortcut;
@@ -755,6 +802,12 @@ static void FKB_CheckShortcutConflicts(void)
 			{
 				shortcut->setEnabled(true);
 			}
+			continue;
+		}
+
+		// These shortcuts are always disabled, their state is polled directly
+		if ((i == HK_FRAME_ADVANCE) || (i == HK_TURBO))
+		{
 			continue;
 		}
 
@@ -779,12 +832,33 @@ void toggleFamilyKeyboardFunc(void)
 		FCEUI_DispMessage("Family Keyboard Not Active", 0);
 		g_fkbEnabled = false;
 	}
-	FKB_CheckShortcutConflicts();
+	updateFamilyKeyboardShortcuts();
 }
 
 bool isFamilyKeyboardActv(void)
 {
 	return ((CurInputType[2] == SIFC_FKB) && g_fkbEnabled);
+}
+
+// Called after a ROM load has selected the input devices. The keyboard only
+// starts enabled when the user opted in and the game actually uses it.
+void updateFamilyKeyboardOnRomLoad(void)
+{
+	if (CurInputType[2] != SIFC_FKB)
+	{
+		g_fkbEnabled = false;
+	}
+	else
+	{
+		int autoEnable = 0;
+		g_config->getOption("SDL.FamilyKeyboardAutoEnable", &autoEnable);
+
+		if (autoEnable)
+		{
+			g_fkbEnabled = true;
+		}
+	}
+	updateFamilyKeyboardShortcuts();
 }
 
 /**
@@ -1221,32 +1295,47 @@ do {                                              \
 }
 
 /**
+ * Return a bitmask of pressed mouse buttons: left, right, and middle.
+ */
+uint32 GetMouseButtonMask(void)
+{
+	uint32 buttons = 0;
+
+	if (consoleWindow->viewport_Interface)
+	{
+		if (consoleWindow->viewport_Interface->getMouseButtonState(Qt::LeftButton))
+		{
+			buttons |= 0x01;
+		}
+		if (consoleWindow->viewport_Interface->getMouseButtonState(Qt::RightButton))
+		{
+			buttons |= 0x02;
+		}
+		if (consoleWindow->viewport_Interface->getMouseButtonState(Qt::MiddleButton))
+		{
+			buttons |= 0x04;
+		}
+	}
+
+	return buttons;
+}
+
+/**
  * Return the state of the mouse buttons.  Input 'd' is an array of 3
  * integers that store <x, y, button state>.
  */
 void GetMouseData(uint32 (&d)[3])
 {
-	uint32 t, b;
+	uint32 t;
 	double nx = 0.0, ny = 0.0;
-
-	b = 0; // map mouse buttons
 
 	if (consoleWindow->viewport_Interface)
 	{
 		consoleWindow->viewport_Interface->getNormalizedCursorPos(nx, ny);
-
-		if (consoleWindow->viewport_Interface->getMouseButtonState(Qt::LeftButton))
-		{
-			b |= 0x01;
-		}
-		if (consoleWindow->viewport_Interface->getMouseButtonState(Qt::RightButton))
-		{
-			b |= 0x02;
-		}
 	}
 
 	t = PtoV(nx, ny);
-	d[2] = b;
+	d[2] = GetMouseButtonMask() & 0x03;
 	d[0] = t & 0xFFFF;
 	d[1] = (t >> 16) & 0xFFFF;
 
@@ -1410,7 +1499,17 @@ pollEventsSDL()
 			}
 			break;
 		case SDL_JOYDEVICEREMOVED:
+			GamePadEventHub::instance()->resetDevice(FindJoystickByInstanceID(event.jdevice.which));
 			RemoveJoystick(event.jdevice.which);
+			break;
+		case SDL_JOYBUTTONDOWN:
+		case SDL_JOYBUTTONUP:
+		case SDL_JOYHATMOTION:
+		case SDL_JOYAXISMOTION:
+		case SDL_CONTROLLERBUTTONDOWN:
+		case SDL_CONTROLLERBUTTONUP:
+		case SDL_CONTROLLERAXISMOTION:
+			GamePadEventHub::instance()->processEvent(event);
 			break;
 		default:
 			break;
@@ -1479,6 +1578,25 @@ DTestButton(ButtConfig *bc, bool isFKB)
 	return 0;
 }
 
+static uint32 UpdateLCDCompatibleZapperData(int port)
+{
+	if (FCEUMOV_Mode(MOVIEMODE_PLAY))
+	{
+		return 0;
+	}
+
+	uint32 data = 0;
+
+	for (int signal = 0; signal < 2; signal++)
+	{
+		if (DTestButton(&lcdcompzappersc[port][signal]))
+		{
+			data |= 1 << signal;
+		}
+	}
+	return data;
+}
+
 #define MK(x)                     \
 	{                             \
 		BUTTC_KEYBOARD, 0, (x), 0 \
@@ -1518,6 +1636,13 @@ UpdateGamepad(void)
 	// don't update during movie playback
 	if (FCEUMOV_Mode(MOVIEMODE_PLAY))
 	{
+		return;
+	}
+
+	// The pad is operating a menu or dialog, not the game
+	if (GamePadNavigator::isActive())
+	{
+		JSreturnGui.store(0, std::memory_order_relaxed);
 		return;
 	}
 
@@ -1610,7 +1735,7 @@ UpdateGamepad(void)
 	//   if((JS & (0x30<<x) ) == (0x30<<x) ) JS&=~(0x30<<x);
 	//  }
 
-	JSreturn = JS;
+	JSreturnGui.store(JS, std::memory_order_relaxed);
 }
 
 static ButtConfig powerpadsc[2][12] = {
@@ -1676,6 +1801,11 @@ static void updateGamePadKeyMappings(void)
 	}
 }
 
+void clearGamePadInput(void)
+{
+	JSreturnGui.store(0, std::memory_order_relaxed);
+}
+
 /**
  * Update all of the input devices required for the active game.
  */
@@ -1689,7 +1819,10 @@ void FCEUD_UpdateInput(void)
 		return;
 	}
 
-	updateGamePadKeyMappings();
+	if (!GamePadNavigator::isActive())
+	{
+		updateGamePadKeyMappings();
+	}
 
 	pollEventsSDL();
 	KeyboardCommands();
@@ -1707,6 +1840,9 @@ void FCEUD_UpdateInput(void)
 			break;
 		case SI_ZAPPER:
 			t |= 2;
+			break;
+		case SI_LCDCOMP_ZAPPER:
+			lcdcompzapperbuf[x] = UpdateLCDCompatibleZapperData(x);
 			break;
 		case SI_POWERPADA:
 		case SI_POWERPADB:
@@ -1778,11 +1914,11 @@ void FCEUD_SetInput(bool fourscore, bool microphone, ESI port0, ESI port1,
 {
 	eoptions &= ~EO_FOURSCORE;
 	if (fourscore)
-	{ // Four Score emulation, only support gamepads, nothing else
+	{ // Four Score emulation uses gamepads on the standard ports.
 		eoptions |= EO_FOURSCORE;
 		CurInputType[0] = SI_GAMEPAD; // Controllers 1 and 3
 		CurInputType[1] = SI_GAMEPAD; // Controllers 2 and 4
-		CurInputType[2] = SIFC_NONE;  // No extension
+		CurInputType[2] = fcexp;
 	}
 	else
 	{
@@ -1808,13 +1944,12 @@ void InitInputInterface()
 {
 	void *InputDPtr;
 
-	int t;
 	int x;
 	int attrib;
 
 	memset(g_keyState, 0, sizeof(g_keyState));
 
-	for (t = 0, x = 0; x < 2; x++)
+	for (x = 0; x < 2; x++)
 	{
 		attrib = 0;
 		InputDPtr = 0;
@@ -1827,21 +1962,21 @@ void InitInputInterface()
 			break;
 		case SI_GAMEPAD:
 		case SI_SNES:
-			InputDPtr = &JSreturn;
+			InputDPtr = &JSreturnEmu;
 			break;
 		case SI_ARKANOID:
 			InputDPtr = MouseData;
-			t |= 1;
 			break;
 		case SI_ZAPPER:
 			InputDPtr = MouseData;
-			t |= 1;
 			attrib = 1;
+			break;
+		case SI_LCDCOMP_ZAPPER:
+			InputDPtr = &lcdcompzapperbuf[x];
 			break;
 		case SI_MOUSE:
 		case SI_SNES_MOUSE:
 			InputDPtr = MouseRelative;
-			t |= 1;
 			break;
 		}
 		FCEUI_SetInput(x, (ESI)CurInputType[x], InputDPtr, attrib);
@@ -1853,17 +1988,14 @@ void InitInputInterface()
 	{
 	case SIFC_SHADOW:
 		InputDPtr = MouseData;
-		t |= 1;
 		attrib = 1;
 		break;
 	case SIFC_OEKAKIDS:
 		InputDPtr = MouseData;
-		t |= 1;
 		attrib = 1;
 		break;
 	case SIFC_ARKANOID:
 		InputDPtr = MouseData;
-		t |= 1;
 		break;
 	case SIFC_FKB:
 		InputDPtr = fkbkeys;
@@ -2272,6 +2404,114 @@ int DWaitButton(const uint8_t *text, ButtConfig *bc, int *buttonConfigStatus)
 
 extern Config *g_config;
 
+class LCDCompZapperCaptureDialog : public QDialog
+{
+public:
+	LCDCompZapperCaptureDialog()
+	{
+		setWindowTitle(QObject::tr("Configure LCD Zapper"));
+		setModal(true);
+		setFocusPolicy(Qt::StrongFocus);
+
+		auto *layout = new QVBoxLayout(this);
+		instruction = new QLabel(this);
+		instruction->setWordWrap(true);
+		layout->addWidget(instruction);
+
+		auto *cancelButton = new QPushButton(QObject::tr("Cancel"), this);
+		cancelButton->setFocusPolicy(Qt::NoFocus);
+		layout->addWidget(cancelButton);
+		QObject::connect(cancelButton, &QPushButton::clicked, this, &QDialog::reject);
+	}
+
+	void setInstruction(const QString &text)
+	{
+		instruction->setText(text);
+	}
+
+protected:
+	void keyPressEvent(QKeyEvent *event) override
+	{
+		pushKeyEvent(event, 1);
+		event->accept();
+	}
+
+	void keyReleaseEvent(QKeyEvent *event) override
+	{
+		pushKeyEvent(event, 0);
+		event->accept();
+	}
+
+private:
+	QLabel *instruction;
+};
+
+int ConfigureLCDCompZapper(int port)
+{
+	if (port < 0 || port >= 2)
+	{
+		return 0;
+	}
+
+	ButtConfig bindings[2] = {
+		lcdcompzappersc[port][0],
+		lcdcompzappersc[port][1]
+	};
+	const char *signalNames[2] = {
+		"trigger",
+		"light-sense input"
+	};
+	LCDCompZapperCaptureDialog dialog;
+	int buttonConfigStatus = 2;
+	QObject::connect(&dialog, &QDialog::rejected, [&buttonConfigStatus]()
+	{
+		buttonConfigStatus = 0;
+	});
+
+	for (int signal = 0; signal < 2; signal++)
+	{
+		QString prompt = QObject::tr("Press a key or joystick control for the LCD Zapper %1.")
+				.arg(QObject::tr(signalNames[signal]));
+		dialog.setInstruction(prompt);
+		dialog.show();
+		dialog.raise();
+		dialog.activateWindow();
+		dialog.setFocus();
+
+		ButtonConfigBegin();
+		const bool captured = DWaitButton(nullptr, &bindings[signal],
+				&buttonConfigStatus) != 0;
+		ButtonConfigEnd();
+
+		if (!captured)
+		{
+			const bool cancelled = buttonConfigStatus == 0;
+			dialog.reject();
+			if (!cancelled)
+			{
+				QMessageBox::warning(nullptr, QObject::tr("Configure LCD Zapper"),
+						QObject::tr("No input was detected before the configuration timed out."));
+			}
+			return 0;
+		}
+	}
+	dialog.accept();
+
+	char buf[64];
+	snprintf(buf, sizeof(buf), "SDL.Input.LCDCompZapper.%d.", port);
+	const std::string prefix = buf;
+	for (int signal = 0; signal < 2; signal++)
+	{
+		const char *signalName = signal == 0 ? "Trigger" : "Light";
+		lcdcompzappersc[port][signal] = bindings[signal];
+		g_config->setOption(prefix + signalName + ".Type", bindings[signal].ButtType);
+		g_config->setOption(prefix + signalName + ".DeviceNum", bindings[signal].DeviceNum);
+		g_config->setOption(prefix + signalName + ".ButtonNum", bindings[signal].ButtonNum);
+	}
+	g_config->save();
+	return 1;
+}
+
 static const char *stdPortInputEncode(int v)
 {
 	const char *s;
@@ -2287,6 +2527,9 @@ static const char *stdPortInputEncode(int v)
 		break;
 	case SI_ZAPPER:
 		s = "SI_ZAPPER";
+		break;
+	case SI_LCDCOMP_ZAPPER:
+		s = "SI_LCDCOMP_ZAPPER";
 		break;
 	case SI_POWERPADA:
 		s = "SI_POWERPADA";
@@ -2324,6 +2567,10 @@ static int stdPortInputDecode(const char *s)
 		{
 			ret = SI_ZAPPER;
 		}
+		else if (strcmp(s, "SI_LCDCOMP_ZAPPER") == 0)
+		{
+			ret = SI_LCDCOMP_ZAPPER;
+		}
 		else if (strcmp(s, "SI_POWERPADA") == 0)
 		{
 			ret = SI_POWERPADA;
@@ -2356,6 +2603,9 @@ static const char *expPortInputEncode(int v)
 		break;
 	case SIFC_SHADOW:
 		s = "SIFC_SHADOW";
+		break;
+	case SIFC_4PLAYER:
+		s = "SIFC_4PLAYER";
 		break;
 	case SIFC_HYPERSHOT:
 		s = "SIFC_HYPERSHOT";
@@ -2407,6 +2657,10 @@ static int expPortInputDecode(const char *s)
 		else if (strcmp(s, "SIFC_SHADOW") == 0)
 		{
 			ret = SIFC_SHADOW;
+		}
+		else if (strcmp(s, "SIFC_4PLAYER") == 0)
+		{
+			ret = SIFC_4PLAYER;
 		}
 		else if (strcmp(s, "SIFC_HYPERSHOT") == 0)
 		{
@@ -2775,6 +3029,22 @@ void UpdateInput(Config *config)
 			powerpadsc[i][j].ButtType = type;
 			powerpadsc[i][j].DeviceNum = devnum;
 			powerpadsc[i][j].ButtonNum = button;
+		}
+	}
+
+	for (unsigned int i = 0; i < 2; i++)
+	{
+		char buf[64];
+		snprintf(buf, sizeof(buf) - 1, "SDL.Input.LCDCompZapper.%u.", i);
+		prefix = buf;
+
+		for (unsigned int signal = 0; signal < 2; signal++)
+		{
+			const char *signalName = signal == 0 ? "Trigger" : "Light";
+			config->getOption(prefix + signalName + ".Type", &lcdcompzappersc[i][signal].ButtType);
+			config->getOption(prefix + signalName + ".DeviceNum", &lcdcompzappersc[i][signal].DeviceNum);
+			config->getOption(prefix + signalName + ".ButtonNum", &lcdcompzappersc[i][signal].ButtonNum);
+			lcdcompzappersc[i][signal].state = 0;
 		}
 	}
 

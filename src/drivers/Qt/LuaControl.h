@@ -5,6 +5,7 @@
 
 #include <stdio.h>
 #include <stdarg.h>
+#include <string>
 
 #include <QWidget>
 #include <QDialog>
@@ -17,7 +18,7 @@
 #include <QFrame>
 #include <QGroupBox>
 #include <QLineEdit>
-#include <QTextEdit>
+#include <QPlainTextEdit>
 
 #include "Qt/main.h"
 
@@ -32,8 +33,7 @@ public:
 	void refreshState(void);
 
 protected:
-	void closeEvent(QCloseEvent *bar);
-	void openLuaKillMessageBox(void);
+	void closeEvent(QCloseEvent *bar) override;
 
 	QTimer *periodicTimer;
 	QLineEdit *scriptPath;
@@ -41,7 +41,8 @@ protected:
 	QPushButton *browseButton;
 	QPushButton *stopButton;
 	QPushButton *startButton;
-	QTextEdit *luaOutput;
+	QPushButton *debugButton;
+	QPlainTextEdit *luaOutput;
 
 private:
 public slots:
@@ -51,6 +52,7 @@ private slots:
 	void openLuaScriptFile(void);
 	void startLuaScript(void);
 	void stopLuaScript(void);
+	void openLuaDebugger(void);
 };
 
 // Formatted print
@@ -58,4 +60,6 @@ int LuaPrintfToWindowConsole( __FCEU_PRINTF_FORMAT const char *format, ...) __FC
 
 void PrintToWindowConsole(intptr_t hDlgAsInt, const char *str);
 
-int LuaKillMessageBox(void);
+void LuaYieldToGui(void);
+
+void LuaConsoleClear(void);

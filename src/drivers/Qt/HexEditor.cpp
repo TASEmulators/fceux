@@ -29,6 +29,7 @@
 #include <QScrollBar>
 #include <QSpinBox>
 #include <QPainter>
+#include <QFontMetricsF>
 #include <QMenuBar>
 #include <QFileDialog>
 #include <QFontDialog>
@@ -47,6 +48,7 @@
 #include "../../version.h"
 #include "../../movie.h"
 #include "../../palette.h"
+#include "../../profiler.h"
 #include "../../fds.h"
 #include "../../ppu.h"
 #include "../../cart.h"
@@ -1097,13 +1099,12 @@ void HexEditorFindDialog_t::runSearch(void)
 			i++;
 		}
 	}
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	parent->editor->findPattern( varray, upBtn->isChecked() );
-	FCEU_WRAPPER_UNLOCK();
 }
 //----------------------------------------------------------------------------
 HexEditorDialog_t::HexEditorDialog_t(QWidget *parent)
-	: QDialog( parent, Qt::Window )
+	: QDialog( fceuToolWindowParent(parent), Qt::Window )
 {
 	//QVBoxLayout *mainLayout;
 	QGridLayout *grid;
@@ -1475,9 +1476,10 @@ HexEditorDialog_t::HexEditorDialog_t(QWidget *parent)
 	// Lock the mutex before adding a new window to the list,
 	// we want to be sure that the emulator is not iterating the list
 	// when we change it.
-	FCEU_WRAPPER_LOCK();
-	winList.push_back(this);
-	FCEU_WRAPPER_UNLOCK();
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+		winList.push_back(this);
+	}
 
 	populateBookmarkMenu();
 
@@ -1485,7 +1487,14 @@ HexEditorDialog_t::HexEditorDialog_t(QWidget *parent)
 
 	unloadTableAct->setEnabled( editor->charTable.customMapLoaded );
 
-	restoreGeometry(settings.value("hexEditor/geometry").toByteArray());
+	WindowLayoutManager *layoutMgr = WindowLayoutManager::instance();
+
+	layoutMgr->registerWindow( this, "HexEditor", this );
+
+	if ( !layoutMgr->restorePendingLayout( this ) )
+	{
+		restoreGeometry(settings.value("hexEditor/geometry").toByteArray());
+	}
 }
 //----------------------------------------------------------------------------
 HexEditorDialog_t::~HexEditorDialog_t(void)
@@ -1495,10 +1504,12 @@ HexEditorDialog_t::~HexEditorDialog_t(void)
 	//printf("Hex Editor Deleted\n");
 	periodicTimer->stop();
 
+	WindowLayoutManager::instance()->unregisterWindow( this );
+
 	// Lock the emulation thread mutex to ensure
 	// that the emulator is not attempting to update memory values
 	// for window while we are destroying it or editing the window list.
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	for (it = winList.begin(); it != winList.end(); it++)
 	{
@@ -1509,7 +1520,21 @@ HexEditorDialog_t::~HexEditorDialog_t(void)
 			break;
 		}
 	}
-	FCEU_WRAPPER_UNLOCK();
+}
+//----------------------------------------------------------------------------
+void HexEditorDialog_t::saveLayoutState( const QString &profileName, QSettings &settings )
+{
+	settings.setValue( "viewMode", editor->getMode() );
+}
+//----------------------------------------------------------------------------
+void HexEditorDialog_t::loadLayoutState( const QString &profileName, QSettings &settings )
+{
+	int mode = settings.value( "viewMode", QHexEdit::MODE_NES_RAM ).toInt();
+
+	if ( (mode >= QHexEdit::MODE_NES_RAM) && (mode <= QHexEdit::MODE_NES_ROM) )
+	{
+		editor->setMode( mode );
+	}
 }
 //----------------------------------------------------------------------------
 void HexEditorDialog_t::setWindowTitle(void)
@@ -1575,6 +1600,16 @@ void HexEditorDialog_t::populateBookmarkMenu(void)
 			connect(hAct, SIGNAL(triggered(void)), hAct, SLOT(activateCB(void)) );
 		}
 	}
+}
+//----------------------------------------------------------------------------
+bool HexEditorDialog_t::event(QEvent *event)
+{
+	if (event->type() == QEvent::UpdateRequest)
+	{
+		FCEU_PROFILE_FUNC("Hex Editor flush");
+		return QDialog::event(event);
+	}
+	return QDialog::event(event);
 }
 //----------------------------------------------------------------------------
 void HexEditorDialog_t::closeEvent(QCloseEvent *event)
@@ -1643,7 +1678,7 @@ void HexEditorDialog_t::saveRomFileAs(void)
 	dialog.setViewMode(QFileDialog::List);
 	dialog.setFilter( QDir::AllEntries | QDir::AllDirs | QDir::Hidden );
 	dialog.setLabelText( QFileDialog::Accept, tr("Save") );
-	dialog.setDefaultSuffix( tr(".nes") );
+	dialog.setDefaultSuffix( QStringLiteral(".nes") );
 
 	// Check config option to use native file dialog or not
 	g_config->getOption ("SDL.UseNativeFileDialog", &useNativeFileDialogVal);
@@ -1685,7 +1720,7 @@ void HexEditorDialog_t::loadTableFromFile(void)
 	dialog.setViewMode(QFileDialog::List);
 	dialog.setFilter( QDir::AllEntries | QDir::AllDirs | QDir::Hidden );
 	dialog.setLabelText( QFileDialog::Accept, tr("Load") );
-	dialog.setDefaultSuffix( tr(".tbl") );
+	dialog.setDefaultSuffix( QStringLiteral(".tbl") );
 
 	// Check config option to use native file dialog or not
 	g_config->getOption ("SDL.UseNativeFileDialog", &useNativeFileDialogVal);
@@ -1859,6 +1894,7 @@ void HexEditorDialog_t::openDebugSymbolEditWindow( int addr )
 //----------------------------------------------------------------------------
 void HexEditorDialog_t::updatePeriodic(void)
 {
+	FCEU_PROFILE_FUNC("Hex Editor update");
 	//printf("Update Periodic\n");
 	
 	undoEditAct->setEnabled( romEditList.undoQueueSize() > 0 );
@@ -1970,16 +2006,32 @@ QHexEdit::QHexEdit(QWidget *parent)
 	}
 
 	g_config->getOption("SDL.HexEditBgColor", &colorString);
+#if QT_VERSION >= QT_VERSION_CHECK( 6, 4, 0 )
+	bgColor = QColor::fromString( colorString.c_str() );
+#else
 	bgColor.setNamedColor( colorString.c_str() );
+#endif
 	g_config->getOption("SDL.HexEditFgColor", &colorString);
+#if QT_VERSION >= QT_VERSION_CHECK( 6, 4, 0 )
+	fgColor = QColor::fromString( colorString.c_str() );
+#else
 	fgColor.setNamedColor( colorString.c_str() );
+#endif
 
 	g_config->getOption("SDL.HexEditCursorColorRC", &colorString);
+#if QT_VERSION >= QT_VERSION_CHECK( 6, 4, 0 )
+	rowColHlgtColor = QColor::fromString( colorString.c_str() );
+#else
 	rowColHlgtColor.setNamedColor( colorString.c_str() );
+#endif
 	rolColHlgtEna   = false;
 
 	g_config->getOption("SDL.HexEditAltColColor", &colorString);
+#if QT_VERSION >= QT_VERSION_CHECK( 6, 4, 0 )
+	altColHlgtColor = QColor::fromString( colorString.c_str() );
+#else
 	altColHlgtColor.setNamedColor( colorString.c_str() );
+#endif
 	altColHlgtEna   = false;
 
 	pal = this->palette();
@@ -2084,6 +2136,7 @@ QHexEdit::~QHexEdit(void)
 void QHexEdit::calcFontData(void)
 {
 	 this->setFont(font);
+	 textCache.clear();
     QFontMetrics metrics(font);
 #if QT_VERSION > QT_VERSION_CHECK(5, 11, 0)
     pxCharWidth = metrics.horizontalAdvance(QLatin1Char('2'));
@@ -2104,6 +2157,42 @@ void QHexEdit::calcFontData(void)
     pxCursorHeight = pxCharHeight;
     //_pxSelectionSub = _pxCharHeight / 5;
 	 viewLines   = (viewHeight - pxLineSpacing) / pxLineSpacing;
+}
+//----------------------------------------------------------------------------
+void QHexEdit::drawCachedText( QPainter &painter, int x, int baseline, const QString &text )
+{
+	auto lookup = [&]() {
+		auto it = textCache.find(text);
+		if (it == textCache.end())
+		{
+			if (textCache.size() >= 1024)
+				textCache.clear();
+			QStaticText cached(text);
+			cached.setTextFormat(Qt::PlainText);
+			cached.prepare(QTransform(), font);
+			it = textCache.insert(text, cached);
+		}
+		return it;
+	};
+	decltype(textCache.begin()) it;
+	if (profileTextSample)
+	{
+		FCEU_PROFILE_FUNC("Hex Editor sample text cache lookup");
+		it = lookup();
+	}
+	else
+	{
+		it = lookup();
+	}
+	if (profileTextSample)
+	{
+		FCEU_PROFILE_FUNC("Hex Editor sample text draw");
+		painter.drawStaticText(QPointF(x, baseline - textAscent), it.value());
+	}
+	else
+	{
+		painter.drawStaticText(QPointF(x, baseline - textAscent), it.value());
+	}
 }
 //----------------------------------------------------------------------------
 void QHexEdit::changeFontRequest(void)
@@ -2341,7 +2430,7 @@ void QHexEdit::pasteFromClipboard(void)
 	const char *c;
 	unsigned char *buf;
 
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	//printf("Paste: '%s'\n", s.c_str() );
 
@@ -2401,8 +2490,6 @@ void QHexEdit::pasteFromClipboard(void)
 		}
 	}
 	free(buf);
-
-	FCEU_WRAPPER_UNLOCK();
 }
 //----------------------------------------------------------------------------
 void QHexEdit::loadHighlightToClipboard(void)
@@ -2411,18 +2498,19 @@ void QHexEdit::loadHighlightToClipboard(void)
 	std::string s;
 	char c[8];
 
-	FCEU_WRAPPER_LOCK();
-
-	startAddr = (txtHlgtStartLine*16) + txtHlgtStartChar;
-	endAddr   = (txtHlgtEndLine  *16) + txtHlgtEndChar;
-
-	for (a=startAddr; a<=endAddr; a++)
 	{
-		snprintf( c, sizeof(c), "%02X ", memAccessFunc(a) );
+		FCEU_WRAPPER_SCOPED_LOCK();
 
-		s.append(c);
+		startAddr = (txtHlgtStartLine*16) + txtHlgtStartChar;
+		endAddr   = (txtHlgtEndLine  *16) + txtHlgtEndChar;
+
+		for (a=startAddr; a<=endAddr; a++)
+		{
+			snprintf( c, sizeof(c), "%02X ", memAccessFunc(a) );
+
+			s.append(c);
+		}
 	}
-	FCEU_WRAPPER_UNLOCK();
 
 	loadClipboard( s.c_str() );
 }
@@ -2797,13 +2885,14 @@ void QHexEdit::keyPressEvent(QKeyEvent *event)
 
 					int offs = (cursorPosX-32);
 					int addr = 16*(lineOffset+cursorPosY) + offs;
-					FCEU_WRAPPER_LOCK();
-					if ( viewMode == QHexEdit::MODE_NES_ROM )
 					{
-						romEditList.applyPatch( addr, key );
+						FCEU_WRAPPER_SCOPED_LOCK();
+						if ( viewMode == QHexEdit::MODE_NES_ROM )
+						{
+							romEditList.applyPatch( addr, key );
+						}
+						writeMem( viewMode, addr, key );
 					}
-					writeMem( viewMode, addr, key );
-					FCEU_WRAPPER_UNLOCK();
 				
 					cursorPosX++;
 		
@@ -2854,13 +2943,14 @@ void QHexEdit::keyPressEvent(QKeyEvent *event)
 			{
 				nibbleValue = editValue | nibbleValue;
 				
-				FCEU_WRAPPER_LOCK();
-				if ( viewMode == QHexEdit::MODE_NES_ROM )
 				{
-					romEditList.applyPatch( editAddr, nibbleValue );
+					FCEU_WRAPPER_SCOPED_LOCK();
+					if ( viewMode == QHexEdit::MODE_NES_ROM )
+					{
+						romEditList.applyPatch( editAddr, nibbleValue );
+					}
+					writeMem( viewMode, editAddr, nibbleValue );
 				}
-				writeMem( viewMode, editAddr, nibbleValue );
-				FCEU_WRAPPER_UNLOCK();
 				
 				editAddr  = -1;
 				editValue =  0;
@@ -3355,7 +3445,7 @@ void QHexEdit::frzRamSet(void)
 		return;
 	}
 
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	FCEUI_ListCheats( RamFreezeCB, this);
 
 	if ( (frzRamAddr >= 0) && (FrozenAddressCount < 256) )
@@ -3363,7 +3453,6 @@ void QHexEdit::frzRamSet(void)
 		FCEUI_AddCheat("", frzRamAddr, GetMem(frzRamAddr), -1, 1);
 	}
 	updateCheatDialog();
-	FCEU_WRAPPER_UNLOCK();
 }
 //----------------------------------------------------------------------------
 void QHexEdit::frzRamUnset(void)
@@ -3376,10 +3465,9 @@ void QHexEdit::frzRamUnset(void)
 	{
 		return;
 	}
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	FCEUI_ListCheats( RamFreezeCB, this);
 	updateCheatDialog();
-	FCEU_WRAPPER_UNLOCK();
 }
 //----------------------------------------------------------------------------
 void QHexEdit::frzRamUnsetAll(void)
@@ -3392,10 +3480,9 @@ void QHexEdit::frzRamUnsetAll(void)
 	{
 		return;
 	}
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	FCEU_DeleteAllCheats();
 	updateCheatDialog();
-	FCEU_WRAPPER_UNLOCK();
 }
 //----------------------------------------------------------------------------
 void QHexEdit::frzRamToggle(void)
@@ -3408,7 +3495,7 @@ void QHexEdit::frzRamToggle(void)
 	{
 		return;
 	}
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	FCEUI_ListCheats( RamFreezeCB, this);
 
 	if ( (frzRamAddr >= 0) && (FrozenAddressCount < 256) )
@@ -3416,7 +3503,6 @@ void QHexEdit::frzRamToggle(void)
 		FCEUI_AddCheat("", frzRamAddr, GetMem(frzRamAddr), -1, 1);
 	}
 	updateCheatDialog();
-	FCEU_WRAPPER_UNLOCK();
 }
 //----------------------------------------------------------------------------
 void QHexEdit::addDebugSym(void)
@@ -3587,6 +3673,7 @@ int QHexEdit::checkMemActivity(void)
 		}
 	}
 
+	FCEU_PROFILE_FUNC("Hex Editor memory scan");
 	for (int i=0; i<mb.size(); i++)
 	{
 		c = memAccessFunc(i);
@@ -3735,6 +3822,7 @@ int QHexEdit::getRomAddrColor( int addr, QColor &fg, QColor &bg )
 //----------------------------------------------------------------------------
 void QHexEdit::memModeUpdate(void)
 {
+	FCEU_PROFILE_FUNC("Hex Editor memory mode update");
 	int memSize;
 
 	switch ( getMode() )
@@ -3794,6 +3882,7 @@ void QHexEdit::memModeUpdate(void)
 //----------------------------------------------------------------------------
 void QHexEdit::paintEvent(QPaintEvent *event)
 {
+	FCEU_PROFILE_FUNC("Hex Editor paint");
 	int x, y, w, h, row, col, nrow, addr;
 	int c, cx, cy, ca, l, recty;
 	int pxCharWidth3;
@@ -3807,6 +3896,7 @@ void QHexEdit::paintEvent(QPaintEvent *event)
 	pxCharWidth3 = 3*pxCharWidth;
 
 	painter.setFont(font);
+	textAscent = QFontMetricsF(font, painter.device()).ascent();
 	w = event->rect().width();
 	h = event->rect().height();
 
@@ -3913,6 +4003,8 @@ void QHexEdit::paintEvent(QPaintEvent *event)
 
 	for ( row=0; row < nrow; row++)
 	{
+		FCEU_PROFILE_FUNC("Hex Editor paint row");
+		profileTextSample = (row == 0);
 		colHlgtStart = -1; colHlgtEnd = -1;
 
 		l = lineOffset + row;
@@ -3921,7 +4013,7 @@ void QHexEdit::paintEvent(QPaintEvent *event)
 
 		painter.setPen( fgColor );
 		snprintf( txt, sizeof(txt), "%06X", addr );
-		painter.drawText( x, y, tr(txt) );
+		drawCachedText( painter, x, y, tr(txt) );
 
 		x = pxHexOffset - pxLineXScroll;
 		recty = pxYoffset + (pxLineSpacing*row) - pxCursorHeight + pxLineLead - (pxLineLead/2); // This must be this way to avoid rounding error
@@ -4026,11 +4118,11 @@ void QHexEdit::paintEvent(QPaintEvent *event)
 								txt[0] = convToXchar( (editValue >> 4) & 0x0F );
 								txt[1] = 0;
 							}
-							painter.drawText( cx, y, tr(txt) );
+							drawCachedText( painter, cx, y, tr(txt) );
 						}
 						else
 						{
-							painter.drawText( pxHexAscii + (col*pxCharWidth) - pxLineXScroll, y, asciiTxt );
+							drawCachedText( painter, pxHexAscii + (col*pxCharWidth) - pxLineXScroll, y, asciiTxt );
 						}
 					}
 				        painter.setPen( fgColor );
@@ -4117,9 +4209,9 @@ void QHexEdit::paintEvent(QPaintEvent *event)
 					txt[1] = convToXchar( c & 0x0F );
 					txt[2] = 0;
 
-					painter.drawText( x, y, tr(txt) );
+					drawCachedText( painter, x, y, tr(txt) );
 					//painter.drawText( pxHexAscii + (col*pxCharWidth) - pxLineXScroll, y, tr(asciiTxt) );
-					painter.drawText( pxHexAscii + (col*pxCharWidth) - pxLineXScroll, y, asciiTxt );
+					drawCachedText( painter, pxHexAscii + (col*pxCharWidth) - pxLineXScroll, y, asciiTxt );
 
 					if ( cursorBlink && (ca == addr) )
 					{
@@ -4139,11 +4231,11 @@ void QHexEdit::paintEvent(QPaintEvent *event)
 								txt[0] = convToXchar( (c >> 4) & 0x0F );
 								txt[1] = 0;
 							}
-							painter.drawText( cx, y, tr(txt) );
+							drawCachedText( painter, cx, y, tr(txt) );
 						}
 						else
 						{
-							painter.drawText( pxHexAscii + (col*pxCharWidth) - pxLineXScroll, y, asciiTxt );
+							drawCachedText( painter, pxHexAscii + (col*pxCharWidth) - pxLineXScroll, y, asciiTxt );
 						}
 					}
 				}
@@ -4154,6 +4246,7 @@ void QHexEdit::paintEvent(QPaintEvent *event)
 
 		y += pxLineSpacing;
 	}
+	profileTextSample = false;
 
 	painter.setPen( fgColor );
 	for (x=0; x<16; x++)

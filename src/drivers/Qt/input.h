@@ -38,6 +38,8 @@ int ButtonConfigBegin();
 void ButtonConfigEnd();
 void ConfigButton(char *text, ButtConfig *bc);
 int DWaitButton(const uint8_t *text, ButtConfig *bc, int *buttonConfigStatus = NULL);
+int ConfigureLCDCompZapper(int port);
+uint32 GetMouseButtonMask(void);
 
 class hotkey_t
 {
@@ -141,19 +143,24 @@ int DTestButtonJoy(ButtConfig *bc);
 
 void FCEUD_UpdateInput(void);
 
+// Releases all NES controller buttons held through the host gamepads
+void clearGamePadInput(void);
+
 void UpdateInput(Config *config);
 
 const char* ButtonName(const ButtConfig* bc);
 
 void pollEventsSDL();
+void emuThreadPollInputs();
 uint32_t GetGamepadPressedImmediate(void);
 int getInputSelection( int port, int *cur, int *usr );
 int saveInputSettingsToFile( const char *fileBase = NULL );
 int loadInputSettingsFromFile( const char *filename = NULL );
 void toggleFamilyKeyboardFunc(void);
 bool isFamilyKeyboardActv(void);
+void updateFamilyKeyboardOnRomLoad(void);
+void updateFamilyKeyboardShortcuts(void);
 const uint8_t *getFamilyKeyboardState(void);
 const uint8_t *QtSDL_getKeyboardState( int *bufSize );
 
 #endif
-

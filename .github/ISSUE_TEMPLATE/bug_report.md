@@ -1,11 +1,14 @@
 ---
-name: Bug report
-about: Create a bug report
+name: Bug report (Markdown)
+about: Report a bug using a free-form template
 title: ''
 labels: ''
 assignees: ''
-
 ---
+
+**Which GUI are you using? (Required)**
+- [ ] Qt GUI (Cross Platform)
+- [ ] Windows GUI (Original/non-Qt)
 
 **Describe the bug**
 A clear and concise description of what the bug is.
@@ -20,12 +23,12 @@ Steps to reproduce the behavior:
 **Expected behavior**
 A clear and concise description of what you expected to happen.
 
+**Environment**
+- OS and Version: [e.g. Windows 10]
+- Version of FCEUX:
+
 **Screenshots**
 If applicable, add screenshots to help explain your problem.
-
-**(please complete the following information):**
- - OS and Version: [e.g. Windows 10]
- - Version of FCEUX used (QT or non-QT)
 
 **Additional context**
 Add any other context about the problem here.

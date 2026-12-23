@@ -45,6 +45,7 @@
 #include "../../ppu.h"
 #include "../../debug.h"
 #include "../../palette.h"
+#include "../../profiler.h"
 
 #include "Qt/ppuViewer.h"
 #include "Qt/main.h"
@@ -57,6 +58,7 @@
 #include "Qt/ConsoleUtilities.h"
 #include "Qt/PaletteEditor.h"
 #include "Qt/ColorMenu.h"
+#include "Qt/WindowLayoutManager.h"
 
 #define PATTERNWIDTH          128
 #define PATTERNHEIGHT         128
@@ -79,7 +81,6 @@ static uint8_t pallast[32+3] = { 0 }; // palette cache for change comparison
 static uint8_t palcache[36] = { 0 }; //palette cache for drawing
 static uint8_t chrcache0[0x1000] = {0}, chrcache1[0x1000] = {0}, logcache0[0x1000] = {0}, logcache1[0x1000] = {0}; //cache CHR, fixes a refresh problem when right-clicking
 static uint8_t oam[256];
-static bool	redrawWindow = true;
 
 static void initPPUViewer(void);
 static ppuPatternTable_t pattern0;
@@ -274,10 +275,10 @@ ppuViewerDialog_t::ppuViewerDialog_t(QWidget *parent)
 	maskUnusedCbox->setChecked( PPUView_maskUnusedGraphics );
 	invertMaskCbox->setChecked( PPUView_invertTheMask );
 
-	connect( maskUnusedCbox   , SIGNAL(stateChanged(int)), this, SLOT(maskUnusedGraphicsChanged(int)));
-	connect( invertMaskCbox   , SIGNAL(stateChanged(int)), this, SLOT(invertMaskChanged(int)));
-	connect( sprite8x16Cbox[0], SIGNAL(stateChanged(int)), this, SLOT(sprite8x16Changed0(int)));
-	connect( sprite8x16Cbox[1], SIGNAL(stateChanged(int)), this, SLOT(sprite8x16Changed1(int)));
+	connect( maskUnusedCbox   , SIGNAL(toggled(bool)), this, SLOT(maskUnusedGraphicsChanged(bool)));
+	connect( invertMaskCbox   , SIGNAL(toggled(bool)), this, SLOT(invertMaskChanged(bool)));
+	connect( sprite8x16Cbox[0], SIGNAL(toggled(bool)), this, SLOT(sprite8x16Changed0(bool)));
+	connect( sprite8x16Cbox[1], SIGNAL(toggled(bool)), this, SLOT(sprite8x16Changed1(bool)));
 
 	hbox           = new QHBoxLayout();
 	refreshSlider  = new QSlider( Qt::Horizontal );
@@ -344,10 +345,17 @@ ppuViewerDialog_t::ppuViewerDialog_t(QWidget *parent)
 
 	connect( refreshSlider, SIGNAL(valueChanged(int)), this, SLOT(refreshSliderChanged(int)));
 
-	cycleCount  = 0;
 	PPUViewSkip = 100;
 	
 	FCEUD_UpdatePPUView( -1, 1 );
+	for (int i=0; i<2; i++)
+	{
+		patternView[i]->refresh();
+	}
+	for (int i=0; i<8; i++)
+	{
+		tilePalView[i]->refresh();
+	}
 
 	//-----------------------------------------------------------------------
 	// Menu 
@@ -451,7 +459,14 @@ ppuViewerDialog_t::ppuViewerDialog_t(QWidget *parent)
 
 	updateTimer->start( 33 ); // 30hz
 
-	restoreGeometry(settings.value("ppuViewer/geometry").toByteArray());
+	WindowLayoutManager *layoutMgr = WindowLayoutManager::instance();
+
+	layoutMgr->registerWindow( this, "PPUViewer" );
+
+	if ( !layoutMgr->restorePendingLayout( this ) )
+	{
+		restoreGeometry(settings.value("ppuViewer/geometry").toByteArray());
+	}
 
 	connect( this, SIGNAL(rejected(void)), this, SLOT(deleteLater(void)));
 }
@@ -461,11 +476,23 @@ ppuViewerDialog_t::~ppuViewerDialog_t(void)
 {
 	QSettings settings;
 
+	WindowLayoutManager::instance()->unregisterWindow( this );
+
 	updateTimer->stop();
 	ppuViewWindow = NULL;
 
 	//printf("PPU Viewer Window Deleted\n");
 	settings.setValue("ppuViewer/geometry", saveGeometry());
+}
+//----------------------------------------------------
+bool ppuViewerDialog_t::event(QEvent *event)
+{
+	if (event->type() == QEvent::UpdateRequest)
+	{
+		FCEU_PROFILE_FUNC("PPU Viewer flush");
+		return QDialog::event(event);
+	}
+	return QDialog::event(event);
 }
 //----------------------------------------------------
 void ppuViewerDialog_t::closeEvent(QCloseEvent *event)
@@ -489,15 +516,16 @@ void ppuViewerDialog_t::closeWindow(void)
 //----------------------------------------------------
 void ppuViewerDialog_t::periodicUpdate(void)
 {
-	cycleCount = (cycleCount + 1) % 4;
-
-	if ( redrawWindow || (cycleCount == 0) )
+	FCEU_PROFILE_FUNC("PPU Viewer update");
+	for (int i=0; i<2; i++)
 	{
-		this->update();
-		redrawWindow = false;
+		patternView[i]->updateCycleCounter();
+		patternView[i]->refresh();
 	}
-	patternView[0]->updateCycleCounter();
-	patternView[1]->updateCycleCounter();
+	for (int i=0; i<8; i++)
+	{
+		tilePalView[i]->refresh();
+	}
 
 	if ( scanLineEdit->value() != PPUViewScanline )
 	{
@@ -512,30 +540,30 @@ void ppuViewerDialog_t::scanLineChanged(int value)
 	g_config->setOption("SDL.PPU_ViewScanLine", PPUViewScanline);
 }
 //----------------------------------------------------
-void ppuViewerDialog_t::invertMaskChanged(int state)
+void ppuViewerDialog_t::invertMaskChanged(bool state)
 {
-	PPUView_invertTheMask = (state == Qt::Unchecked) ? 0 : 1;
+	PPUView_invertTheMask = (!state) ? 0 : 1;
 
 	g_config->setOption("SDL.PPU_InvertMask", PPUView_invertTheMask);
 }
 //----------------------------------------------------
-void ppuViewerDialog_t::maskUnusedGraphicsChanged(int state)
+void ppuViewerDialog_t::maskUnusedGraphicsChanged(bool state)
 {
-	PPUView_maskUnusedGraphics = (state == Qt::Unchecked) ? 0 : 1;
+	PPUView_maskUnusedGraphics = (!state) ? 0 : 1;
 
 	g_config->setOption("SDL.PPU_MaskUnused", PPUView_maskUnusedGraphics);
 }
 //----------------------------------------------------
-void ppuViewerDialog_t::sprite8x16Changed0(int state)
+void ppuViewerDialog_t::sprite8x16Changed0(bool state)
 {
-	PPUView_sprite16Mode[0] = (state == Qt::Unchecked) ? 0 : 1;
+	PPUView_sprite16Mode[0] = (!state) ? 0 : 1;
 
 	g_config->setOption("SDL.PPU_View1_8x16", PPUView_sprite16Mode[0]);
 }
 //----------------------------------------------------
-void ppuViewerDialog_t::sprite8x16Changed1(int state)
+void ppuViewerDialog_t::sprite8x16Changed1(bool state)
 {
-	PPUView_sprite16Mode[1] = (state == Qt::Unchecked) ? 0 : 1;
+	PPUView_sprite16Mode[1] = (!state) ? 0 : 1;
 
 	g_config->setOption("SDL.PPU_View2_8x16", PPUView_sprite16Mode[1]);
 }
@@ -594,6 +622,7 @@ ppuPatternView_t::ppuPatternView_t( int patternIndexID, QWidget *parent)
 	}
 
 	g_config->getOption("SDL.PPU_TileFocusPolicy", &hover2Focus );
+	setAttribute( Qt::WA_OpaquePaintEvent );
 }
 //----------------------------------------------------
 void ppuPatternView_t::setPattern( ppuPatternTable_t *p )
@@ -943,7 +972,7 @@ void ppuPatternView_t::contextMenuEvent(QContextMenuEvent *event)
 	char stmp[64];
 
 	act = new QAction(tr("Open Tile &Editor"), &menu);
-	act->setShortcut( QKeySequence(tr("E")));
+	act->setShortcut( QKeySequence(QStringLiteral("E")));
 	connect( act, SIGNAL(triggered(void)), this, SLOT(openTileEditor(void)) );
 	menu.addAction( act );
 
@@ -952,7 +981,7 @@ void ppuPatternView_t::contextMenuEvent(QContextMenuEvent *event)
 		snprintf( stmp, sizeof(stmp), "Exit Tile &View: %X%X", selTile.y(), selTile.x() );
 		
 		act = new QAction(tr(stmp), &menu);
-		act->setShortcut( QKeySequence(tr("Z")));
+		act->setShortcut( QKeySequence(QStringLiteral("Z")));
 		connect( act, SIGNAL(triggered(void)), this, SLOT(exitTileMode(void)) );
 		menu.addAction( act );
 	}
@@ -961,7 +990,7 @@ void ppuPatternView_t::contextMenuEvent(QContextMenuEvent *event)
 		snprintf( stmp, sizeof(stmp), "&View Tile: %X%X", selTile.y(), selTile.x() );
 		
 		act = new QAction(tr(stmp), &menu);
-		act->setShortcut( QKeySequence(tr("Z")));
+		act->setShortcut( QKeySequence(QStringLiteral("Z")));
 		connect( act, SIGNAL(triggered(void)), this, SLOT(showTileMode(void)) );
 		menu.addAction( act );
 	}
@@ -969,12 +998,12 @@ void ppuPatternView_t::contextMenuEvent(QContextMenuEvent *event)
 	act = new QAction(tr("Draw Tile &Grid Lines"), &menu);
 	act->setCheckable(true);
 	act->setChecked(drawTileGrid);
-	act->setShortcut( QKeySequence(tr("G")));
+	act->setShortcut( QKeySequence(QStringLiteral("G")));
 	connect( act, SIGNAL(triggered(void)), this, SLOT(toggleTileGridLines(void)) );
 	menu.addAction( act );
 
 	act = new QAction(tr("Next &Palette"), &menu);
-	act->setShortcut( QKeySequence(tr("P")));
+	act->setShortcut( QKeySequence(QStringLiteral("P")));
 	connect( act, SIGNAL(triggered(void)), this, SLOT(cycleNextPalette(void)) );
 	menu.addAction( act );
 
@@ -1105,216 +1134,123 @@ void ppuPatternView_t::updateCycleCounter(void)
 	cycleCount = (cycleCount + 1) % 30;
 }
 //----------------------------------------------------
-void ppuPatternView_t::paintEvent(QPaintEvent *event)
+void ppuPatternView_t::refresh(void)
 {
-	int i,j,x,y,w,h,xx,yy,ii,jj,rr;
-	QPainter painter(this);
-	QPen pen;
-	char showSelector;
+	const bool sprite16 = PPUView_sprite16Mode[patternIndex] != 0;
+	const bool validTile = selTile.x() >= 0 && selTile.x() < 16 &&
+	                       selTile.y() >= 0 && selTile.y() < 16;
+	const bool selector = mode == 0 && cycleCount < 20 && validTile;
+	const QPoint visibleTile = (mode == 1 || selector) ? selTile : QPoint(-1, -1);
+	QImage next( mode == 1 ? 8 : 128, mode == 1 ? 8 : 128, QImage::Format_RGB32 );
 
-	viewWidth  = event->rect().width();
-	viewHeight = event->rect().height();
-
-	pen = painter.pen();
-
-	//printf("PPU PatternView %ix%i \n", viewWidth, viewHeight );
-
-	pen.setWidth( 1 );
-	pen.setColor( gridColor );
-	painter.setPen( pen );
-
-	w = viewWidth / 128;
-  	h = viewHeight / 128;
-
-	pattern->w = w;
-	pattern->h = h;
-
-	xx = 0; yy = 0;
-
-	showSelector = (cycleCount < 20) && (selTile.x() >= 0) && (selTile.y() >= 0);
-
-	if ( mode == 1 )
+	if (mode == 1)
 	{
-		w = viewWidth / 8;
-		h = viewHeight / 8;
-	
-		if ( w < h )
+		if (validTile)
 		{
-		   h = w;
+			for (int y=0; y<8; y++)
+			{
+				QRgb *line = reinterpret_cast<QRgb*>(next.scanLine(y));
+				for (int x=0; x<8; x++)
+					line[x] = pattern->tile[selTile.y()][selTile.x()].pixel[y][x].color.rgb();
+			}
 		}
 		else
 		{
-		   w = h;
-		}
-		
-		ii = selTile.x();
-		jj = selTile.y();
-		
-		// Draw Tile Pixels as rectangles
-		for (x=0; x < 8; x++)
-		{
-			yy = 0;
-
-			for (y=0; y < 8; y++)
-			{
-				painter.fillRect( xx, yy, w, h, pattern->tile[jj][ii].pixel[y][x].color );
-				yy += h;
-			}
-			xx += w;
-		}
-
-		if ( drawTileGrid )
-		{
-			// Draw Tile Pixel grid lines
-			xx = 0; y = 8*h;
-			
-			for (x=0; x<9; x++)
-			{
-			           painter.drawLine( xx, 0 , xx, y ); xx += w;
-			}
-			yy = 0; x = 8*w;
-			
-			for (y=0; y<9; y++)
-			{
-			           painter.drawLine( 0, yy , x, yy ); yy += h;
-			}
-		}
-	}
-	else if ( PPUView_sprite16Mode[ patternIndex ] )
-	{
-		for (i=0; i<16; i++) //Columns
-		{
-			for (j=0; j<16; j++) //Rows
-			{
-				rr = (j%2);
-				jj =  j;
-
-				if ( rr )
-				{
-					jj--;
-				}
-
-				ii = (i*2)+rr;
-
-				if ( ii >= 16 )
-				{
-					ii = ii % 16;
-					jj++;
-				}
-
-				xx = (i*8)*w;
-				yy = (j*8)*h;
-
-				pattern->tile[jj][ii].x = xx;
-				pattern->tile[jj][ii].y = yy;
-
-				for (x=0; x < 8; x++)
-				{
-					yy = (j*8)*h;
-
-					for (y=0; y < 8; y++)
-					{
-						painter.fillRect( xx, yy, w, h, pattern->tile[jj][ii].pixel[y][x].color );
-						yy += h;
-					}
-					xx += w;
-				}
-			}
-		}
-
-		if ( drawTileGrid )
-		{
-			xx = 0; y = 128*h;
-
-			for (i=0; i<16; i++) //Columns
-			{
-				painter.drawLine( xx, 0 , xx, y ); xx += (8*w);
-			}
-
-			yy = 0; x = 128*w;
-
-			for (j=0; j<16; j++) //Rows
-			{
-				painter.drawLine( 0, yy , x, yy ); yy += (8*h);
-			}
-		}
-
-		if ( showSelector )
-		{
-			xx = pattern->tile[ selTile.y() ][ selTile.x() ].x;
-			yy = pattern->tile[ selTile.y() ][ selTile.x() ].y;
-
-			pen.setWidth( 3 );
-			pen.setColor( QColor(  0,  0,  0) );
-			painter.setPen( pen );
-
-			painter.drawRect( xx, yy, w*8, h*8 );
-
-			pen.setWidth( 1 );
-			pen.setColor( selTileColor );
-			painter.setPen( pen );
-
-			painter.drawRect( xx, yy, w*8, h*8 );
+			next.fill( Qt::black );
 		}
 	}
 	else
 	{
-		for (i=0; i<16; i++) //Columns
+		for (int row=0; row<16; row++)
 		{
-			for (j=0; j<16; j++) //Rows
+			for (int col=0; col<16; col++)
 			{
-				xx = (i*8)*w;
-				yy = (j*8)*h;
-
-				pattern->tile[j][i].x = xx;
-				pattern->tile[j][i].y = yy;
-
-				for (x=0; x < 8; x++)
+				const int tileX = sprite16 ? (col * 2 + row % 2) % 16 : col;
+				const int tileY = sprite16 ? (row / 2 * 2 + col / 8) : row;
+				for (int y=0; y<8; y++)
 				{
-					yy = (j*8)*h;
-
-					for (y=0; y < 8; y++)
-					{
-						painter.fillRect( xx, yy, w, h, pattern->tile[j][i].pixel[y][x].color );
-						yy += h;
-					}
-					xx += w;
+					QRgb *line = reinterpret_cast<QRgb*>(next.scanLine(row * 8 + y)) + col * 8;
+					for (int x=0; x<8; x++)
+						line[x] = pattern->tile[tileY][tileX].pixel[y][x].color.rgb();
 				}
 			}
 		}
+	}
+	if (drawn && next == image && drawnMode == mode && drawnSprite16 == sprite16 &&
+	    drawnGrid == drawTileGrid && drawnSelector == selector && drawnTile == visibleTile &&
+	    drawnGridColor == gridColor.rgba() && drawnSelColor == selTileColor.rgba())
+		return;
 
-		if ( drawTileGrid )
+	image.swap(next);
+	drawn = true;
+	drawnMode = mode;
+	drawnSprite16 = sprite16;
+	drawnGrid = drawTileGrid;
+	drawnSelector = selector;
+	drawnTile = visibleTile;
+	drawnGridColor = gridColor.rgba();
+	drawnSelColor = selTileColor.rgba();
+	update();
+}
+//----------------------------------------------------
+void ppuPatternView_t::paintEvent(QPaintEvent *event)
+{
+	FCEU_PROFILE_FUNC("PPU Viewer pattern paint");
+	QPainter painter(this);
+	QPen pen;
+	(void)event;
+	viewWidth = width();
+	viewHeight = height();
+	painter.fillRect( rect(), palette().window() );
+	pen.setWidth( 1 );
+	pen.setColor( QColor::fromRgba(drawnGridColor) );
+	painter.setPen( pen );
+
+	int w = viewWidth / 128;
+	int h = viewHeight / 128;
+	pattern->w = w;
+	pattern->h = h;
+
+	if ( drawnMode == 1 )
+	{
+		w = viewWidth / 8;
+		h = viewHeight / 8;
+		if ( w < h )
+			h = w;
+		else
+			w = h;
+		painter.drawImage( QRect(0, 0, 8*w, 8*h), image );
+		if ( drawnGrid )
 		{
-			xx = 0; y = 128*h;
-
-			for (i=0; i<16; i++) //Columns
-			{
-				painter.drawLine( xx, 0 , xx, y ); xx += (8*w);
-			}
-
-			yy = 0; x = 128*w;
-
-			for (j=0; j<16; j++) //Rows
-			{
-				painter.drawLine( 0, yy , x, yy ); yy += (8*h);
-			}
+			for (int i=0; i<9; i++)
+				painter.drawLine( i*w, 0, i*w, 8*h );
+			for (int i=0; i<9; i++)
+				painter.drawLine( 0, i*h, 8*w, i*h );
 		}
-
-		if ( showSelector )
+	}
+	else
+	{
+		painter.drawImage( QRect(0, 0, 128*w, 128*h), image );
+		if ( drawnGrid )
 		{
-			xx = pattern->tile[ selTile.y() ][ selTile.x() ].x;
-			yy = pattern->tile[ selTile.y() ][ selTile.x() ].y;
-
+			for (int i=0; i<16; i++)
+				painter.drawLine( i*8*w, 0, i*8*w, 128*h );
+			for (int i=0; i<16; i++)
+				painter.drawLine( 0, i*8*h, 128*w, i*8*h );
+		}
+		if ( drawnSelector )
+		{
+			const int col = drawnSprite16 ? drawnTile.x()/2 + (drawnTile.y()%2)*8 : drawnTile.x();
+			const int row = drawnSprite16 ? (drawnTile.y()/2)*2 + drawnTile.x()%2 : drawnTile.y();
+			const int xx = col * 8 * w;
+			const int yy = row * 8 * h;
 			pen.setWidth( 3 );
 			pen.setColor( QColor(  0,  0,  0) );
 			painter.setPen( pen );
-
 			painter.drawRect( xx, yy, w*8, h*8 );
-
 			pen.setWidth( 1 );
-			pen.setColor( selTileColor );
+			pen.setColor( QColor::fromRgba(drawnSelColor) );
 			painter.setPen( pen );
-
 			painter.drawRect( xx, yy, w*8, h*8 );
 		}
 	}
@@ -1688,7 +1624,6 @@ void FCEUD_UpdatePPUView(int scanline, int refreshchr)
 
 		drawSpriteTable();
 	}
-	redrawWindow = true;
 }
 //----------------------------------------------------
 //-- Tile Palette View
@@ -1706,6 +1641,9 @@ tilePaletteView_t::tilePaletteView_t(QWidget *parent)
 	boxHeight = viewHeight;
 	palIdx = 0;
 	selBox = 0;
+	palValue.fill( -1 );
+	palColor.fill( qRgb(0, 0, 0) );
+	setAttribute( Qt::WA_OpaquePaintEvent );
 }
 //----------------------------------------------------
 tilePaletteView_t::~tilePaletteView_t(void)
@@ -1770,12 +1708,12 @@ void tilePaletteView_t::contextMenuEvent(QContextMenuEvent *event)
 	act = new QAction(tr("Change Color"), &menu);
 	//act->setCheckable(true);
 	//act->setChecked(drawTileGrid);
-	//act->setShortcut( QKeySequence(tr("G")));
+	//act->setShortcut( QKeySequence(QStringLiteral("G")));
 	connect( act, SIGNAL(triggered(void)), this, SLOT(openColorPicker(void)) );
 	menu.addAction( act );
 
 	act = new QAction(tr("Export ACT"), &menu);
-	//act->setShortcut( QKeySequence(tr("G")));
+	//act->setShortcut( QKeySequence(QStringLiteral("G")));
 	connect( act, SIGNAL(triggered(void)), this, SLOT(exportPaletteFileDialog(void)) );
 	menu.addAction( act );
 
@@ -1789,13 +1727,13 @@ void tilePaletteView_t::contextMenuEvent(QContextMenuEvent *event)
 
 		snprintf( stmp, sizeof(stmp), "Hex #%02X%02X%02X", palo[i].r, palo[i].g, palo[i].b );
 		act = new QAction(tr(stmp), &menu);
-		//act->setShortcut( QKeySequence(tr("G")));
+		//act->setShortcut( QKeySequence(QStringLiteral("G")));
 		connect( act, SIGNAL(triggered(void)), this, SLOT(copyColor2ClipBoardHex(void)) );
 		subMenu->addAction( act );
 
 		snprintf( stmp, sizeof(stmp), "rgb(%3i,%3i,%3i)", palo[i].r, palo[i].g, palo[i].b );
 		act = new QAction(tr(stmp), &menu);
-		//act->setShortcut( QKeySequence(tr("G")));
+		//act->setShortcut( QKeySequence(QStringLiteral("G")));
 		connect( act, SIGNAL(triggered(void)), this, SLOT(copyColor2ClipBoardRGB(void)) );
 		subMenu->addAction( act );
 	}
@@ -1861,7 +1799,7 @@ void tilePaletteView_t::exportPaletteFileDialog(void)
 	dialog.setViewMode(QFileDialog::List);
 	dialog.setFilter( QDir::AllEntries | QDir::AllDirs | QDir::Hidden );
 	dialog.setLabelText( QFileDialog::Accept, tr("Export") );
-	dialog.setDefaultSuffix( tr(".act") );
+	dialog.setDefaultSuffix( QStringLiteral(".act") );
 
 	home = ::getenv("HOME");
 
@@ -1910,22 +1848,49 @@ void tilePaletteView_t::resizeEvent(QResizeEvent *event)
 {
 	viewWidth  = event->size().width();
 	viewHeight = event->size().height();
+	boxWidth = viewWidth / 4;
+	boxHeight = viewHeight;
+}
+//----------------------------------------------------
+void tilePaletteView_t::refresh(void)
+{
+	std::array<int, 4> values;
+	std::array<QRgb, 4> colors;
+	for (int x=0; x<4; x++)
+	{
+		values[x] = -1;
+		colors[x] = qRgb(0, 0, 0);
+		if (palo != NULL)
+		{
+			const int p = palcache[(palIdx << 2) | x];
+			values[x] = p;
+			colors[x] = qRgb(palo[p].r, palo[p].g, palo[p].b);
+		}
+	}
+	if (drawn && values == palValue && colors == palColor)
+		return;
+	palValue = values;
+	palColor = colors;
+	drawn = true;
+	update();
 }
 //----------------------------------------------------
 void tilePaletteView_t::paintEvent(QPaintEvent *event)
 {
-	int x,w,h,xx,yy,p,p2,i,j;
+	FCEU_PROFILE_FUNC("PPU Viewer palette paint");
+	int x,w,h,xx,yy,p,i,j;
 	QPainter painter(this);
 	QColor color( 0, 0, 0);
 	QColor  white(255,255,255), black(0,0,0);
 	//QPen pen;
 	//char showSelector;
-	char c[4];
+	char c[4]={0};
 
 	//pen = painter.pen();
 
-	viewWidth  = event->rect().width();
-	viewHeight = event->rect().height();
+	(void)event;
+	viewWidth  = width();
+	viewHeight = height();
 
 	w = viewWidth  / 4;
   	h = viewHeight;
@@ -1945,18 +1910,15 @@ void tilePaletteView_t::paintEvent(QPaintEvent *event)
 	i = w / 4;
 	j = h / 4;
 
-	p2 = palIdx << 2;
+	painter.fillRect( rect(), palette().window() );
 	yy = 0;
 	xx = 0;
 	for (x=0; x < 4; x++)
 	{
-		if ( palo != NULL )
+		p = palValue[x];
+		color = QColor(palColor[x]);
+		if ( p >= 0 )
 		{
-			p = palcache[p2 | x];
-			color.setBlue( palo[p].b );
-			color.setGreen( palo[p].g );
-			color.setRed( palo[p].r );
-
 			c[0] = conv2hex( (p & 0xF0) >> 4 );
 			c[1] = conv2hex(  p & 0x0F);
 			c[2] =  0;
@@ -1998,7 +1960,7 @@ void tilePaletteView_t::paintEvent(QPaintEvent *event)
 //----------------------------------------------------
 //----------------------------------------------------
 ppuTileEditor_t::ppuTileEditor_t(int patternIndex, QWidget *parent)
-	: QDialog( parent, Qt::Window )
+	: QDialog( fceuToolWindowParent(parent), Qt::Window )
 {
 	QVBoxLayout *mainLayout;
 	QHBoxLayout *hbox;
@@ -2493,14 +2455,14 @@ void ppuTileView_t::contextMenuEvent(QContextMenuEvent *event)
 //      snprintf( stmp, sizeof(stmp), "Exit Tile View: %X%X", selTile.y(), selTile.x() );
 //
 //      act = new QAction(tr(stmp), &menu);
-//      act->setShortcut( QKeySequence(tr("Z")));
+//      act->setShortcut( QKeySequence(QStringLiteral("Z")));
 //	   connect( act, SIGNAL(triggered(void)), this, SLOT(exitTileMode(void)) );
 //      menu.addAction( act );
 //
 //      act = new QAction(tr("Draw Tile Grid Lines"), &menu);
 //      act->setCheckable(true);
 //      act->setChecked(drawTileGrid);
-//      act->setShortcut( QKeySequence(tr("G")));
+//      act->setShortcut( QKeySequence(QStringLiteral("G")));
 //	   connect( act, SIGNAL(triggered(void)), this, SLOT(toggleTileGridLines(void)) );
 //      menu.addAction( act );
 //   }
@@ -2509,18 +2471,18 @@ void ppuTileView_t::contextMenuEvent(QContextMenuEvent *event)
 //      snprintf( stmp, sizeof(stmp), "View Tile: %X%X", selTile.y(), selTile.x() );
 //
 //      act = new QAction(tr(stmp), &menu);
-//      act->setShortcut( QKeySequence(tr("Z")));
+//      act->setShortcut( QKeySequence(QStringLiteral("Z")));
 //	   connect( act, SIGNAL(triggered(void)), this, SLOT(showTileMode(void)) );
 //      menu.addAction( act );
 //   }
 //
 //	act = new QAction(tr("Open Tile Editor"), &menu);
-//   act->setShortcut( QKeySequence(tr("O")));
+//   act->setShortcut( QKeySequence(QStringLiteral("O")));
 //	connect( act, SIGNAL(triggered(void)), this, SLOT(openTileEditor(void)) );
 //   menu.addAction( act );
 //
 //   act = new QAction(tr("Next Palette"), &menu);
-//   act->setShortcut( QKeySequence(tr("P")));
+//   act->setShortcut( QKeySequence(QStringLiteral("P")));
 //	connect( act, SIGNAL(triggered(void)), this, SLOT(cycleNextPalette(void)) );
 //   menu.addAction( act );
 //
@@ -2831,7 +2793,7 @@ void ppuTileEditColorPicker_t::paintEvent(QPaintEvent *event)
 //----------------------------------------------------
 //----------------------------------------------------
 spriteViewerDialog_t::spriteViewerDialog_t(QWidget *parent)
-	: QDialog(parent, Qt::Window)
+	: QDialog(fceuToolWindowParent(parent), Qt::Window)
 {
 	QSettings    settings;
 	QMenuBar    *menuBar;
@@ -3125,7 +3087,14 @@ spriteViewerDialog_t::spriteViewerDialog_t(QWidget *parent)
 
 	resize( minimumSizeHint() );
 
-	restoreGeometry(settings.value("spriteViewer/geometry").toByteArray());
+	WindowLayoutManager *layoutMgr = WindowLayoutManager::instance();
+
+	layoutMgr->registerWindow( this, "SpriteViewer" );
+
+	if ( !layoutMgr->restorePendingLayout( this ) )
+	{
+		restoreGeometry(settings.value("spriteViewer/geometry").toByteArray());
+	}
 
 	connect( this, SIGNAL(rejected(void)), this, SLOT(deleteLater(void)));
 
@@ -3135,11 +3104,23 @@ spriteViewerDialog_t::spriteViewerDialog_t(QWidget *parent)
 //----------------------------------------------------
 spriteViewerDialog_t::~spriteViewerDialog_t(void)
 {
+	WindowLayoutManager::instance()->unregisterWindow( this );
+
 	if ( this == spriteViewWindow )
 	{
 		spriteViewWindow = NULL;
 	}
 	g_config->setOption("SDL.OAM_ShowPosHex", showPosHex->isChecked() );
+}
+//----------------------------------------------------
+bool spriteViewerDialog_t::event(QEvent *event)
+{
+	if (event->type() == QEvent::UpdateRequest)
+	{
+		FCEU_PROFILE_FUNC("Sprite Viewer flush");
+		return QDialog::event(event);
+	}
+	return QDialog::event(event);
 }
 //----------------------------------------------------
 void spriteViewerDialog_t::closeEvent(QCloseEvent *event)
@@ -3183,8 +3164,18 @@ void spriteViewerDialog_t::scanLineChanged(int value)
 	g_config->setOption("SDL.PPU_ViewScanLine", PPUViewScanline);
 }
 //----------------------------------------------------
+// setText resets the line edit and schedules a repaint even when the text is unchanged
+static void setTextIfChanged( QLineEdit *edit, const QString &text )
+{
+	if ( edit->text() != text )
+	{
+		edit->setText( text );
+	}
+}
+//----------------------------------------------------
 void spriteViewerDialog_t::periodicUpdate(void)
 {
+	FCEU_PROFILE_FUNC("Sprite Viewer update");
 	int idx;
 	char stmp[32];
 
@@ -3193,16 +3184,16 @@ void spriteViewerDialog_t::periodicUpdate(void)
 	idx = oamView->getSpriteIndex();
 
 	snprintf( stmp, sizeof(stmp), "$%02X", idx );
-	spriteIndexBox->setText( tr(stmp) );
+	setTextIfChanged( spriteIndexBox, tr(stmp) );
 
 	snprintf( stmp, sizeof(stmp), "$%02X", oamPattern.sprite[idx].tNum );
-	tileIndexBox->setText( tr(stmp) );
+	setTextIfChanged( tileIndexBox, tr(stmp) );
 
 	snprintf( stmp, sizeof(stmp), "$%04X", oamPattern.sprite[idx].chrAddr );
-	tileAddrBox->setText( tr(stmp) );
+	setTextIfChanged( tileAddrBox, tr(stmp) );
 
 	snprintf( stmp, sizeof(stmp), "$%04X", 0x3F00 + (oamPattern.sprite[idx].pal*4) );
-	palAddrBox->setText( tr(stmp) );
+	setTextIfChanged( palAddrBox, tr(stmp) );
 
 	if ( showPosHex->isChecked() )
 	{
@@ -3212,7 +3203,7 @@ void spriteViewerDialog_t::periodicUpdate(void)
 	{
 		snprintf( stmp, sizeof(stmp), "%3i, %3i", oamPattern.sprite[idx].x, oamPattern.sprite[idx].y );
 	}
-	posBox->setText( tr(stmp) );
+	setTextIfChanged( posBox, tr(stmp) );
 
 	if ( scanLineEdit->value() != PPUViewScanline )
 	{
@@ -3224,14 +3215,14 @@ void spriteViewerDialog_t::periodicUpdate(void)
 	bgPrioBox->setChecked( oamPattern.sprite[idx].pri  );
 
 	tileView->setIndex(idx);
-	tileView->setIndex(idx);
 	palView->setIndex(idx);
 	preView->setIndex(idx);
 
-	oamView->update();
-	tileView->update();
-	palView->update();
-	preView->update();
+	// Each view repaints only when what it shows has changed
+	oamView->refresh();
+	tileView->refresh();
+	palView->refresh();
+	preView->refresh();
 }
 //----------------------------------------------------
 //-- OAM Pattern Viewer
@@ -3260,6 +3251,8 @@ oamPatternView_t::oamPatternView_t( QWidget *parent )
 
 	g_config->getOption("SDL.OAM_TileShowGrid", &showGrid);
 	g_config->getOption("SDL.OAM_TileFocusPolicy", &hover2Focus );
+
+	setAttribute( Qt::WA_OpaquePaintEvent );
 }
 //----------------------------------------------------
 oamPatternView_t::~oamPatternView_t(void)
@@ -3455,24 +3448,70 @@ void oamPatternView_t::contextMenuEvent(QContextMenuEvent *event)
 	//char stmp[64];
 
 	act = new QAction(tr("Open PPU CHR &Viewer"), &menu);
-	//act->setShortcut( QKeySequence(tr("E")));
+	//act->setShortcut( QKeySequence(QStringLiteral("E")));
 	connect( act, SIGNAL(triggered(void)), this, SLOT(openTilePpuViewer(void)) );
 	menu.addAction( act );
 
 	menu.exec(event->globalPos());
 }
 //----------------------------------------------------
+// Copy one 8x8 sprite tile into an RGB32 image so a view can draw it with a single scaled blit.
+static void blitOamTile( QImage &image, int dx, int dy, const oamSpriteData_t &spr, int tile )
+{
+	for (int y=0; y<8; y++)
+	{
+		QRgb *line = reinterpret_cast<QRgb*>( image.scanLine(dy + y) ) + dx;
+
+		for (int x=0; x<8; x++)
+		{
+			line[x] = spr.tile[tile].pixel[y][x].color.rgb();
+		}
+	}
+}
+//----------------------------------------------------
+void oamPatternView_t::refresh(void)
+{
+	if ( image.size() != QSize(64, 128) )
+	{
+		image = QImage( 64, 128, QImage::Format_RGB32 );
+		drawn = false;
+	}
+	QImage next( image.size(), image.format() );
+
+	for (int i=0; i<64; i++)
+	{
+		for (int j=0; j<2; j++)
+		{
+			blitOamTile( next, (i % 8) * 8, (i / 8) * 16 + (j*8), oamPattern.sprite[i], j );
+		}
+	}
+	if ( drawn && (next == image) && (drawnIdx == spriteIdx) && (drawnGrid == showGrid) &&
+	     (drawnGridColor == gridColor.rgba()) && (drawnSelColor == selTileColor.rgba()) )
+	{
+		return;
+	}
+	image.swap( next );
+	drawn = true;
+	drawnIdx = spriteIdx;
+	drawnGrid = showGrid;
+	drawnGridColor = gridColor.rgba();
+	drawnSelColor = selTileColor.rgba();
+	update();
+}
+//----------------------------------------------------
 void oamPatternView_t::paintEvent(QPaintEvent *event)
 {
-	int i,j,x,y,w,h,xx,yy,ii,jj;
+	FCEU_PROFILE_FUNC("Sprite Viewer OAM paint");
+	int x,y,w,h,xx,yy;
 	QPainter painter(this);
 	QPen pen;
 	//char showSelector;
 
+	(void)event;
 	pen = painter.pen();
 
-	viewWidth  = event->rect().width();
-	viewHeight = event->rect().height();
+	viewWidth  = width();
+	viewHeight = height();
 
 	w = viewWidth  / 64;
   	h = viewHeight / 128;
@@ -3489,28 +3528,9 @@ void oamPatternView_t::paintEvent(QPaintEvent *event)
 	oamPattern.w = w;
 	oamPattern.h = h;
 
-	for (i=0; i<64; i++)
-	{
-		ii = (i % 8) * (w*8);
-		jj = (i / 8) * (h*16);
-
-		for (j=0; j<2; j++)
-		{
-			xx = ii;
-
-			for (x=0; x<8; x++)
-			{
-				yy = jj + (j*h*8);
-
-				for (y=0; y < 8; y++)
-				{
-					painter.fillRect( xx, yy, w, h, oamPattern.sprite[i].tile[j].pixel[y][x].color );
-					yy += h;
-				}
-				xx += w;
-			}
-		}
-	}
+	// Opaque widget: paint the margins that the image does not cover
+	painter.fillRect( rect(), palette().window() );
+	painter.drawImage( QRect(0, 0, 64*w, 128*h), image );
 
 	if ( showGrid )
 	{
@@ -3570,6 +3590,8 @@ oamTileView_t::oamTileView_t(QWidget *parent)
 	setMinimumHeight( viewHeight );
 
 	spriteIdx = 0;
+
+	setAttribute( Qt::WA_OpaquePaintEvent );
 }
 //----------------------------------------------------
 oamTileView_t::~oamTileView_t(void)
@@ -3608,17 +3630,35 @@ void oamTileView_t::resizeEvent(QResizeEvent *event)
 	viewHeight = event->size().height();
 }
 //----------------------------------------------------
+void oamTileView_t::refresh(void)
+{
+	QImage next( 8, 16, QImage::Format_RGB32 );
+
+	for (int j=0; j<2; j++)
+	{
+		blitOamTile( next, 0, j*8, oamPattern.sprite[ spriteIdx ], j );
+	}
+	if ( next == image )
+	{
+		return;
+	}
+	image.swap( next );
+	update();
+}
+//----------------------------------------------------
 void oamTileView_t::paintEvent(QPaintEvent *event)
 {
-	int j,x,y,w,h,xx,yy;
+	FCEU_PROFILE_FUNC("Sprite Viewer tile paint");
+	int w,h;
 	QPainter painter(this);
 	//QPen pen;
 	//char showSelector;
 
+	(void)event;
 	//pen = painter.pen();
 
-	viewWidth  = event->rect().width();
-	viewHeight = event->rect().height();
+	viewWidth  = width();
+	viewHeight = height();
 
 	w = viewWidth  / 8;
   	h = viewHeight / 16;
@@ -3632,21 +3672,9 @@ void oamTileView_t::paintEvent(QPaintEvent *event)
 		w = h;
 	}
 
-	yy = 0;
-
-	for (j=0; j<2; j++)
-	{
-		for (y=0; y<8; y++)
-		{
-			xx = 0;
-			for (x=0; x < 8; x++)
-			{
-				painter.fillRect( xx, yy, w, h, oamPattern.sprite[ spriteIdx ].tile[j].pixel[y][x].color );
-				xx += w;
-			}
-			yy += h;
-		}
-	}
+	// Opaque widget: paint the margins that the image does not cover
+	painter.fillRect( rect(), palette().window() );
+	painter.drawImage( QRect(0, 0, 8*w, 16*h), image );
 }
 //----------------------------------------------------
 //-- OAM Palette View
@@ -3661,6 +3689,10 @@ oamPaletteView_t::oamPaletteView_t(QWidget *parent)
 	setMinimumHeight( viewHeight );
 
 	palIdx = 0;
+	palValue.fill( -1 );
+	palColor.fill( qRgb(0, 0, 0) );
+
+	setAttribute( Qt::WA_OpaquePaintEvent );
 }
 //----------------------------------------------------
 oamPaletteView_t::~oamPaletteView_t(void)
@@ -3699,20 +3731,50 @@ void oamPaletteView_t::resizeEvent(QResizeEvent *event)
 	viewHeight = event->size().height();
 }
 //----------------------------------------------------
+void oamPaletteView_t::refresh(void)
+{
+	std::array<int, 4> values;
+	std::array<QRgb, 4> colors;
+
+	for (int x=0; x < 4; x++)
+	{
+		values[x] = -1;
+		colors[x] = qRgb(0, 0, 0);
+
+		if ( palo != NULL )
+		{
+			int p = palcache[(palIdx * 4) | x];
+
+			values[x] = p;
+			colors[x] = qRgb( palo[p].r, palo[p].g, palo[p].b );
+		}
+	}
+	if ( drawn && (values == palValue) && (colors == palColor) )
+	{
+		return;
+	}
+	palValue = values;
+	palColor = colors;
+	drawn = true;
+	update();
+}
+//----------------------------------------------------
 void oamPaletteView_t::paintEvent(QPaintEvent *event)
 {
-	int x,w,h,xx,yy,p,p2,i,j;
+	FCEU_PROFILE_FUNC("Sprite Viewer palette paint");
+	int x,w,h,xx,yy,p,i,j;
 	QPainter painter(this);
 	QColor color( 0, 0, 0);
 	QColor  white(255,255,255), black(0,0,0);
 	//QPen pen;
 	//char showSelector;
-	char c[4];
+	char c[4]={0};
 
+	(void)event;
 	//pen = painter.pen();
 
-	viewWidth  = event->rect().width();
-	viewHeight = event->rect().height();
+	viewWidth  = width();
+	viewHeight = height();
 
 	w = viewWidth  / 4;
   	h = viewHeight;
@@ -3729,18 +3791,18 @@ void oamPaletteView_t::paintEvent(QPaintEvent *event)
 	i = w / 4;
 	j = h / 4;
 
-	p2 = palIdx * 4;
+	// Opaque widget: paint the margins that the swatches do not cover
+	painter.fillRect( rect(), palette().window() );
+
 	yy = 0;
 	xx = 0;
 	for (x=0; x < 4; x++)
 	{
-		if ( palo != NULL )
-		{
-			p = palcache[p2 | x];
-			color.setBlue( palo[p].b );
-			color.setGreen( palo[p].g );
-			color.setRed( palo[p].r );
+		p = palValue[x];
+		color = QColor( palColor[x] );
 
+		if ( p >= 0 )
+		{
 			c[0] = conv2hex( (p & 0xF0) >> 4 );
 			c[1] = conv2hex(  p & 0x0F);
 			c[2] =  0;
@@ -3779,8 +3841,11 @@ oamPreview_t::oamPreview_t(QWidget *parent)
 	cx = cy = 0;
 
 	boxColor.setRgb( 128, 128, 128 );
+	drawnBoxColor = boxColor.rgba();
 
 	fceuLoadConfigColor("SDL.OAM_LocatorColor", &boxColor  );
+
+	setAttribute( Qt::WA_OpaquePaintEvent );
 }
 //----------------------------------------------------
 oamPreview_t::~oamPreview_t(void)
@@ -3831,24 +3896,79 @@ void oamPreview_t::resizeEvent(QResizeEvent *event)
 	viewHeight = event->size().height();
 }
 //----------------------------------------------------
+void oamPreview_t::refresh(void)
+{
+	int i,j,nt;
+	QColor bgColor(0, 0, 0);
+	struct oamSpriteData_t *spr;
+	QRect box;
+
+	if ( palo != NULL )
+	{
+		int p = palcache[0];
+
+		bgColor.setRed( palo[p].r );
+		bgColor.setGreen( palo[p].g );
+		bgColor.setBlue( palo[p].b );
+	}
+	// Sprites can extend past the 256x240 screen, so the margins stay transparent.
+	QImage next( 264, 256, QImage::Format_ARGB32_Premultiplied );
+	next.fill( Qt::transparent );
+	{
+		QPainter imagePainter( &next );
+		imagePainter.fillRect( 0, 0, 256, 240, bgColor );
+	}
+
+	nt = ( oamPattern.mode8x16 ) ? 2 : 1;
+
+	for (i=63; i>=0; i--)
+	{
+		spr = &oamPattern.sprite[i];
+
+		//printf("Sprite: (%i,%i) -> (%02X,%02X) \n", spr->x, spr->y, spr->x, spr->y );
+
+		// Check if sprite is off screen
+		if ( spr->y >= 0xEF )
+		{
+			continue;
+		}
+
+		for (j=0; j<nt; j++)
+		{
+			blitOamTile( next, spr->x, spr->y + (j*8), *spr, j );
+		}
+		if ( i == selSprite )
+		{
+			box = QRect( spr->x, spr->y, 8, nt*8 );
+		}
+	}
+	if ( (next == image) && (box == drawnBox) && (boxColor.rgba() == drawnBoxColor) )
+	{
+		return;
+	}
+	image.swap( next );
+	drawnBox = box;
+	drawnBoxColor = boxColor.rgba();
+	update();
+}
+//----------------------------------------------------
 void oamPreview_t::paintEvent(QPaintEvent *event)
 {
-	int w,h,i,j,x,y,xx,yy,nt;
+	FCEU_PROFILE_FUNC("Sprite Viewer preview paint");
+	int w,h;
 	QPainter painter(this);
-	QColor bgColor(0, 0, 0);
 	QPen pen;
-	char spriteRendered[64];
-	struct oamSpriteData_t *spr;
 
+	(void)event;
 	pen = painter.pen();
 
-	viewWidth  = event->rect().width();
-	viewHeight = event->rect().height();
+	viewWidth  = width();
+	viewHeight = height();
 
 	//printf("Draw: %i,%i\n", viewWidth, viewHeight );
 
 	w = viewWidth  / 256;
-  	h = viewHeight / 240;
+	h = viewHeight / 240;
 
 	if ( w < h )
 	{
@@ -3862,62 +3982,18 @@ void oamPreview_t::paintEvent(QPaintEvent *event)
 	cx = (viewWidth  - (256*w)) / 2;
 	cy = (viewHeight - (240*h)) / 2;
 
-	if ( palo != NULL )
+	// Opaque widget: paint the margins, which show through the image's transparent border
+	painter.fillRect( rect(), palette().window() );
+	painter.drawImage( QRect(cx, cy, 264*w, 256*h), image );
+
+	if ( !drawnBox.isNull() )
 	{
-		int p = palcache[0];
-
-		bgColor.setRed( palo[p].r );
-		bgColor.setGreen( palo[p].g );
-		bgColor.setBlue( palo[p].b );
-	}
-	painter.fillRect( cx, cy, w*256, h*240, bgColor );
-
-	nt = ( oamPattern.mode8x16 ) ? 2 : 1;
-
-	for (i=63; i>=0; i--)
-	{
-		spr = &oamPattern.sprite[i];
-
-		spriteRendered[i] = 0;
-		//printf("Sprite: (%i,%i) -> (%02X,%02X) \n", spr->x, spr->y, spr->x, spr->y );
-
-		// Check if sprite is off screen
-		if ( spr->y >= 0xEF )
-		{
-			continue;
-		}
-
-		yy = (spr->y * h) + cy;
-
-		for (j=0; j<nt; j++)
-		{
-			for (y=0; y<8; y++)
-			{
-				xx = (spr->x * w) + cx;
-
-				for (x=0; x < 8; x++)
-				{
-					painter.fillRect( xx, yy, w, h, spr->tile[j].pixel[y][x].color );
-					xx += w;
-				}
-				yy += h;
-			}
-		}
-		spriteRendered[i] = 1;
-	}
-
-	if ( spriteRendered[ selSprite ] )
-	{
-		spr = &oamPattern.sprite[selSprite];
-
 		pen.setWidth( 1 );
-		pen.setColor( boxColor );
+		pen.setColor( QColor::fromRgba( drawnBoxColor ) );
 		painter.setPen( pen );
 
-		yy = (spr->y * h) + cy;
-		xx = (spr->x * w) + cx;
-
-		painter.drawRect( xx, yy, w*8, h*nt*8 );
+		painter.drawRect( (drawnBox.x() * w) + cx, (drawnBox.y() * h) + cy,
+		                  drawnBox.width() * w, drawnBox.height() * h );
 	}
 }
 //----------------------------------------------------

@@ -18,7 +18,7 @@
 #include <QPainter>
 #include <QTreeView>
 #include <QTreeWidget>
-#include <QPropertyAnimation>
+#include <QStackedWidget>
 
 #include "Qt/main.h"
 #include "Qt/input.h"
@@ -29,8 +29,8 @@ public:
 	GamePadConfigButton_t(int i);
 
 protected:
-	void keyPressEvent(QKeyEvent *event);
-	void keyReleaseEvent(QKeyEvent *event);
+	void keyPressEvent(QKeyEvent *event) override;
+	void keyReleaseEvent(QKeyEvent *event) override;
 
 	int idx;
 };
@@ -44,8 +44,8 @@ public:
 
 	void setKeyNameLbl( QLineEdit *lbl );
 protected:
-	void keyPressEvent(QKeyEvent *event);
-	void keyReleaseEvent(QKeyEvent *event);
+	void keyPressEvent(QKeyEvent *event) override;
+	void keyReleaseEvent(QKeyEvent *event) override;
 
 	int idx;
 	QLineEdit *keySeqLbl;
@@ -63,7 +63,7 @@ public:
 
 	int  getSelHotKey(void){ return hotKeyIdx; };
 protected:
-	void closeEvent(QCloseEvent *bar);
+	void closeEvent(QCloseEvent *bar) override;
 
 	QTreeWidget *tree;
 	QPushButton *okButton;
@@ -88,7 +88,7 @@ public:
 	~GamePadFuncConfigDialog(void);
 
 protected:
-	void closeEvent(QCloseEvent *bar);
+	void closeEvent(QCloseEvent *bar) override;
 
 	void changeButton(int x);
 
@@ -129,12 +129,12 @@ public:
 	void setPort(int port);
 
 protected:
-	void paintEvent(QPaintEvent *event);
-	void resizeEvent(QResizeEvent *event);
-	void keyPressEvent(QKeyEvent *event);
-	void keyReleaseEvent(QKeyEvent *event);
-	void mouseMoveEvent(QMouseEvent *event);
-	void mousePressEvent(QMouseEvent *event);
+	void paintEvent(QPaintEvent *event) override;
+	void resizeEvent(QResizeEvent *event) override;
+	void keyPressEvent(QKeyEvent *event) override;
+	void keyReleaseEvent(QKeyEvent *event) override;
+	void mouseMoveEvent(QMouseEvent *event) override;
+	void mousePressEvent(QMouseEvent *event) override;
 	//void contextMenuEvent(QContextMenuEvent *event);
 
 	void setFontPixelSize(int px);
@@ -162,7 +162,7 @@ public:
 	~GamePadConfDialog_t(void);
 
 protected:
-	void resizeEvent(QResizeEvent *event);
+	void resizeEvent(QResizeEvent *event) override;
 
 	QWidget *mainWidget;
 	QTimer *inputTimer;
@@ -172,7 +172,7 @@ protected:
 	QComboBox *profSel;
 	QCheckBox *efs_chkbox;
 	QGroupBox *advOptLayout;
-	QPropertyAnimation *advOptWidthAnimation;
+	QStackedWidget *confStack;
 	QLabel *guidLbl;
 	QLabel *mapMsg;
 	QLabel *keyName[GAMEPAD_NUM_BUTTONS];
@@ -180,6 +180,8 @@ protected:
 	GamePadConfigButton_t *button[GAMEPAD_NUM_BUTTONS];
 	GamePadView_t *gpView;
 	QTabBar *confTabBar;
+	QPushButton *clearAllBtn;
+	QPushButton *changeSeqBtn;
 
 	QPushButton *newKeyBindBtn;
 	QPushButton *editKeyBindBtn;
@@ -193,12 +195,13 @@ protected:
 						 //    0 - we can start new change process
 						 // 1-10 - changing in progress
 						 //   -1 - changing is aborted
+	bool keyBindColumnsInitialized;
 
 	void changeButton(int port, int button);
 	void clearButton(int port, int button);
-	void keyPressEvent(QKeyEvent *event);
-	void keyReleaseEvent(QKeyEvent *event);
-	void closeEvent(QCloseEvent *bar);
+	void keyPressEvent(QKeyEvent *event) override;
+	void keyReleaseEvent(QKeyEvent *event) override;
+	void closeEvent(QCloseEvent *bar) override;
 
 	void refreshKeyBindTree( bool reset = false );
 
@@ -235,8 +238,8 @@ private slots:
 	void clearButton9(void);
 	void clearAllCallback(void);
 	void btnConfigChanged(int index);
-	void ena4score(int state);
-	void oppDirEna(int state);
+	void ena4score(bool state);
+	void oppDirEna(bool state);
 	void portSelect(int index);
 	void deviceSelect(int index);
 	void newProfileCallback(void);
@@ -248,9 +251,6 @@ private slots:
 	void newKeyBindingCallback(void);
 	void editKeyBindingCallback(void);
 	void delKeyBindingCallback(void);
-	void advBindingViewChanged(bool state);
-	void advOptResizeDone(void);
-	void advOptWidthChange(const QVariant &value);
 	void saveAll(void);
 };
 

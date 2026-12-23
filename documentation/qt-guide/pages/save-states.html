@@ -1,0 +1,25 @@
+<p>A save state captures the complete state of the emulated console so that you can return to it later.
+FCEUX keeps ten numbered slots, 0 to 9, for each game.</p>
+
+<h2 id="slots">Using slots</h2>
+<ul>
+	<li><strong>Select a slot:</strong> press <kbd>0</kbd> to <kbd>9</kbd>, or use <strong>File &gt; Change State Slot</strong>.</li>
+	<li><strong>Quick save</strong> (<kbd>I</kbd>) and <strong>Quick load</strong> (<kbd>P</kbd>) use the selected slot.</li>
+	<li><strong>Direct slot access:</strong> <kbd>Shift+F1</kbd> to <kbd>Shift+F9</kbd> and <kbd>Shift+F10</kbd> (slot 0)
+	save to a slot, and <kbd>F1</kbd> to <kbd>F10</kbd> load from it.</li>
+	<li><strong>Save or load a file:</strong> <strong>File &gt; Save State As</strong> and
+	<strong>File &gt; Load State From</strong> use a file you choose.</li>
+</ul>
+<p>State files are stored in the <code>fcs</code> folder of the <a href="configuration.html">storage directory</a>
+unless you have configured another location.</p>
+
+<h2 id="state-recorder">State Recorder</h2>
+<p>The State Recorder takes snapshots automatically while a game runs. Configure it in
+<strong>Options &gt; State Recorder Config</strong>: automatic start, snapshot interval, history length and
+compression. The <strong>State Recorder Timeline</strong> widget under
+<strong>Tools &gt; Dockable Widgets</strong> shows the recorded snapshots. The hotkeys
+<em>Load Previous Recorded State</em> and <em>Load Next Recorded State</em> step through them; see
+<a href="hotkeys.html">Hotkeys</a>.</p>
+
+<h2 id="state-slot-viewer">State Slot Viewer</h2>
+<p>The <strong>State Slot Viewer</strong> dockable widget shows the slots of the current game.</p>

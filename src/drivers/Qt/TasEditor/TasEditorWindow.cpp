@@ -168,7 +168,7 @@ void applyMovieInputConfig(void)
 }
 //----------------------------------------------------------------------------
 TasEditorWindow::TasEditorWindow(QWidget *parent)
-	: QDialog( parent, Qt::Window ), bookmarks(this), branches(this)
+	: QDialog( fceuToolWindowParent(parent), Qt::Window ), bookmarks(this), branches(this)
 {
 	QSettings  settings;
 	QVBoxLayout *mainLayout;
@@ -241,51 +241,52 @@ TasEditorWindow::~TasEditorWindow(void)
 
 	printf("Destroy Tas Editor Window\n");
 
-	FCEU_WRAPPER_LOCK();
-	//if (!askToSaveProject()) return false;
-
-	// destroy window
-	taseditorConfig.save();
-	//taseditorWindow.exit();
-	//disableGeneralKeyboardInput();
-	// release memory
-	//editor.free();
-	//pianoRoll.free();
-	markersManager.free();
-	greenzone.free();
-	bookmarks.free();
-	branches.free();
-	//popupDisplay.free();
-	history.free();
-	playback.stopSeeking();
-	selection.free();
-
-	// switch off TAS Editor mode
-	movieMode = MOVIEMODE_INACTIVE;
-	FCEU_DispMessage("TAS Editor disengaged", 0);
-	FCEUMOV_CreateCleanMovie();
-
-	if ( tasWin == this )
 	{
-		tasWin = NULL;
+		FCEU_WRAPPER_SCOPED_LOCK();
+		//if (!askToSaveProject()) return false;
+
+		// destroy window
+		taseditorConfig.save();
+		//taseditorWindow.exit();
+		//disableGeneralKeyboardInput();
+		// release memory
+		//editor.free();
+		//pianoRoll.free();
+		markersManager.free();
+		greenzone.free();
+		bookmarks.free();
+		branches.free();
+		//popupDisplay.free();
+		history.free();
+		playback.stopSeeking();
+		selection.free();
+
+		// switch off TAS Editor mode
+		movieMode = MOVIEMODE_INACTIVE;
+		FCEU_DispMessage("TAS Editor disengaged", 0);
+		FCEUMOV_CreateCleanMovie();
+
+		if ( tasWin == this )
+		{
+			tasWin = NULL;
+		}
+
+		::project         = NULL;
+		::taseditorConfig = NULL;
+		::taseditor_lua   = NULL;
+		::markersManager  = NULL;
+		::selection       = NULL;
+		::greenzone       = NULL;
+		::bookmarks       = NULL;
+		::playback        = NULL;
+		::recorder        = NULL;
+		::history         = NULL;
+		::branches        = NULL;
+		::splicer         = NULL;
+
+		clearProjectList();
+
 	}
-
-	::project         = NULL;
-	::taseditorConfig = NULL;
-	::taseditor_lua   = NULL;
-	::markersManager  = NULL;
-	::selection       = NULL;
-	::greenzone       = NULL;
-	::bookmarks       = NULL;
-	::playback        = NULL;
-	::recorder        = NULL;
-	::history         = NULL;
-	::branches        = NULL;
-	::splicer         = NULL;
-
-	clearProjectList();
-
-	FCEU_WRAPPER_UNLOCK();
 
 	// Save Horizontal Panel State
 	settings.setValue("tasEditor/hPanelState", mainHBox->saveState());
@@ -1115,10 +1116,10 @@ void TasEditorWindow::buildSideControlPanel(void)
 	recSuperImposeCbox = new QCheckBox( tr("Superimpose") );
 	recUsePatternCbox  = new QCheckBox( tr("Use Pattern") );
 	recAllBtn          = new QRadioButton( tr("All") );
-	rec1PBtn           = new QRadioButton( tr("1P") );
-	rec2PBtn           = new QRadioButton( tr("2P") );
-	rec3PBtn           = new QRadioButton( tr("3P") );
-	rec4PBtn           = new QRadioButton( tr("4P") );
+	rec1PBtn           = new QRadioButton( QStringLiteral("1P") );
+	rec2PBtn           = new QRadioButton( QStringLiteral("2P") );
+	rec3PBtn           = new QRadioButton( QStringLiteral("3P") );
+	rec4PBtn           = new QRadioButton( QStringLiteral("4P") );
 
 	selectionLbl = new QLabel( tr("Empty") );
 	clipboardLbl = new QLabel( tr("Empty") );
@@ -1238,13 +1239,17 @@ void TasEditorWindow::buildSideControlPanel(void)
 	controlPanelContainerWidget->setLayout( ctlPanelMainVbox );
 
 	recRecordingCbox->setChecked( !movie_readonly );
-	connect( recRecordingCbox, SIGNAL(stateChanged(int)), this, SLOT(recordingChanged(int)) );
+	connect( recRecordingCbox, SIGNAL(toggled(bool)), this, SLOT(recordingChanged(bool)) );
 
 	recUsePatternCbox->setChecked( taseditorConfig.recordingUsePattern );
-	connect( recUsePatternCbox, SIGNAL(stateChanged(int)), this, SLOT(usePatternChanged(int)) );
+	connect( recUsePatternCbox, SIGNAL(toggled(bool)), this, SLOT(usePatternChanged(bool)) );
 
 	recSuperImposeCbox->setTristate(true);
-	connect( recSuperImposeCbox, SIGNAL(stateChanged(int)), this, SLOT(superImposedChanged(int)) );
+#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
+	connect(recSuperImposeCbox, &QCheckBox::checkStateChanged, this, &TasEditorWindow::superImposedChanged);
+#else
+	connect(recSuperImposeCbox, &QCheckBox::stateChanged, this, &TasEditorWindow::superImposedChanged);
+#endif
 
 	connect( recAllBtn, &QRadioButton::clicked, [ this ] { recordInputChanged( MULTITRACK_RECORDING_ALL ); } );
 	connect( rec1PBtn , &QRadioButton::clicked, [ this ] { recordInputChanged( MULTITRACK_RECORDING_1P  ); } );
@@ -1518,7 +1523,7 @@ int TasEditorWindow::initModules(void)
 //----------------------------------------------------------------------------
 void TasEditorWindow::frameUpdate(void)
 {
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 #if SDL_VERSION_ATLEAST(2, 0, 18)
 	tasEditorTimeStamp = SDL_GetTicks64();
@@ -1562,34 +1567,33 @@ void TasEditorWindow::frameUpdate(void)
 		buildRecentProjectMenu();
 		recentProjectMenuReset = false;
 	}
-
-	FCEU_WRAPPER_UNLOCK();
 }
 //----------------------------------------------------------------------------
 bool TasEditorWindow::loadProject(const char* fullname)
 {
 	bool success = false;
 
-	FCEU_WRAPPER_LOCK();
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
 
-	// try to load project
-	if (project.load(fullname))
-	{
-		// loaded successfully
-		applyMovieInputConfig();
-		// add new file to Recent menu
-		addRecentProject( fullname );
-		updateCaption();
-		update();
-		success = true;
+		// try to load project
+		if (project.load(fullname))
+		{
+			// loaded successfully
+			applyMovieInputConfig();
+			// add new file to Recent menu
+			addRecentProject( fullname );
+			updateCaption();
+			update();
+			success = true;
+		}
+		else
+		{
+			// failed to load
+			updateCaption();
+			update();
+		}
 	}
-	else
-	{
-		// failed to load
-		updateCaption();
-		update();
-	}
-	FCEU_WRAPPER_UNLOCK();
 
 	return success;
 }
@@ -1597,26 +1601,27 @@ bool TasEditorWindow::saveProject(bool save_compact)
 {
 	bool ret = true;
 
-	FCEU_WRAPPER_LOCK();
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
 
-	if (project.getProjectFile().empty())
-	{
-		ret = saveProjectAs(save_compact);
-	}
-	else
-	{
-		if (save_compact)
+		if (project.getProjectFile().empty())
 		{
-			project.save(0, taseditorConfig.saveCompact_SaveInBinary, taseditorConfig.saveCompact_SaveMarkers, taseditorConfig.saveCompact_SaveBookmarks, taseditorConfig.saveCompact_GreenzoneSavingMode, taseditorConfig.saveCompact_SaveHistory, taseditorConfig.saveCompact_SavePianoRoll, taseditorConfig.saveCompact_SaveSelection);
+			ret = saveProjectAs(save_compact);
 		}
 		else
 		{
-			project.save(0, taseditorConfig.projectSavingOptions_SaveInBinary, taseditorConfig.projectSavingOptions_SaveMarkers, taseditorConfig.projectSavingOptions_SaveBookmarks, taseditorConfig.projectSavingOptions_GreenzoneSavingMode, taseditorConfig.projectSavingOptions_SaveHistory, taseditorConfig.projectSavingOptions_SavePianoRoll, taseditorConfig.projectSavingOptions_SaveSelection);
+			if (save_compact)
+			{
+				project.save(0, taseditorConfig.saveCompact_SaveInBinary, taseditorConfig.saveCompact_SaveMarkers, taseditorConfig.saveCompact_SaveBookmarks, taseditorConfig.saveCompact_GreenzoneSavingMode, taseditorConfig.saveCompact_SaveHistory, taseditorConfig.saveCompact_SavePianoRoll, taseditorConfig.saveCompact_SaveSelection);
+			}
+			else
+			{
+				project.save(0, taseditorConfig.projectSavingOptions_SaveInBinary, taseditorConfig.projectSavingOptions_SaveMarkers, taseditorConfig.projectSavingOptions_SaveBookmarks, taseditorConfig.projectSavingOptions_GreenzoneSavingMode, taseditorConfig.projectSavingOptions_SaveHistory, taseditorConfig.projectSavingOptions_SavePianoRoll, taseditorConfig.projectSavingOptions_SaveSelection);
+			}
+			updateCaption();
 		}
-		updateCaption();
-	}
 
-	FCEU_WRAPPER_UNLOCK();
+	}
 
 	return ret;
 }
@@ -1661,7 +1666,7 @@ bool TasEditorWindow::saveProjectAs(bool save_compact)
 
 		dialog.setDirectory( d.absolutePath() );
 	}
-	dialog.setDefaultSuffix( tr(".fm3") );
+	dialog.setDefaultSuffix( QStringLiteral(".fm3") );
 
 	g_config->getOption ("SDL.TasProjectFilePath", &lastPath);
 	if ( lastPath.size() > 0 )
@@ -1808,7 +1813,7 @@ void TasEditorWindow::openProject(void)
 
 		dialog.setDirectory( d.absolutePath() );
 	}
-	dialog.setDefaultSuffix( tr(".fm3") );
+	dialog.setDefaultSuffix( QStringLiteral(".fm3") );
 
 	g_config->getOption ("SDL.TasProjectFilePath", &lastPath);
 	if ( lastPath.size() > 0 )
@@ -1974,7 +1979,7 @@ void TasEditorWindow::createNewProject(void)
 	params.copyCurrentMarkers = copyMarkers->isChecked();
 	params.authorName = authorEdit->text().toStdWString();
 
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	if ( QDialog::Accepted == ret )
 	{
@@ -2016,7 +2021,6 @@ void TasEditorWindow::createNewProject(void)
 		updateCaption();
 		update();
 	}
-	FCEU_WRAPPER_UNLOCK();
 }
 //----------------------------------------------------------------------------
 void TasEditorWindow::importMovieFile( const char *path )
@@ -2091,7 +2095,7 @@ void TasEditorWindow::importMovieFile(void)
 
 		dialog.setDirectory( d.absolutePath() );
 	}
-	dialog.setDefaultSuffix( tr(".fm2") );
+	dialog.setDefaultSuffix( QStringLiteral(".fm2") );
 
 	g_config->getOption ("SDL.TasProjectFilePath", &lastPath);
 	if ( lastPath.size() > 0 )
@@ -2211,7 +2215,7 @@ void TasEditorWindow::exportMovieFile(void)
 
 		dialog.setDirectory( d.absolutePath() );
 	}
-	dialog.setDefaultSuffix( tr(".fm2") );
+	dialog.setDefaultSuffix( QStringLiteral(".fm2") );
 
 	g_config->getOption ("SDL.TasProjectFilePath", &lastPath);
 	if ( lastPath.size() > 0 )
@@ -2479,7 +2483,7 @@ bool TasEditorWindow::saveCompactGetFilename( QString &outputFilePath )
 
 		dialog.setDirectory( d.absolutePath() );
 	}
-	dialog.setDefaultSuffix( tr(".fm3") );
+	dialog.setDefaultSuffix( QStringLiteral(".fm3") );
 
 	g_config->getOption ("SDL.TasProjectFilePath", &lastPath);
 	if ( lastPath.size() > 0 )
@@ -2572,7 +2576,7 @@ void TasEditorWindow::saveProjectCompactCb(void)
 {
 	int ret;
 	QDialog dialog(this);
-	FCEU_CRITICAL_SECTION(emuLock);
+	FCEU_WRAPPER_SCOPED_LOCK();
 	QGroupBox *fileContentsBox, *greenZoneSaveBox;
 	QVBoxLayout *mainLayout, *vbox1, *vbox;
 	QHBoxLayout *hbox;
@@ -2712,10 +2716,10 @@ void TasEditorWindow::setCurrentPattern(int idx)
 	taseditorConfig.currentPattern = idx;
 }
 //----------------------------------------------------------------------------
-void TasEditorWindow::recordingChanged(int newState)
+void TasEditorWindow::recordingChanged(bool newState)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
-	int oldState = !movie_readonly ? Qt::Checked : Qt::Unchecked;
+	FCEU_WRAPPER_SCOPED_LOCK();
+	bool oldState = !movie_readonly;
 
 	if ( newState != oldState )
 	{
@@ -2725,21 +2729,21 @@ void TasEditorWindow::recordingChanged(int newState)
 //----------------------------------------------------------------------------
 void TasEditorWindow::editUndoCB(void)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	history.undo();
 }
 //----------------------------------------------------------------------------
 void TasEditorWindow::editRedoCB(void)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	history.redo();
 }
 //----------------------------------------------------------------------------
 void TasEditorWindow::editUndoSelCB(void)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	int dragMode = pianoRoll->getDragMode();
 
@@ -2752,7 +2756,7 @@ void TasEditorWindow::editUndoSelCB(void)
 //----------------------------------------------------------------------------
 void TasEditorWindow::editRedoSelCB(void)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	int dragMode = pianoRoll->getDragMode();
 
@@ -2765,7 +2769,7 @@ void TasEditorWindow::editRedoSelCB(void)
 //----------------------------------------------------------------------------
 void TasEditorWindow::editDeselectAll(void)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	int dragMode = pianoRoll->getDragMode();
 
@@ -2777,7 +2781,7 @@ void TasEditorWindow::editDeselectAll(void)
 //----------------------------------------------------------------------------
 void TasEditorWindow::editSelectAll(void)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	int dragMode = pianoRoll->getDragMode();
 
@@ -2789,7 +2793,7 @@ void TasEditorWindow::editSelectAll(void)
 //----------------------------------------------------------------------------
 void TasEditorWindow::editSelBtwMkrs(void)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	int dragMode = pianoRoll->getDragMode();
 
@@ -2801,7 +2805,7 @@ void TasEditorWindow::editSelBtwMkrs(void)
 //----------------------------------------------------------------------------
 void TasEditorWindow::editReselectClipboard(void)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	int dragMode = pianoRoll->getDragMode();
 
@@ -2814,75 +2818,75 @@ void TasEditorWindow::editReselectClipboard(void)
 //----------------------------------------------------------------------------
 void TasEditorWindow::editCutCB(void)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	splicer.cutSelectedInputToClipboard();
 }
 //----------------------------------------------------------------------------
 void TasEditorWindow::editCopyCB(void)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	splicer.copySelectedInputToClipboard();
 }
 //----------------------------------------------------------------------------
 void TasEditorWindow::editPasteCB(void)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	splicer.pasteInputFromClipboard();
 }
 //----------------------------------------------------------------------------
 void TasEditorWindow::editPasteInsertCB(void)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	splicer.pasteInsertInputFromClipboard();
 }
 //----------------------------------------------------------------------------
 void TasEditorWindow::editClearCB(void)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	splicer.clearSelectedFrames();
 }
 //----------------------------------------------------------------------------
 void TasEditorWindow::editDeleteCB(void)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	splicer.deleteSelectedFrames();
 }
 //----------------------------------------------------------------------------
 void TasEditorWindow::editCloneCB(void)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	splicer.cloneSelectedFrames();
 }
 //----------------------------------------------------------------------------
 void TasEditorWindow::editInsertCB(void)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	splicer.insertSelectedFrames();
 }
 //----------------------------------------------------------------------------
 void TasEditorWindow::editInsertNumFramesCB(void)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	splicer.insertNumberOfFrames();
 }
 //----------------------------------------------------------------------------
 void TasEditorWindow::editTruncateMovieCB(void)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	splicer.truncateMovie();
 }
 //----------------------------------------------------------------------------
-void TasEditorWindow::superImposedChanged(int state)
+void TasEditorWindow::superImposedChanged(TasCheckState state)
 {
 	if ( state == Qt::Checked )
 	{
@@ -2898,7 +2902,7 @@ void TasEditorWindow::superImposedChanged(int state)
 	}
 }
 //----------------------------------------------------------------------------
-void TasEditorWindow::usePatternChanged(int state)
+void TasEditorWindow::usePatternChanged(bool state)
 {
 	taseditorConfig.recordingUsePattern ^= 1;
 	recorder.patternOffset = 0;
@@ -3069,37 +3073,37 @@ void TasEditorWindow::updateToolTips(void)
 	}
 	else
 	{
-		upperMarkerLabel->setToolTip( tr("") );
-		lowerMarkerLabel->setToolTip( tr("") );
-		upperMarkerNote->setToolTip( tr("") );
-		lowerMarkerNote->setToolTip( tr("") );
+		upperMarkerLabel->setToolTip( QStringLiteral("") );
+		lowerMarkerLabel->setToolTip( QStringLiteral("") );
+		upperMarkerNote->setToolTip( QStringLiteral("") );
+		lowerMarkerNote->setToolTip( QStringLiteral("") );
 
-		recRecordingCbox->setToolTip( tr("") );
-		recSuperImposeCbox->setToolTip( tr("") );
-		recUsePatternCbox->setToolTip( tr("") );
-		recAllBtn->setToolTip( tr("") );
-		rec1PBtn->setToolTip( tr("") );
-		rec2PBtn->setToolTip( tr("") );
-		rec3PBtn->setToolTip( tr("") );
-		rec4PBtn->setToolTip( tr("") );
+		recRecordingCbox->setToolTip( QStringLiteral("") );
+		recSuperImposeCbox->setToolTip( QStringLiteral("") );
+		recUsePatternCbox->setToolTip( QStringLiteral("") );
+		recAllBtn->setToolTip( QStringLiteral("") );
+		rec1PBtn->setToolTip( QStringLiteral("") );
+		rec2PBtn->setToolTip( QStringLiteral("") );
+		rec3PBtn->setToolTip( QStringLiteral("") );
+		rec4PBtn->setToolTip( QStringLiteral("") );
 
-		rewindMkrBtn->setToolTip( tr("") );
-		rewindFrmBtn->setToolTip( tr("") );
-		playPauseBtn->setToolTip( tr("") );
-		   advFrmBtn->setToolTip( tr("") );
-		   advMkrBtn->setToolTip( tr("") );
+		rewindMkrBtn->setToolTip( QStringLiteral("") );
+		rewindFrmBtn->setToolTip( QStringLiteral("") );
+		playPauseBtn->setToolTip( QStringLiteral("") );
+		   advFrmBtn->setToolTip( QStringLiteral("") );
+		   advMkrBtn->setToolTip( QStringLiteral("") );
 
-		followCursorCbox->setToolTip( tr("") );
-		   turboSeekCbox->setToolTip( tr("") );
-		 autoRestoreCbox->setToolTip( tr("") );
+		followCursorCbox->setToolTip( QStringLiteral("") );
+		   turboSeekCbox->setToolTip( QStringLiteral("") );
+		 autoRestoreCbox->setToolTip( QStringLiteral("") );
 
-		 selectionLbl->setToolTip( tr("") );
-		 clipboardLbl->setToolTip( tr("") );
+		 selectionLbl->setToolTip( QStringLiteral("") );
+		 clipboardLbl->setToolTip( QStringLiteral("") );
 
-		 prevMkrBtn->setToolTip( tr("") );
-		 nextMkrBtn->setToolTip( tr("") );
-		 similarBtn->setToolTip( tr("") );
-		    moreBtn->setToolTip( tr("") );
+		 prevMkrBtn->setToolTip( QStringLiteral("") );
+		 nextMkrBtn->setToolTip( QStringLiteral("") );
+		 similarBtn->setToolTip( QStringLiteral("") );
+		    moreBtn->setToolTip( QStringLiteral("") );
 	}
 }
 //----------------------------------------------------------------------------
@@ -3153,35 +3157,35 @@ void TasEditorWindow::changeBranchesFontCB(void)
 //----------------------------------------------------------------------------
 void TasEditorWindow::playbackPauseCB(void)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 	playback.toggleEmulationPause();
 	pianoRoll->update();
 }
 //----------------------------------------------------------------------------
 void TasEditorWindow::playbackFrameRewind(void)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 	playback.handleRewindFrame();
 	pianoRoll->update();
 }
 //----------------------------------------------------------------------------
 void TasEditorWindow::playbackFrameForward(void)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 	playback.handleForwardFrame();
 	pianoRoll->update();
 }
 //----------------------------------------------------------------------------
 void TasEditorWindow::playbackFrameRewindFull(void)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 	playback.handleRewindFull();
 	pianoRoll->update();
 }
 //----------------------------------------------------------------------------
 void TasEditorWindow::playbackFrameForwardFull(void)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 	playback.handleForwardFull();
 	pianoRoll->update();
 }
@@ -3198,7 +3202,7 @@ void TasEditorWindow::playbackFollowCursorCb(bool val)
 // ----------------------------------------------------------------------------------------------
 void TasEditorWindow::playbackTurboSeekCb(bool val)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	taseditorConfig.turboSeek = val;
 
@@ -3216,7 +3220,7 @@ void TasEditorWindow::playbackAutoRestoreCb(bool val)
 // ----------------------------------------------------------------------------------------------
 void TasEditorWindow::scrollSelectionUpOne(void)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 	int dragMode = pianoRoll->getDragMode();
 
 	//printf("DragMode: %i\n", dragMode);
@@ -3235,7 +3239,7 @@ void TasEditorWindow::scrollSelectionUpOne(void)
 // ----------------------------------------------------------------------------------------------
 void TasEditorWindow::scrollSelectionDnOne(void)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 	int dragMode = pianoRoll->getDragMode();
 
 	//printf("DragMode: %i\n", dragMode);
@@ -3260,13 +3264,13 @@ void TasEditorWindow::histTreeItemActivated(QTreeWidgetItem *item, int col)
 	{
 		return;
 	}
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 	history.handleSingleClick(row);
 }
 // ----------------------------------------------------------------------------------------------
 void TasEditorWindow::tabViewChanged(int idx)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 	taseditorConfig.displayBranchesTree = (idx == 1);
 	bookmarks.redrawBookmarksSectionCaption();
 }
@@ -3275,7 +3279,7 @@ void TasEditorWindow::openProjectSaveOptions(void)
 {
 	int ret;
 	QDialog dialog(this);
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 	QGroupBox *settingsBox, *fileContentsBox, *greenZoneSaveBox;
 	QVBoxLayout *mainLayout, *vbox1, *vbox;
 	QHBoxLayout *hbox1, *hbox;
@@ -3428,7 +3432,7 @@ void TasEditorWindow::setGreenzoneCapacity(void)
 	int ret;
 	int newValue = taseditorConfig.greenzoneCapacity;
 	QInputDialog dialog(this);
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	dialog.setWindowTitle( tr("Greenzone Capacity") );
 	dialog.setInputMode( QInputDialog::IntInput );
@@ -3467,7 +3471,7 @@ void TasEditorWindow::setMaxUndoCapacity(void)
 	int ret;
 	int newValue = taseditorConfig.maxUndoLevels;
 	QInputDialog dialog(this);
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	dialog.setWindowTitle( tr("Max undo levels") );
 	dialog.setInputMode( QInputDialog::IntInput );
@@ -3765,7 +3769,7 @@ bool TasEditorWindow::handleInputColumnSet(int joy, int button)
 
 void TasEditorWindow::setMarkers(void)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	RowsSelection* current_selection = selection.getCopyOfCurrentRowsSelection();
 	if (current_selection->size())
@@ -3793,7 +3797,7 @@ void TasEditorWindow::setMarkers(void)
 }
 void TasEditorWindow::removeMarkers(void)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	RowsSelection* current_selection = selection.getCopyOfCurrentRowsSelection();
 	if (current_selection->size())
@@ -3820,7 +3824,7 @@ void TasEditorWindow::removeMarkers(void)
 //----------------------------------------------------------------------------
 void TasEditorWindow::ungreenzoneSelectedFrames(void)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	greenzone.ungreenzoneSelectedFrames();
 }
@@ -4041,6 +4045,9 @@ QPianoRoll::QPianoRoll(QWidget *parent)
 	}
 	//printf("WindowText: R:%i  G:%i  B:%i \n", c.red(), c.green(), c.blue() );
 
+	// The title bar keeps the system window color, so its text must use the system text color
+	headerTextColor = useDarkTheme ? c : QColor(0x00, 0x00, 0x00);
+
 	if ( useDarkTheme )
 	{
 		pal.setColor(QPalette::Base      , fg );
@@ -4088,7 +4095,7 @@ QPianoRoll::QPianoRoll(QWidget *parent)
 	scroll_x = scroll_y = 0;
 	memset( headerColors, 0, sizeof(headerColors) );
 
-	headerLightsColors[ 0] = QColor( 0x00, 0x00, 0x00 );
+	headerLightsColors[ 0] = headerTextColor;
 	headerLightsColors[ 1] = QColor( 0x13, 0x73, 0x00 );
 	headerLightsColors[ 2] = QColor( 0x00, 0x91, 0x00 );
 	headerLightsColors[ 3] = QColor( 0x00, 0xAF, 0x1D );
@@ -4317,7 +4324,7 @@ void QPianoRoll::calcFontData(void)
 	pxWidthBtnCol   =  3 * pxCharWidth;
 	pxWidthCtlCol   =  8 * pxWidthBtnCol;
 
-	rect = metrics.boundingRect( tr("000000000") );
+	rect = metrics.boundingRect( QStringLiteral("000000000") );
 
 	//printf("FrameWidth:  %i   %i\n", pxWidthFrameCol, rect.width() );
 	if ( pxWidthFrameCol < rect.width() )
@@ -4606,7 +4613,7 @@ void QPianoRoll::resizeEvent(QResizeEvent *event)
 //----------------------------------------------------------------------------
 void QPianoRoll::mouseDoubleClickEvent(QMouseEvent * event)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 	int col, line, row_index, column_index, kbModifiers, alt_pressed;
 	bool headerClicked, row_valid;
 	QPoint c = convPixToCursor( event->pos() );
@@ -4749,7 +4756,7 @@ void QPianoRoll::contextMenuEvent(QContextMenuEvent *event)
 	int mkr;
 	QAction *act;
 	QMenu menu(this);
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	mkr = markersManager->getMarkerAtFrame( rowUnderMouse );
 
@@ -4769,7 +4776,7 @@ void QPianoRoll::contextMenuEvent(QContextMenuEvent *event)
 
 	act = new QAction(tr("Deselect"), &menu);
 	menu.addAction(act);
-	//act->setShortcut(QKeySequence(tr("D")));
+	//act->setShortcut(QKeySequence(QStringLiteral("D")));
 	connect(act, SIGNAL(triggered(void)), tasWin, SLOT(editDeselectAll(void)));
 
 	act = new QAction(tr("Select between markers"), &menu);
@@ -4825,7 +4832,7 @@ void QPianoRoll::contextMenuEvent(QContextMenuEvent *event)
 //----------------------------------------------------------------------------
 void QPianoRoll::mousePressEvent(QMouseEvent * event)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 	int col, line, row_index, column_index, kbModifiers, alt_pressed;
 	bool row_valid, headerClicked;
 	QPoint c = convPixToCursor( event->pos() );
@@ -5012,7 +5019,7 @@ void QPianoRoll::mousePressEvent(QMouseEvent * event)
 //----------------------------------------------------------------------------
 void QPianoRoll::mouseReleaseEvent(QMouseEvent * event)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 	int col, line;
 	QPoint c = convPixToCursor( event->pos() );
 
@@ -5050,7 +5057,7 @@ void QPianoRoll::mouseReleaseEvent(QMouseEvent * event)
 //----------------------------------------------------------------------------
 void QPianoRoll::mouseMoveEvent(QMouseEvent * event)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 	int col, line;
 	QPoint c = convPixToCursor( event->pos() );
 
@@ -5081,7 +5088,7 @@ void QPianoRoll::mouseMoveEvent(QMouseEvent * event)
 //----------------------------------------------------------------------------
 void QPianoRoll::wheelEvent(QWheelEvent *event)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 	int ofs, kbModifiers, msButtons, zDelta = 0;
 
 	QPoint numPixels = event->pixelDelta();
@@ -5286,16 +5293,18 @@ void QPianoRoll::dropEvent(QDropEvent *event)
 
 		if ( fi.suffix().compare("fm3") == 0 )
 		{
-			FCEU_WRAPPER_LOCK();
-			tasWin->loadProject( fi.filePath().toLocal8Bit().constData() );
-			FCEU_WRAPPER_UNLOCK();
+			{
+				FCEU_WRAPPER_SCOPED_LOCK();
+				tasWin->loadProject( fi.filePath().toLocal8Bit().constData() );
+			}
 			event->accept();
 		}
 		else if ( fi.suffix().compare("fm2") == 0 )
 		{
-			FCEU_WRAPPER_LOCK();
-			tasWin->importMovieFile( fi.filePath().toLocal8Bit().constData() );
-			FCEU_WRAPPER_UNLOCK();
+			{
+				FCEU_WRAPPER_SCOPED_LOCK();
+				tasWin->importMovieFile( fi.filePath().toLocal8Bit().constData() );
+			}
 			event->accept();
 		}
 	}
@@ -6256,10 +6265,10 @@ void QPianoRoll::finishDrag(void)
 //----------------------------------------------------------------------------
 void QPianoRoll::paintEvent(QPaintEvent *event)
 {
-	FCEU_CRITICAL_SECTION( emuLock );
+	FCEU_WRAPPER_SCOPED_LOCK();
 	int x, y, row, nrow, lineNum;
 	QPainter painter(this);
-	QColor /*white(255,255,255),*/ black(0,0,0), blkColor, rowTextColor, hdrGridColor;
+	QColor /*white(255,255,255),*/ blkColor, rowTextColor, hdrGridColor;
 	static const char *buttonNames[] = { "A", "B", "S", "T", "U", "D", "L", "R", NULL };
 	char stmp[32];
 	char rowIsSel=0;
@@ -6343,7 +6352,7 @@ void QPianoRoll::paintEvent(QPaintEvent *event)
 	// Draw Title Bar
 	x = -pxLineXScroll; y = 0;
 	painter.fillRect( 0, 0, viewWidth, pxLineSpacing, windowColor );
-	painter.setPen( black );
+	painter.setPen( headerTextColor );
 
 	//font.setBold(true);
 	//painter.setFont(font);
@@ -6631,9 +6640,9 @@ void QPianoRoll::paintEvent(QPaintEvent *event)
 				}
 				else if ( hotChangeVal > 0 )
 				{
-					painter.drawText( x + pxCharWidth, y+pxLineTextOfs, tr("-") );
-					//painter.drawText( rect, Qt::AlignCenter, tr("-") );
-					//painter.drawText( rect, Qt::AlignHCenter | Qt::AlignBottom, tr("-") );
+					painter.drawText( x + pxCharWidth, y+pxLineTextOfs, QStringLiteral("-") );
+					//painter.drawText( rect, Qt::AlignCenter, QStringLiteral("-") );
+					//painter.drawText( rect, Qt::AlignHCenter | Qt::AlignBottom, QStringLiteral("-") );
 				}
 				x += pxWidthBtnCol;
 			}
@@ -7021,7 +7030,7 @@ int bookmarkPreviewPopup::currentIndex(void)
 //----------------------------------------------------------------------------
 void bookmarkPreviewPopup::imageIndexChanged(int newIndex)
 {
-	FCEU_CRITICAL_SECTION(emuLock);
+	FCEU_WRAPPER_SCOPED_LOCK();
 	//printf("newIndex:%i\n", newIndex );
 
 	if ( newIndex >= 0 )

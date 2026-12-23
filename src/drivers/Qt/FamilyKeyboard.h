@@ -143,7 +143,7 @@ public:
 	void updateBindingList(void);
 
 protected:
-	void closeEvent(QCloseEvent *event);
+	void closeEvent(QCloseEvent *event) override;
 
 	QMenuBar *buildMenuBar(void);
 
@@ -174,6 +174,7 @@ private slots:
 	void mappingSave(void);
 	void mappingSaveAs(void);
 	void toggleTreeView(bool);
+	void toggleAutoEnable(bool);
 	void SaveCurrentMapping(void);
 	void resetDefaultMapping(void);
 	void toggleFamilyKeyboardEnable(void);

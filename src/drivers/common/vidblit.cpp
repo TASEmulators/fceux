@@ -28,6 +28,7 @@
 #include "../../types.h"
 #include "../../palette.h"
 #include "../../utils/memory.h"
+#include "../../profiler.h"
 #include "nes_ntsc.h"
 #include "video.h"
 
@@ -44,6 +45,7 @@ uint8 burst_phase = 0;
 
 static uint32 CBM[3];
 static uint32 *palettetranslate=0;
+static uint32 deemphTranslate[8][256];	// palettetranslate with each emphasis value applied, for scale2x/3x
 static int backBpp, backshiftr[3], backshiftl[3];
 static int silt;
 static int Bpp;	// BYTES per pixel
@@ -54,6 +56,7 @@ static uint16 *specbuf=NULL;		// 8bpp -> 16bpp, pre hq2x/hq3x
 static uint32 *specbuf32bpp= NULL;	// Buffer to hold output of hq2x/hq3x when converting to 16bpp and 24bpp
 static uint8  *specbuf8bpp = NULL;	// For 2xscale, 3xscale.
 static uint8  *ntscblit    = NULL;	// For nes_ntsc
+static uint8 ntscInput[256 * 256];
 static uint32 *prescalebuf = NULL;	// Prescale pointresizes to 2x-4x to allow less blur with hardware acceleration.
 
 //////////////////////
@@ -348,6 +351,15 @@ void SetPaletteBlitToHigh(uint8 *src)
 
 		break;
 	}
+
+	for(int e=0;e<8;e++)
+	{
+		for(int x=0;x<256;x++)
+		{
+			// Reserved GUI colors below 0x40 must not inherit the game's emphasis.
+			deemphTranslate[e][x] = (e != 0 && x >= 0x40) ? palettetranslate[256+(x&0x3F)+e*64] : palettetranslate[x];
+		}
+	}
 }
 
 void Blit32to24(uint32 *src, uint8 *dest, int xr, int yr, int dpitch)
@@ -484,8 +496,8 @@ template<int SCALE> static u32 _ModernDeemphColorMap(const u8* src, const u8* sr
 	//find out which deemph bitplane value we're on
 	uint8 deemph = XDBuf[ofs];
 
-	//if it was a deemph'd value, grab it from the deemph palette
-	if(deemph != 0)
+	// Reserved GUI colors below 0x40 must not inherit the game's emphasis.
+	if(deemph != 0 && pixel >= 0x40)
 	{
 		color = palettetranslate[256+(pixel&0x3F)+(deemph*64)];
 	}
@@ -527,8 +539,65 @@ static ModernDeemphColorMapFuncPtr getModernDeemphColorMapFunc(int scale)
 	return ptr;
 }
 
+static uint8 FilterGamePixel(const uint8 *src)
+{
+	// Filter the original game pixel underneath reserved GUI colors to avoid colored fringes.
+	return *src < 0x40 ? XBackBuf[src - XBuf] : *src;
+}
+
+static void DrawFilteredGui(const uint8 *src, uint8 *dest, int xr, int yr, int pitch, bool ntsc)
+{
+	FCEU_PROFILE_FUNC("Video filter GUI overlay");
+	const int outputWidth = ntsc ? 2 * (301 - (ClipSidesOffset ? 19 : 0)) : xr * 3;
+	const int scaleY = ntsc ? 2 : 1;
+	for (int y = 0; y < yr; ++y)
+	{
+		for (int x = 0; x < xr; ++x)
+		{
+			const uint8 pixel = src[y * 256 + x];
+			if (pixel >= 0x40)
+				continue;
+
+			// NTSC expands 3 pixels to 7, with kernel delay and the two-pixel output crop.
+			const int left = ntsc ? (x * 7 + 4) / 3 : x * 3;
+			int right = ntsc ? ((x + 1) * 7 + 4) / 3 : (x + 1) * 3;
+			if (right > outputWidth)
+				right = outputWidth;
+			for (int dy = 0; dy < scaleY; ++dy)
+			{
+				uint32 *row = reinterpret_cast<uint32 *>(dest + (y * scaleY + dy) * pitch);
+				for (int dx = left; dx < right; ++dx)
+					row[dx] = palettetranslate[pixel];
+			}
+		}
+	}
+}
+
+// Colors a scale2x/scale3x output buffer. xr and yr are source dimensions, and every MULTxMULT
+// output block takes the emphasis of the source pixel it was expanded from.
+template<int MULT>
+static void BlitScaledToHigh32(const uint8 *scaled, const uint8 *deemph, uint8 *dest, int xr, int yr, int pitch)
+{
+	for (int y = 0; y < yr * MULT; ++y)
+	{
+		const uint8 *deemphRow = deemph + (y / MULT) * 256;
+		const uint8 *in = scaled + y * 256 * MULT;
+		uint32 *out = reinterpret_cast<uint32 *>(dest + y * pitch);
+		for (int sx = 0; sx < xr; ++sx)
+		{
+			const uint32 *translate = deemphTranslate[deemphRow[sx]];
+			for (int j = 0; j < MULT; ++j)
+			{
+				const int x = sx * MULT + j;
+				out[x] = translate[in[x]];
+			}
+		}
+	}
+}
+
 void Blit8ToHigh(uint8 *src, uint8 *dest, int xr, int yr, int pitch, int xscale, int yscale)
 {
+	FCEU_PROFILE_FUNC("Video blit total");
 	int x,y;
 	int pinc;
 	uint8 *destbackup = NULL;	/* For hq2x */
@@ -540,6 +609,7 @@ void Blit8ToHigh(uint8 *src, uint8 *dest, int xr, int yr, int pitch, int xscale,
 	
 	if(specbuf8bpp)                  // 2xscale/3xscale
 	{
+		FCEU_PROFILE_FUNC("Video filter scale2x/3x");
 		int mult; 
 		int base;
 		ModernDeemphColorMapFuncPtr ModernDeemphColorMapFunc = NULL;
@@ -557,6 +627,9 @@ void Blit8ToHigh(uint8 *src, uint8 *dest, int xr, int yr, int pitch, int xscale,
 		
 		ModernDeemphColorMapFunc = getModernDeemphColorMapFunc( mdcmxs );
 
+		const uint8 *deemphSrc = XDBuf + (src - XBuf);
+		const int srcXr = xr;
+		const int srcYr = yr;
 		xr *= mult;
 		yr *= mult;
 		xscale=yscale=1;
@@ -566,17 +639,10 @@ void Blit8ToHigh(uint8 *src, uint8 *dest, int xr, int yr, int pitch, int xscale,
 		switch(Bpp)
 		{
 		case 4:
-			pinc=pitch-(xr<<2);
-			for(y=yr;y;y--,src+=base-xr)
-			{
-				for(x=xr;x;x--)
-				{
-				 *(uint32 *)dest=ModernDeemphColorMapFunc(src,specbuf8bpp);
-				 dest+=4;
-				 src++;
-				}
-				dest+=pinc;
-			}
+			if (mult == 2)
+				BlitScaledToHigh32<2>(specbuf8bpp, deemphSrc, dest, srcXr, srcYr, pitch);
+			else
+				BlitScaledToHigh32<3>(specbuf8bpp, deemphSrc, dest, srcXr, srcYr, pitch);
 			break;
 		case 3:
 			pinc=pitch-(xr+xr+xr);
@@ -614,6 +680,7 @@ void Blit8ToHigh(uint8 *src, uint8 *dest, int xr, int yr, int pitch, int xscale,
 	}
 	else if(prescalebuf)             // bare prescale
 	{
+		FCEU_PROFILE_FUNC("Video filter prescale");
 		destbackup = dest;
 		dest = (uint8 *)prescalebuf;
 		pitchbackup = pitch;		
@@ -633,35 +700,33 @@ void Blit8ToHigh(uint8 *src, uint8 *dest, int xr, int yr, int pitch, int xscale,
 
 		if (Bpp == 4) // are other modes really needed?
 		{
-			uint32 *s = prescalebuf;
-			uint32 *d = (uint32 *)destbackup; // use 32-bit pointers ftw
-			int subpixel,yend;
+			const uint32 *s = prescalebuf;
+			const int rowBytes = xr * xscale * sizeof(uint32);
 
-			yend = yr*yscale;
-
-			for (y=0; y<yend; y++)
+			for (y = 0; y < yr; ++y)
 			{
-				int back = xr*(y%yscale>0); // bool as multiplier
-				for (x=0; x<xr; x++)
+				uint8 *row = destbackup + y * yscale * pitchbackup;
+				uint32 *d = reinterpret_cast<uint32 *>(row);
+				for (x = 0; x < xr; ++x)
 				{
-					for (subpixel=0; subpixel<xscale; subpixel++)
-					{
-						*d++ = *(s-back);
-					}
-					s++;
+					const uint32 color = *s++;
+					for (int subpixel = 0; subpixel < xscale; ++subpixel)
+						*d++ = color;
 				}
-				if (back)
-					s -= xr;
+				for (int repeat = 1; repeat < yscale; ++repeat)
+					memcpy(row + repeat * pitchbackup, row, rowBytes);
 			}
 		}
 		return;
 	}
 	else if (palrgb)                 // pal moire
 	{
+		const uint8 *guiSrc = src;
 		// skip usual palette translation, fill lookup array of RGB+moire values per palette update, and send directly to DX dest
 		// written by feos in 2015, credits to HardWareMan and r57shell
 		if (palupdate)
 		{
+			FCEU_PROFILE_FUNC("Video filter PAL palette update");
 			uint8 *source = (uint8 *)palettetranslate;
 			int16 R,G,B;
 			float Y,U,V;
@@ -733,6 +798,7 @@ void Blit8ToHigh(uint8 *src, uint8 *dest, int xr, int yr, int pitch, int xscale,
 
 		if (Bpp == 4)
 		{
+			FCEU_PROFILE_FUNC("Video filter PAL");
 			uint32 *d = (uint32 *)dest;
 			uint8  xsub      = 0;
 			uint16 xabs      = 0;
@@ -755,14 +821,14 @@ void Blit8ToHigh(uint8 *src, uint8 *dest, int xr, int yr, int pitch, int xscale,
 					ofs = src-XBuf;                  //find out which deemph bitplane value we're on
 					deemph = XDBuf[ofs];
 					int temp = *src;
-					index = (*src&63) | (deemph*64); //get combined index from basic value and preemph bitplane
+					index = (FilterGamePixel(src)&63) | (deemph*64); //get combined index from basic value and preemph bitplane
 					index += 256;
 
 					src++;
 					
 					ofs = src-XBuf;
 					deemph = XDBuf[ofs];
-					newindex = (*src&63) | (deemph*64);
+					newindex = (FilterGamePixel(src)&63) | (deemph*64);
 					newindex += 256;
 
 					if(GameInfo && GameInfo->type==GIT_NSF)
@@ -838,6 +904,7 @@ void Blit8ToHigh(uint8 *src, uint8 *dest, int xr, int yr, int pitch, int xscale,
 				src += (256-xr);
 			}
 
+			DrawFilteredGui(guiSrc, dest, xr, yr, pitch, false);
 		}
 		return;
 	}
@@ -863,17 +930,31 @@ void Blit8ToHigh(uint8 *src, uint8 *dest, int xr, int yr, int pitch, int xscale,
 					//if(xr == 282) outxr = 282; //hack for windows
 					burst_phase ^= 1;
 					u8* srcD = XDBuf + (src-XBuf); // get deemphasis buffer
-					nes_ntsc_blit( nes_ntsc, (unsigned char*)src, (unsigned char*)srcD, xr, burst_phase, xr, yr, ntscblit, (2*outxr) * Bpp );
-
-					const uint8 *in = ntscblit + (Bpp * xscale);
-					uint8 *out = dest;
-					const int in_stride = Bpp * outxr * 2;
-					const int out_stride = pitch;
-					for( int y = 0; y < yr; y++, in += in_stride, out += 2*out_stride ) {
-						memcpy(out, in, Bpp * outxr * xscale);
-						memcpy(out + out_stride, in, Bpp * outxr * xscale);
+					{
+						FCEU_PROFILE_FUNC("Video filter NTSC GUI input");
+						for (int row = 0; row < yr; ++row)
+							for (int col = 0; col < xr; ++col)
+								ntscInput[row * 256 + col] = FilterGamePixel(src + row * 256 + col);
 					}
+					{
+						FCEU_PROFILE_FUNC("Video filter NTSC");
+						nes_ntsc_blit( nes_ntsc, ntscInput, (unsigned char*)srcD, 256, burst_phase, xr, yr, ntscblit, (2*outxr) * Bpp );
+					}
+
+					{
+						FCEU_PROFILE_FUNC("Video filter NTSC row double");
+						const uint8 *in = ntscblit + (Bpp * xscale);
+						uint8 *out = dest;
+						const int in_stride = Bpp * outxr * 2;
+						const int out_stride = pitch;
+						for( int y = 0; y < yr; y++, in += in_stride, out += 2*out_stride ) {
+							memcpy(out, in, Bpp * outxr * xscale);
+							memcpy(out + out_stride, in, Bpp * outxr * xscale);
+						}
+					}
+					DrawFilteredGui(src, dest, xr, yr, pitch, true);
 				} else {
+					FCEU_PROFILE_FUNC("Video blit scaled");
 					pinc=pitch-((xr*xscale)<<2);
 					for(y=yr;y;y--,src+=256-xr)
 					{
@@ -955,6 +1036,8 @@ void Blit8ToHigh(uint8 *src, uint8 *dest, int xr, int yr, int pitch, int xscale,
 			}
 		}
 		else
+		{
+			FCEU_PROFILE_FUNC("Video blit unscaled");
 			switch(Bpp)
 			{
 			case 4:
@@ -1001,10 +1084,12 @@ void Blit8ToHigh(uint8 *src, uint8 *dest, int xr, int yr, int pitch, int xscale,
 				}
 				break;
 			}
+		}
 	}
 	
 	if(specbuf)
 	{
+		FCEU_PROFILE_FUNC("Video filter hq2x/hq3x");
 		if(specbuf32bpp)
 		{
 			// -Video Modes Tag-

@@ -52,6 +52,7 @@
 #include "Qt/RamWatch.h"
 #include "Qt/CheatsConf.h"
 #include "Qt/ConsoleUtilities.h"
+#include "Qt/WindowLayoutManager.h"
 
 ramWatchList_t ramWatchList;
 static RamWatchDialog_t *ramWatchMainWin = NULL;
@@ -68,7 +69,7 @@ void openRamWatchWindow( QWidget *parent, int force )
 }
 //----------------------------------------------------------------------------
 RamWatchDialog_t::RamWatchDialog_t(QWidget *parent)
-	: QDialog( parent, Qt::Window )
+	: QDialog( fceuToolWindowParent(parent), Qt::Window )
 {
 	QSettings settings;
 	QMenuBar *menuBar;
@@ -164,7 +165,7 @@ RamWatchDialog_t::RamWatchDialog_t(QWidget *parent)
 
 	// Watch -> New Watch
 	menuAct = new QAction(tr("&New Watch"), this);
-	menuAct->setShortcut( QKeySequence(tr("N")) );
+	menuAct->setShortcut( QKeySequence(QStringLiteral("N")) );
 	menuAct->setStatusTip(tr("New Watch"));
 	connect(menuAct, SIGNAL(triggered()), this, SLOT(newWatchClicked(void)) );
 	
@@ -172,7 +173,7 @@ RamWatchDialog_t::RamWatchDialog_t(QWidget *parent)
 
 	// Watch -> Edit Watch
 	menuAct = new QAction(tr("&Edit Watch"), this);
-	menuAct->setShortcut( QKeySequence(tr("E")) );
+	menuAct->setShortcut( QKeySequence(QStringLiteral("E")) );
 	menuAct->setStatusTip(tr("Edit Watch"));
 	connect(menuAct, SIGNAL(triggered()), this, SLOT(editWatchClicked(void)) );
 	
@@ -180,7 +181,7 @@ RamWatchDialog_t::RamWatchDialog_t(QWidget *parent)
 
 	// Watch -> Remove Watch
 	menuAct = new QAction(tr("&Remove Watch"), this);
-	menuAct->setShortcut( QKeySequence(tr("R")) );
+	menuAct->setShortcut( QKeySequence(QStringLiteral("R")) );
 	menuAct->setStatusTip(tr("Remove Watch"));
 	connect(menuAct, SIGNAL(triggered()), this, SLOT(removeWatchClicked(void)) );
 	
@@ -188,7 +189,7 @@ RamWatchDialog_t::RamWatchDialog_t(QWidget *parent)
 
 	// Watch -> Duplicate Watch
 	menuAct = new QAction(tr("Duplic&ate Watch"), this);
-	menuAct->setShortcut( QKeySequence(tr("A")) );
+	menuAct->setShortcut( QKeySequence(QStringLiteral("A")) );
 	menuAct->setStatusTip(tr("Duplicate Watch"));
 	connect(menuAct, SIGNAL(triggered()), this, SLOT(dupWatchClicked(void)) );
 	
@@ -196,7 +197,7 @@ RamWatchDialog_t::RamWatchDialog_t(QWidget *parent)
 
 	// Watch -> Add Separator
 	menuAct = new QAction(tr("Add &Separator"), this);
-	menuAct->setShortcut( QKeySequence(tr("S")) );
+	menuAct->setShortcut( QKeySequence(QStringLiteral("S")) );
 	menuAct->setStatusTip(tr("Add Separator"));
 	//connect(menuAct, SIGNAL(triggered()), this, SLOT(newListCB(void)) );
 	
@@ -206,7 +207,7 @@ RamWatchDialog_t::RamWatchDialog_t(QWidget *parent)
 
 	// Watch -> Move Up
 	menuAct = new QAction(tr("Move &Up"), this);
-	menuAct->setShortcut( QKeySequence(tr("U")) );
+	menuAct->setShortcut( QKeySequence(QStringLiteral("U")) );
 	menuAct->setStatusTip(tr("Move Up"));
 	connect(menuAct, SIGNAL(triggered()), this, SLOT(moveWatchUpClicked(void)) );
 	
@@ -214,7 +215,7 @@ RamWatchDialog_t::RamWatchDialog_t(QWidget *parent)
 
 	// Watch -> Move Down
 	menuAct = new QAction(tr("Move &Down"), this);
-	menuAct->setShortcut( QKeySequence(tr("D")) );
+	menuAct->setShortcut( QKeySequence(QStringLiteral("D")) );
 	menuAct->setStatusTip(tr("Move Down"));
 	connect(menuAct, SIGNAL(triggered()), this, SLOT(moveWatchDownClicked(void)) );
 	
@@ -307,12 +308,21 @@ RamWatchDialog_t::RamWatchDialog_t(QWidget *parent)
 
 	updateTimer->start( 100 ); // 10hz
 
-	restoreGeometry(settings.value("ramWatch/geometry").toByteArray());
+	WindowLayoutManager *layoutMgr = WindowLayoutManager::instance();
+
+	layoutMgr->registerWindow( this, "RamWatch" );
+
+	if ( !layoutMgr->restorePendingLayout( this ) )
+	{
+		restoreGeometry(settings.value("ramWatch/geometry").toByteArray());
+	}
 }
 //----------------------------------------------------------------------------
 RamWatchDialog_t::~RamWatchDialog_t(void)
 {
 	QSettings settings;
+
+	WindowLayoutManager::instance()->unregisterWindow( this );
 
 	updateTimer->stop();
 
@@ -599,7 +609,7 @@ void RamWatchDialog_t::appendListCB(void)
 	dialog.setViewMode(QFileDialog::List);
 	dialog.setFilter( QDir::AllEntries | QDir::AllDirs | QDir::Hidden );
 	dialog.setLabelText( QFileDialog::Accept, tr("Load") );
-	dialog.setDefaultSuffix( tr(".wch") );
+	dialog.setDefaultSuffix( QStringLiteral(".wch") );
 
 	romFile = getRomFile();
 
@@ -678,7 +688,7 @@ void RamWatchDialog_t::saveListAs(void)
 	dialog.setViewMode(QFileDialog::List);
 	dialog.setFilter( QDir::AllEntries | QDir::AllDirs | QDir::Hidden );
 	dialog.setLabelText( QFileDialog::Accept, tr("Save") );
-	dialog.setDefaultSuffix( tr(".wch") );
+	dialog.setDefaultSuffix( QStringLiteral(".wch") );
 
 	romFile = getRomFile();
 

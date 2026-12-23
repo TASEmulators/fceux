@@ -12,7 +12,20 @@
 			"args": [],
 			"stopAtEntry": false,
 			"cwd": "${workspaceFolder}",
-			"environment": [],
+			"environment": [
+				{
+        		  "name": "GDK_BACKEND",
+         		  "value": "x11"
+        		},
+				{
+        		  "name": "GTK_PATH",
+        		  "value": ""
+        		},
+        		{
+        		  "name": "GIO_MODULE_DIR",
+        		  "value": ""
+        		}
+			],
 			"externalConsole": false,
 			"MIMode": "gdb",
 			"setupCommands": [
@@ -45,12 +58,13 @@
 		},
         {
             "name": "(Windows) Launch",
+            "preLaunchTask": "Build - Incremental",
             "type": "cppvsdbg",
             "request": "launch",
-            "program": "${workspaceFolder}/build/src/Debug/fceux.exe",
+            "program": "${workspaceFolder}/build/qt-vs2022/bin/Debug/fceux.exe",
             "args": [],
             "stopAtEntry": false,
-            "cwd": "${fileDirname}",
+            "cwd": "${workspaceFolder}\\build\\qt-vs2022\\bin\\Debug",
             "environment": [],
             "console": "externalTerminal"
         },

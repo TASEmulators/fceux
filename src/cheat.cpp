@@ -121,7 +121,7 @@ void RebuildSubCheats(void)
 
 	numsubcheats = 0;
 
-	if (!globalCheatDisabled)
+	if (!globalCheatDisabled && !FCEU_HardcoreActive())
 	{
 		while(c)
 		{
@@ -211,7 +211,6 @@ void FCEU_LoadGameCheats(FILE *override, int override_existing)
 
 	char linebuf[2048] = { 0 };
 	char namebuf[128] = { 0 };
-	int tc = 0;
 	char *fn;
 
 	if (override_existing)
@@ -288,7 +287,6 @@ void FCEU_LoadGameCheats(FILE *override, int override_existing)
 		}
 
 		AddCheatEntry(namebuf, addr, val, doc ? compare : -1, status, type);
-		tc++;
 	}
 
 	RebuildSubCheats();
@@ -442,6 +440,7 @@ void FCEU_ApplyPeriodicCheats(void)
 {
 	struct CHEATF *cur=cheats;
 	if(!cur) return;
+	if(FCEU_HardcoreActive()) return;
 
 	for(;;)
 	{

@@ -37,11 +37,12 @@
 #include "Qt/keyscan.h"
 #include "Qt/AviRecord.h"
 #include "Qt/fceuWrapper.h"
+#include "Qt/ConsoleUtilities.h"
 #include "Qt/MovieOptions.h"
 
 //----------------------------------------------------------------------------
 MovieOptionsDialog_t::MovieOptionsDialog_t(QWidget *parent)
-	: QDialog(parent, Qt::Window)
+	: QDialog(fceuToolWindowParent(parent), Qt::Window)
 {
 	QLabel *lbl;
 	QGroupBox   *gbox;
@@ -67,12 +68,23 @@ MovieOptionsDialog_t::MovieOptionsDialog_t(QWidget *parent)
 	dpySubTitles = new QCheckBox(tr("Display Movie Subtitles"));
 	putSubTitlesAvi = new QCheckBox(tr("Put Movie Subtitles in AVI"));
 	autoBackUp = new QCheckBox(tr("Automatically Backup Movies"));
-	loadFullStates = new QCheckBox(tr("Load Full Save-State Movies:"));
-	aviEnableHUD = new QCheckBox(tr("AVI Enable HUD Recording"));
-	aviEnableMsg = new QCheckBox(tr("AVI Enable Msg Recording"));
+	loadFullStates = new QCheckBox(tr("Restore Full Movie from Save State"));
+	aviEnableHUD = new QCheckBox(tr("Record Overlay (HUD) in AVI"));
+	aviEnableMsg = new QCheckBox(tr("Record On-Screen Messages in AVI"));
 	aviEnableAudio = new QCheckBox(tr("AVI Enable Audio Recording"));
+	readOnlyReplay->setToolTip(tr("Preselect Read-Only mode in the Play Movie dialog."));
+	pauseAfterPlay->setToolTip(tr("Pause emulation when movie playback ends."));
+	closeAfterPlay->setToolTip(tr("Stop movie playback when it reaches the end."));
+	bindSaveStates->setToolTip(tr("Include the movie name in save-state filenames so states are associated with that movie."));
+	dpySubTitles->setToolTip(tr("Display subtitles stored in the movie."));
+	putSubTitlesAvi->setToolTip(tr("Include movie subtitles in AVI video recordings."));
+	autoBackUp->setToolTip(tr("Create a backup before overwriting a movie file."));
+	loadFullStates->setToolTip(tr("In read/write mode, restore all movie input stored in the save state instead of truncating it at the saved frame."));
+	aviEnableHUD->setToolTip(tr("Include the on-screen overlay in AVI video recordings."));
+	aviEnableMsg->setToolTip(tr("Include emulator messages in AVI video recordings."));
+	aviEnableAudio->setToolTip(tr("Include sound output in AVI recordings."));
 
-	lbl = new QLabel(tr("Loading states in record mode will not immediately truncate movie, next frame input will. (VBA-rr and SNES9x style)"));
+	lbl = new QLabel(tr("With full movie loading enabled, recording the next frame may truncate future input, depending on the recording mode."));
 	lbl->setWordWrap(true);
 
 	vbox1->addWidget(readOnlyReplay);
@@ -106,6 +118,7 @@ MovieOptionsDialog_t::MovieOptionsDialog_t(QWidget *parent)
 
 	hbox = new QHBoxLayout();
 	hbox->addStretch(5);
+	addWhatsThisButton(hbox, this);
 	hbox->addWidget( closeButton, 1 );
 	vbox1->addLayout( hbox );
 
@@ -118,6 +131,8 @@ MovieOptionsDialog_t::MovieOptionsDialog_t(QWidget *parent)
 	aviBackend = new QComboBox();
 	aviPageStack = new QStackedWidget();
 	lbl = new QLabel(tr("AVI Backend Driver:"));
+	aviBackend->setToolTip(tr("Select the library used to encode AVI recordings. Codec options for the selected backend appear below."));
+	aviBackend->setWhatsThis(tr("The AVI backend supplies the encoders used to write video and audio. Available encoders and their options depend on the selected backend and how FCEUX was built."));
 	hbox->addWidget( lbl );
 	hbox->addWidget( aviBackend );
 	vbox2->addLayout( hbox );
@@ -154,17 +169,17 @@ MovieOptionsDialog_t::MovieOptionsDialog_t(QWidget *parent)
 	}
 	setLayout(mainLayout);
 
-	connect(readOnlyReplay, SIGNAL(stateChanged(int)), this, SLOT(readOnlyReplayChanged(int)));
-	connect(pauseAfterPlay, SIGNAL(stateChanged(int)), this, SLOT(pauseAfterPlayChanged(int)));
-	connect(closeAfterPlay, SIGNAL(stateChanged(int)), this, SLOT(closeAfterPlayChanged(int)));
-	connect(bindSaveStates, SIGNAL(stateChanged(int)), this, SLOT(bindSaveStatesChanged(int)));
-	connect(dpySubTitles  , SIGNAL(stateChanged(int)), this, SLOT(dpySubTitlesChanged(int)));
-	connect(putSubTitlesAvi, SIGNAL(stateChanged(int)), this, SLOT(putSubTitlesAviChanged(int)));
-	connect(autoBackUp, SIGNAL(stateChanged(int)), this, SLOT(autoBackUpChanged(int)));
-	connect(loadFullStates, SIGNAL(stateChanged(int)), this, SLOT(loadFullStatesChanged(int)));
-	connect(aviEnableHUD  , SIGNAL(stateChanged(int)), this, SLOT(setAviHudEnable(int)));
-	connect(aviEnableMsg  , SIGNAL(stateChanged(int)), this, SLOT(setAviMsgEnable(int)));
-	connect(aviEnableAudio, SIGNAL(stateChanged(int)), this, SLOT(setAviAudioEnable(int)));
+	connect(readOnlyReplay, SIGNAL(toggled(bool)), this, SLOT(readOnlyReplayChanged(bool)));
+	connect(pauseAfterPlay, SIGNAL(toggled(bool)), this, SLOT(pauseAfterPlayChanged(bool)));
+	connect(closeAfterPlay, SIGNAL(toggled(bool)), this, SLOT(closeAfterPlayChanged(bool)));
+	connect(bindSaveStates, SIGNAL(toggled(bool)), this, SLOT(bindSaveStatesChanged(bool)));
+	connect(dpySubTitles  , SIGNAL(toggled(bool)), this, SLOT(dpySubTitlesChanged(bool)));
+	connect(putSubTitlesAvi, SIGNAL(toggled(bool)), this, SLOT(putSubTitlesAviChanged(bool)));
+	connect(autoBackUp, SIGNAL(toggled(bool)), this, SLOT(autoBackUpChanged(bool)));
+	connect(loadFullStates, SIGNAL(toggled(bool)), this, SLOT(loadFullStatesChanged(bool)));
+	connect(aviEnableHUD  , SIGNAL(toggled(bool)), this, SLOT(setAviHudEnable(bool)));
+	connect(aviEnableMsg  , SIGNAL(toggled(bool)), this, SLOT(setAviMsgEnable(bool)));
+	connect(aviEnableAudio, SIGNAL(toggled(bool)), this, SLOT(setAviAudioEnable(bool)));
 
 	connect(aviBackend, SIGNAL(currentIndexChanged(int)), this, SLOT(aviBackendChanged(int)));
 
@@ -190,83 +205,83 @@ void MovieOptionsDialog_t::closeWindow(void)
 	deleteLater();
 }
 //----------------------------------------------------------------------------
-void MovieOptionsDialog_t::readOnlyReplayChanged(int state)
+void MovieOptionsDialog_t::readOnlyReplayChanged(bool state)
 {
-	suggestReadOnlyReplay = (state != Qt::Unchecked);
+	suggestReadOnlyReplay = (state);
 
 	g_config->setOption("SDL.SuggestReadOnlyReplay"  , suggestReadOnlyReplay);
 }
 //----------------------------------------------------------------------------
-void MovieOptionsDialog_t::pauseAfterPlayChanged(int state)
+void MovieOptionsDialog_t::pauseAfterPlayChanged(bool state)
 {
-	pauseAfterPlayback = (state != Qt::Unchecked);
+	pauseAfterPlayback = (state);
 
 	g_config->setOption("SDL.PauseAfterMoviePlayback", pauseAfterPlayback);
 }
 //----------------------------------------------------------------------------
-void MovieOptionsDialog_t::closeAfterPlayChanged(int state)
+void MovieOptionsDialog_t::closeAfterPlayChanged(bool state)
 {
-	closeFinishedMovie = (state != Qt::Unchecked);
+	closeFinishedMovie = (state);
 
 	g_config->setOption("SDL.CloseFinishedMovie", closeFinishedMovie);
 }
 //----------------------------------------------------------------------------
-void MovieOptionsDialog_t::bindSaveStatesChanged(int state)
+void MovieOptionsDialog_t::bindSaveStatesChanged(bool state)
 {
-	bindSavestate = (state != Qt::Unchecked);
+	bindSavestate = (state);
 
 	g_config->setOption("SDL.MovieBindSavestate", bindSavestate);
 }
 //----------------------------------------------------------------------------
-void MovieOptionsDialog_t::dpySubTitlesChanged(int state)
+void MovieOptionsDialog_t::dpySubTitlesChanged(bool state)
 {
-	movieSubtitles = (state != Qt::Unchecked);
+	movieSubtitles = (state);
 
 	g_config->setOption("SDL.SubtitleDisplay", movieSubtitles);
 }
 //----------------------------------------------------------------------------
-void MovieOptionsDialog_t::putSubTitlesAviChanged(int state)
+void MovieOptionsDialog_t::putSubTitlesAviChanged(bool state)
 {
-	subtitlesOnAVI = (state != Qt::Unchecked);
+	subtitlesOnAVI = (state);
 
 	g_config->setOption("SDL.SubtitlesOnAVI", subtitlesOnAVI);
 }
 //----------------------------------------------------------------------------
-void MovieOptionsDialog_t::setAviHudEnable(int state)
+void MovieOptionsDialog_t::setAviHudEnable(bool state)
 {
-	bool checked = (state != Qt::Unchecked);
+	bool checked = (state);
 
 	FCEUI_SetAviEnableHUDrecording( checked );
 
 	g_config->setOption("SDL.RecordHUD", checked );
 }
 //----------------------------------------------------------------------------
-void MovieOptionsDialog_t::setAviMsgEnable(int state)
+void MovieOptionsDialog_t::setAviMsgEnable(bool state)
 {
-	bool checked = (state != Qt::Unchecked);
+	bool checked = (state);
 
 	FCEUI_SetAviDisableMovieMessages( !checked );
 
 	g_config->setOption("SDL.MovieMsg", checked );
 }
 //----------------------------------------------------------------------------
-void MovieOptionsDialog_t::setAviAudioEnable(int state)
+void MovieOptionsDialog_t::setAviAudioEnable(bool state)
 {
-	bool checked = (state != Qt::Unchecked);
+	bool checked = (state);
 
 	aviSetAudioEnable( checked );
 }
 //----------------------------------------------------------------------------
-void MovieOptionsDialog_t::autoBackUpChanged(int state)
+void MovieOptionsDialog_t::autoBackUpChanged(bool state)
 {
-	autoMovieBackup = (state != Qt::Unchecked);
+	autoMovieBackup = (state);
 
 	g_config->setOption("SDL.AutoMovieBackup", autoMovieBackup);
 }
 //----------------------------------------------------------------------------
-void MovieOptionsDialog_t::loadFullStatesChanged(int state)
+void MovieOptionsDialog_t::loadFullStatesChanged(bool state)
 {
-	fullSaveStateLoads = (state != Qt::Unchecked);
+	fullSaveStateLoads = (state);
 
 	g_config->setOption("SDL.MovieFullSaveStateLoads", fullSaveStateLoads);
 }

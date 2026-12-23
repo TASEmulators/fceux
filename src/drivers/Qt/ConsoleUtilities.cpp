@@ -27,7 +27,11 @@
 #include <QScreen>
 #include <QToolTip>
 #include <QFileInfo>
+#include <QAction>
 #include <QApplication>
+#include <QBoxLayout>
+#include <QPushButton>
+#include <QWhatsThis>
 
 #if WIN32
 #include <Windows.h>
@@ -49,6 +53,20 @@
 #include "Qt/ConsoleUtilities.h"
 
 static std::string fceuExecPath;
+//---------------------------------------------------------------------------
+void addWhatsThisButton(QBoxLayout *layout, QWidget *parent)
+{
+	QAction *action = QWhatsThis::createAction(parent);
+	QPushButton *button = new QPushButton(parent);
+
+	action->setText(QCoreApplication::translate("DialogHelp", "What's This?"));
+	action->setToolTip(QCoreApplication::translate("DialogHelp", "Click, then select a control for more information. You can also press Shift+F1."));
+	button->setText(action->text());
+	button->setToolTip(action->toolTip());
+	QObject::connect(button, &QPushButton::clicked, action, &QAction::trigger);
+	layout->addWidget(button);
+	parent->addAction(action);
+}
 //---------------------------------------------------------------------------
 int  getDirFromFile( const char *path, std::string &dir )
 {
@@ -312,7 +330,11 @@ int fceuLoadConfigColor( const char *confName, QColor *color )
 
 	if ( (color != NULL) && (colorString.size() > 0) )
 	{
+#if QT_VERSION >= QT_VERSION_CHECK( 6, 4, 0 )
+		*color = QColor::fromString( colorString.c_str() );
+#else
 		color->setNamedColor( colorString.c_str() );
+#endif
 	}
 	return 0;
 }
@@ -1381,6 +1403,15 @@ QString fceuGetOpcodeToolTip( uint8_t *opcode, int size )
 	}
 
 	return QString::fromStdString( text );
+}
+//----------------------------------------------------
+QWidget *fceuToolWindowParent( QWidget *parent )
+{
+	int  separate = 0;
+	g_config->getOption ("SDL.ToolWindowTaskbarEntry", &separate);
+
+	// A top level window without a parent gets its own taskbar entry
+	return separate ? nullptr : parent;
 }
 //----------------------------------------------------
 void  setCheckBoxFromProperty( QCheckBox *cbx, const char *property )

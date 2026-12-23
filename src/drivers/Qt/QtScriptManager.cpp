@@ -28,6 +28,7 @@
 #include <Windows.h>
 #endif
 
+#include <QtGlobal>
 #include <QUrl>
 #include <QFile>
 #include <QIODevice>
@@ -633,15 +634,18 @@ EmuStateScriptObject& EmuStateScriptObject::operator= (const EmuStateScriptObjec
 //----------------------------------------------------
 void EmuStateScriptObject::setSlot(int value)
 {
-	slot = value;
-
-	if (slot >= 0)
+	// Slot ids are 0 through 999 (bank * 10 + slot), anything else is no slot
+	if ( (value >= 0) && (value < MAX_SAVE_STATE_SLOTS) )
 	{
-		slot = slot % 10;
+		slot = value;
 
 		std::string fileString = FCEU_MakeFName(FCEUMKF_STATE, slot, 0);
 
 		filename = QString::fromStdString(fileString);
+	}
+	else
+	{
+		slot = -1;
 	}
 }
 //----------------------------------------------------
@@ -654,10 +658,11 @@ bool EmuStateScriptObject::save()
 	}
 	data = new EMUFILE_MEMORY();
 
-	FCEU_WRAPPER_LOCK();
-	FCEUSS_SaveMS( data, compression);
-	data->fseek(0,SEEK_SET);
-	FCEU_WRAPPER_UNLOCK();
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+		FCEUSS_SaveMS( data, compression);
+		data->fseek(0,SEEK_SET);
+	}
 
 	if (persist)
 	{
@@ -671,13 +676,12 @@ bool EmuStateScriptObject::load()
 	bool loaded = false;
 	if (data != nullptr)
 	{
-		FCEU_WRAPPER_LOCK();
+		FCEU_WRAPPER_SCOPED_LOCK();
 		if (FCEUSS_LoadFP( data, SSLOADPARAM_NOBACKUP))
 		{
 			data->fseek(0,SEEK_SET);
 			loaded = true;
 		}
-		FCEU_WRAPPER_UNLOCK();
 	}
 	return loaded;
 }
@@ -1975,24 +1979,21 @@ QtScriptInstance::QtScriptInstance(QObject* parent)
 		dialog = win;
 	}
 
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	initEngine();
 
 	QtScriptManager::getInstance()->addScriptInstance(this);
-
-	FCEU_WRAPPER_UNLOCK();
 }
 //----------------------------------------------------
 QtScriptInstance::~QtScriptInstance()
 {
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	QtScriptManager::getInstance()->removeScriptInstance(this);
 
 	shutdownEngine();
 
-	FCEU_WRAPPER_UNLOCK();
 
 	//printf("QtScriptInstance Destroyed\n");
 }
@@ -2178,11 +2179,13 @@ int QtScriptInstance::loadScriptFile( QString filepath )
 
 	srcFile = filepath;
 
-	FCEU_WRAPPER_LOCK();
-	engine->acquireThreadContext();
-	QJSValue evalResult = engine->evaluate(fileText, filepath);
-	engine->releaseThreadContext();
-	FCEU_WRAPPER_UNLOCK();
+	QJSValue evalResult;
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+		engine->acquireThreadContext();
+		evalResult = engine->evaluate(fileText, filepath);
+		engine->releaseThreadContext();
+	}
 
 	if (evalResult.isError())
 	{
@@ -2398,7 +2401,7 @@ int  QtScriptInstance::call(const QString& funcName, const QJSValueList& args)
 //----------------------------------------------------
 void QtScriptInstance::stopRunning()
 {
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	if (running)
 	{
 		if (onScriptStopCallback != nullptr && onScriptStopCallback->isCallable())
@@ -2409,7 +2412,6 @@ void QtScriptInstance::stopRunning()
 
 		mem->reset();
 	}
-	FCEU_WRAPPER_UNLOCK();
 }
 //----------------------------------------------------
 void QtScriptInstance::onFrameBegin()
@@ -2629,6 +2631,12 @@ void QtScriptManager::logMessageQt(QtMsgType type, const QString &msg)
 	}
 }
 //----------------------------------------------------
+int QtScriptManager::numScriptsLoaded(void)
+{
+	FCEU::autoScopedLock autoLock(scriptListMutex);
+	return static_cast<int>(scriptList.size());
+}
+//----------------------------------------------------
 void QtScriptManager::addScriptInstance(QtScriptInstance* script)
 {
 	FCEU::autoScopedLock autoLock(scriptListMutex);
@@ -2662,32 +2670,38 @@ void QtScriptManager::removeScriptInstance(QtScriptInstance* script)
 //----------------------------------------------------
 void QtScriptManager::frameBeginUpdate()
 {
-	FCEU_WRAPPER_LOCK();
-	for (auto script : scriptList)
+	FCEU_WRAPPER_SCOPED_LOCK();
 	{
-		script->onFrameBegin();
+		FCEU::autoScopedLock autoLock(scriptListMutex);
+		for (auto script : scriptList)
+		{
+			script->onFrameBegin();
+		}
 	}
-	FCEU_WRAPPER_UNLOCK();
 }
 //----------------------------------------------------
 void QtScriptManager::frameFinishedUpdate()
 {
-	FCEU_WRAPPER_LOCK();
-	for (auto script : scriptList)
+	FCEU_WRAPPER_SCOPED_LOCK();
 	{
-		script->onFrameFinish();
+		FCEU::autoScopedLock autoLock(scriptListMutex);
+		for (auto script : scriptList)
+		{
+			script->onFrameFinish();
+		}
 	}
-	FCEU_WRAPPER_UNLOCK();
 }
 //----------------------------------------------------
 void QtScriptManager::guiUpdate()
 {
-	FCEU_WRAPPER_LOCK();
-	for (auto script : scriptList)
+	FCEU_WRAPPER_SCOPED_LOCK();
 	{
-		script->onGuiUpdate();
+		FCEU::autoScopedLock autoLock(scriptListMutex);
+		for (auto script : scriptList)
+		{
+			script->onGuiUpdate();
+		}
 	}
-	FCEU_WRAPPER_UNLOCK();
 
 	//for (auto script : scriptList)
 	//{
@@ -2723,7 +2737,7 @@ void ScriptMonitorThread_t::run()
 //---- Qt Script Dialog Window
 //----------------------------------------------------
 QScriptDialog_t::QScriptDialog_t(QWidget *parent)
-	: QDialog(parent, Qt::Window)
+	: QDialog(fceuToolWindowParent(parent), Qt::Window)
 {
 	QVBoxLayout *mainLayout;
 	QHBoxLayout *hbox;
@@ -3006,7 +3020,7 @@ void QScriptDialog_t::saveLog(bool openFileBrowser)
 			QFile::remove(logSavePath);
 		}
 		//printf("Saving Log File: %s\n", logSavePath.toLocal8Bit().constData());
-		FCEU_WRAPPER_LOCK();
+		FCEU_WRAPPER_SCOPED_LOCK();
 		{
 			char buffer[4096];
 			flushLog();
@@ -3023,7 +3037,6 @@ void QScriptDialog_t::saveLog(bool openFileBrowser)
 				}
 			}
 		}
-		FCEU_WRAPPER_UNLOCK();
 	}
 }
 //----------------------------------------------------
@@ -3264,7 +3277,7 @@ void QScriptDialog_t::reloadGlobalTree(void)
 void QScriptDialog_t::updatePeriodic(void)
 {
 	//printf("Update JS\n");
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	if (!emuThreadText.isEmpty())
 	{
 		auto* vbar = jsOutput->verticalScrollBar();
@@ -3286,7 +3299,6 @@ void QScriptDialog_t::updatePeriodic(void)
 	}
 
 	refreshState();
-	FCEU_WRAPPER_UNLOCK();
 }
 //----------------------------------------------------
 void QScriptDialog_t::openJSKillMessageBox(void)
@@ -3457,15 +3469,18 @@ void QScriptDialog_t::resetLog()
 	logFile = new QTemporaryFile(this);
 	logFile->setAutoRemove(true);
 	logFile->setFileTemplate(QDir::tempPath() + QString("/fceux_js_XXXXXX.log"));
-	logFile->open();
-	QString link = QString("<a href=\"file://") + 
-		logFile->fileName() + QString("\">") + logFile->fileName() + QString("</a>");
-	logFilepath->setText( link );
+	const bool success = logFile->open();
+	if (success)
+	{
+		QString link = QString("<a href=\"file://") + 
+			logFile->fileName() + QString("\">") + logFile->fileName() + QString("</a>");
+		logFilepath->setText( link );
+	}
 }
 //----------------------------------------------------
 void QScriptDialog_t::startScript(void)
 {
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	resetLog();
 	jsOutput->clear();
 	clearPropertyTree();
@@ -3473,7 +3488,6 @@ void QScriptDialog_t::startScript(void)
 	if (scriptInstance->loadScriptFile(scriptPath->text()))
 	{
 		// Script parsing error
-		FCEU_WRAPPER_UNLOCK();
 		return;
 	}
 	// Pass command line arguments to script main.
@@ -3493,16 +3507,13 @@ void QScriptDialog_t::startScript(void)
 	QJSValue globals = scriptInstance->getEngine()->globalObject();
 
 	loadPropertyTree(globals);
-
-	FCEU_WRAPPER_UNLOCK();
 }
 //----------------------------------------------------
 void QScriptDialog_t::stopScript(void)
 {
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	scriptInstance->stopRunning();
 	refreshState();
-	FCEU_WRAPPER_UNLOCK();
 }
 //----------------------------------------------------
 void QScriptDialog_t::refreshState(void)

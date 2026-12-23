@@ -1,0 +1,149 @@
+<p>The NES Header Editor shows and changes the 16-byte header of an iNES (<code>.nes</code>) file. It supports the original iNES
+format and NES 2.0. Open it with <strong>Debug &gt; NES Header Editor</strong>. The editor reads the header from the file of the
+loaded game. If no game is loaded, an <strong>Open NES File</strong> dialog asks for a file first.</p>
+<p>The editor never changes the original file or the running game. <strong>Save As</strong> writes a new file with the edited
+header followed by the rest of the original file. Load that file to use the new header.</p>
+<p>Unlike the other debugging tools, the NES Header Editor remains available in RetroAchievements hardcore mode.</p>
+
+<h2 id="supported-files">Supported files</h2>
+<p>Only files that start with the iNES signature <code>NES</code> followed by <code>$1A</code> can be edited. For other files an error is
+shown and the window does not open:</p>
+<ul>
+	<li><code>Editing header of an FDS file is not supported.</code></li>
+	<li><code>Editing header of a UNIF file is not supported.</code></li>
+	<li><code>Editing header of an NSF file is not supported.</code></li>
+	<li><code>Invalid NES header.</code> for any other file.</li>
+</ul>
+
+<h2 id="ines-vs-nes20">iNES and NES 2.0</h2>
+<p>The <strong>Version</strong> group selects the format. NES 2.0 is an extension of iNES that uses previously unused header bits for
+larger mappers, submappers, exact memory sizes, more regions and console types. Many fields are only available in one format:</p>
+<table>
+	<thead><tr><th>Field</th><th>iNES</th><th>NES 2.0</th></tr></thead>
+	<tbody>
+		<tr><td><strong>Mapper #</strong></td><td>0-255</td><td>0-4095</td></tr>
+		<tr><td><strong>Sub #</strong> (submapper)</td><td>Disabled</td><td>0-15</td></tr>
+		<tr><td><strong>PRG ROM</strong></td><td>Multiple of 16 KB, up to 4080 KB</td><td>Any listed size</td></tr>
+		<tr><td><strong>PRG RAM</strong></td><td>Multiple of 8 KB, up to 2040 KB</td><td>Power of two, 128 B and up</td></tr>
+		<tr><td><strong>PRG NVRAM</strong></td><td>Hidden; <strong>Battery-backed NVRAM</strong> check box instead</td><td>Size of battery-backed PRG RAM</td></tr>
+		<tr><td><strong>CHR ROM</strong></td><td>Multiple of 8 KB, up to 2040 KB</td><td>Any listed size</td></tr>
+		<tr><td><strong>CHR RAM</strong>, <strong>CHR NVRAM</strong></td><td>Disabled</td><td>Power of two, 128 B and up</td></tr>
+		<tr><td><strong>Region</strong></td><td>NTSC, PAL</td><td>NTSC, PAL, Dendy, Dual</td></tr>
+		<tr><td><strong>System</strong></td><td>Normal, VS. Sys</td><td>Normal, VS. Sys, PlayChoice-10, Extend</td></tr>
+		<tr><td><strong>Input Device</strong>, <strong>Misc. ROM(s)</strong></td><td>Disabled</td><td>Available</td></tr>
+		<tr><td><strong>iNES 1.0 Unofficial Properties</strong></td><td>Available</td><td>Disabled</td></tr>
+	</tbody>
+</table>
+
+<h2 id="controls">Controls</h2>
+<h3 id="mapper">Mapper</h3>
+<table>
+	<thead><tr><th>Control</th><th>Description</th></tr></thead>
+	<tbody>
+		<tr><td><strong>Mapper #</strong></td><td>Mapper number and name. The list contains the mappers supported by FCEUX.</td></tr>
+		<tr><td><strong>Sub #</strong></td><td>Submapper number, 0-15 (NES 2.0 only).</td></tr>
+	</tbody>
+</table>
+
+<h3 id="prg-chr">PRG and CHR</h3>
+<p>The <strong>PRG</strong> and <strong>CHR</strong> groups set the memory sizes. Each list starts with <code>0 B</code> and contains powers of two up
+to 2048 KB. PRG ROM sizes start at 16 KB and CHR ROM sizes at 8 KB.</p>
+<table>
+	<thead><tr><th>Control</th><th>Description</th></tr></thead>
+	<tbody>
+		<tr><td><strong>PRG ROM</strong></td><td>Size of the program ROM.</td></tr>
+		<tr><td><strong>PRG RAM</strong></td><td>Size of work RAM that is not battery-backed.</td></tr>
+		<tr><td><strong>PRG NVRAM</strong></td><td>Size of battery-backed work RAM (NES 2.0).</td></tr>
+		<tr><td><strong>Battery-backed NVRAM</strong></td><td>Marks the cartridge RAM as battery-backed (iNES).</td></tr>
+		<tr><td><strong>CHR ROM</strong></td><td>Size of the character ROM. Use <code>0 B</code> for games with CHR RAM.</td></tr>
+		<tr><td><strong>CHR RAM</strong></td><td>Size of character RAM (NES 2.0).</td></tr>
+		<tr><td><strong>CHR NVRAM</strong></td><td>Size of battery-backed character RAM (NES 2.0).</td></tr>
+	</tbody>
+</table>
+
+<h3 id="flags">Trainer, mirroring and region</h3>
+<table>
+	<thead><tr><th>Control</th><th>Description</th></tr></thead>
+	<tbody>
+		<tr><td><strong>Trainer</strong></td><td>Sets the flag for a 512-byte trainer stored between the header and PRG ROM.</td></tr>
+		<tr><td><strong>Mirroring</strong></td><td><strong>Horizontal</strong>, <strong>Vertical</strong> or <strong>Four Screen</strong>. Many mappers control mirroring themselves
+		and ignore this setting.</td></tr>
+		<tr><td><strong>Region</strong></td><td><strong>NTSC</strong>, <strong>PAL</strong>, <strong>Dendy</strong> or <strong>Dual</strong> (works in both NTSC and PAL).</td></tr>
+	</tbody>
+</table>
+
+<h3 id="unofficial">iNES 1.0 Unofficial Properties</h3>
+<p>Enable the <strong>iNES 1.0 Unofficial Properties</strong> check box to use extra iNES fields that are not part of the original
+specification. They are available only in iNES format:</p>
+<table>
+	<thead><tr><th>Control</th><th>Description</th></tr></thead>
+	<tbody>
+		<tr><td><strong>Dual Region</strong></td><td>Enables the <strong>Dual</strong> region choice.</td></tr>
+		<tr><td><strong>Bus Conflict</strong></td><td>Marks the board as having bus conflicts.</td></tr>
+		<tr><td><strong>PRG RAM Exists</strong></td><td>Marks that the cartridge has PRG RAM. When the unofficial properties are enabled and this box is
+		cleared, the <strong>PRG RAM</strong> size is disabled.</td></tr>
+	</tbody>
+</table>
+<p>Enabling the unofficial properties also enables <strong>PlayChoice-10</strong> in iNES format.</p>
+
+<h3 id="system">System</h3>
+<table>
+	<thead><tr><th>Control</th><th>Description</th></tr></thead>
+	<tbody>
+		<tr><td><strong>Normal</strong></td><td>A normal NES or Famicom game.</td></tr>
+		<tr><td><strong>VS. Sys</strong></td><td>A VS. System arcade game. Enables the <strong>VS. System</strong> group.</td></tr>
+		<tr><td><strong>PlayChoice-10</strong></td><td>A PlayChoice-10 arcade game.</td></tr>
+		<tr><td><strong>Extend</strong></td><td>Another console type (NES 2.0). Enables the <strong>Extend System</strong> group.</td></tr>
+	</tbody>
+</table>
+<p>The <strong>VS. System</strong> group has a <strong>Hardware</strong> list (Normal, RBI Baseball, TKO Boxing, Super Xevious, Ice Climber,
+Dual Normal, Dual Raid on Bungeling Bay) and a <strong>PPU</strong> list with the VS. System PPU variants (RP2C03, RP2C04, RC2C03
+and RC2C05 types). The <strong>Extend System</strong> group has a <strong>Console</strong> list with types such as Bit Corp. Creator
+and the V.R. Tech. VT01-VT369 families.</p>
+
+<h3 id="nes20-extra">Input device and miscellaneous ROMs</h3>
+<table>
+	<thead><tr><th>Control</th><th>Description</th></tr></thead>
+	<tbody>
+		<tr><td><strong>Misc. ROM(s)</strong></td><td>Number of additional ROM chips stored after CHR ROM, 0-3 (NES 2.0).</td></tr>
+		<tr><td><strong>Input Device</strong></td><td>Default expansion device for the game, for example <strong>Standard NES / Famicom Controllers</strong>,
+		<strong>Four-score (NES)</strong>, <strong>Zapper</strong>, <strong>Power Pad Side A</strong>, <strong>Arkanoid Paddle (NES)</strong> or
+		<strong>Family BASIC Keyboard</strong> (NES 2.0).</td></tr>
+	</tbody>
+</table>
+
+<h2 id="buttons">Buttons</h2>
+<table>
+	<thead><tr><th>Control</th><th>Description</th></tr></thead>
+	<tbody>
+		<tr><td><strong>Restore</strong></td><td>Resets all fields to the header values that were last read or saved.</td></tr>
+		<tr><td><strong>Save As</strong></td><td>Checks the fields and asks for a file name. The new file contains the edited header followed by the
+		data of the original file after its header. The default directory is the directory of the original file.</td></tr>
+		<tr><td><strong>Close</strong></td><td>Closes the window without saving.</td></tr>
+	</tbody>
+</table>
+
+<h2 id="validation">Validation</h2>
+<p>After you choose the file name, the editor checks that the values fit the selected format. If a value does not fit, an error
+message is shown. Examples:</p>
+<ul>
+	<li>The mapper number is 256 or more in iNES format, or the submapper is 16 or more.</li>
+	<li>In iNES format, PRG ROM is not a multiple of 16 KB, or PRG RAM or CHR ROM is not a multiple of 8 KB.</li>
+	<li>A size exceeds the limit of the format, for example 4080 KB for PRG ROM in iNES.</li>
+	<li>In NES 2.0, a ROM size cannot be stored exactly. The message names the nearest size that can be stored; select it
+	and save again.</li>
+	<li>The <strong>Misc. ROM(s)</strong> count is not a number or is larger than 3.</li>
+</ul>
+<p>If the mapper is not supported by FCEUX, a warning says that the game will not run properly in FCEUX.</p>
+<div class="note">When a check fails, the file is still written, but with the previously read or saved header instead of the edited
+fields. Correct the value and save again.</div>
+
+<h2 id="usage">Usage</h2>
+<h3 id="fix-header">Fixing a bad header</h3>
+<ol>
+	<li>Load the game and open <strong>Debug &gt; NES Header Editor</strong>.</li>
+	<li>Correct the mapper, mirroring or memory sizes. Select <strong>NES 2.0</strong> if the game needs fields that iNES cannot store.</li>
+	<li>Click <strong>Save As</strong> and save the file under a new name.</li>
+	<li>Load the new file with <strong>File &gt; Open ROM</strong>.</li>
+</ol>
+<p>The header bytes are also shown in the ROM view of the <a href="hex-editor.html">Hex Editor</a>, but they cannot be edited there.</p>

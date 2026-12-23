@@ -304,6 +304,9 @@
     <ClCompile Include="..\src\drivers\common\hq3x.cpp">
       <Filter>drivers\common</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\drivers\common\os_utils.cpp">
+      <Filter>drivers\common</Filter>
+    </ClCompile>
     <ClCompile Include="..\src\drivers\common\scale2x.cpp">
       <Filter>drivers\common</Filter>
     </ClCompile>
@@ -676,6 +679,7 @@
     </ClCompile>
     <ClCompile Include="..\src\video.cpp" />
     <ClCompile Include="..\src\vsuni.cpp" />
+    <ClCompile Include="..\src\boardctl.cpp" />
     <ClCompile Include="..\src\wave.cpp" />
     <ClCompile Include="..\src\x6502.cpp" />
     <ClCompile Include="..\src\emufile.cpp" />
@@ -1142,6 +1146,9 @@
       <Filter>drivers\common</Filter>
     </ClInclude>
     <ClInclude Include="..\src\drivers\common\hq3x.h">
+      <Filter>drivers\common</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\drivers\common\os_utils.h">
       <Filter>drivers\common</Filter>
     </ClInclude>
     <ClInclude Include="..\src\drivers\common\scale2x.h">
@@ -1616,6 +1623,9 @@
       <Filter>include files</Filter>
     </ClInclude>
     <ClInclude Include="..\src\vsuni.h">
+      <Filter>include files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\boardctl.h">
       <Filter>include files</Filter>
     </ClInclude>
     <ClInclude Include="..\src\wave.h">

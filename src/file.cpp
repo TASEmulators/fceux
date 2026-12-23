@@ -19,6 +19,7 @@
  */
 
 #include <cstdio>
+#include <cerrno>
 #include <climits>
 #include <cstdlib>
 #include <cstring>
@@ -32,6 +33,12 @@
 #include "utils/endian.h"
 #include "utils/memory.h"
 #include "utils/md5.h"
+
+// Must precede unzip.h: minizip-ng would otherwise include zlib-ng.h, which conflicts with zlib.h
+#ifndef WIN32
+#include <zlib.h>
+#endif
+
 #ifdef _SYSTEM_MINIZIP
 #ifdef __linux
 #include <minizip/unzip.h>
@@ -49,8 +56,12 @@
 #include "driver.h"
 #include "utils/xstring.h"
 
-#ifndef WIN32
-#include <zlib.h>
+#ifdef _WIN32
+#include <windows.h>
+#include <fcntl.h>
+#include <io.h>
+#else
+#include <unistd.h>
 #endif
 
 using namespace std;
@@ -61,10 +72,134 @@ static char FileExt[2048];	//Includes the . character, as in ".nes"
 char FileBase[2048];
 static char FileBaseDirectory[2048];
 
+FCEU_TempFile::~FCEU_TempFile()
+{
+	if (!close())
+		FCEU_printf("Warning: Could not close or remove temporary file '%s'.\n", filename.c_str());
+}
+
+bool FCEU_TempFile::close()
+{
+	if (!stream)
+		return true;
+
+	bool removed = true;
+#ifndef _WIN32
+	if (deleteOnClose)
+		removed = unlink(filename.c_str()) == 0 || errno == ENOENT;
+#endif
+	const bool closed = fclose(stream) == 0;
+	stream = nullptr;
+	return closed && removed;
+}
+
+bool FCEU_TempFile::overwrite(const void* data, size_t size)
+{
+	if (!stream)
+		return false;
+	clearerr(stream);
+	if (fseek(stream, 0, SEEK_SET) != 0 ||
+		fwrite(data, 1, size, stream) != size ||
+		fflush(stream) != 0)
+		return false;
+
+	// Writing through the existing stream does not discard old trailing bytes.
+#ifdef _WIN32
+	const auto end = _ftelli64(stream);
+	return end >= 0 && _chsize_s(_fileno(stream), end) == 0;
+#else
+	const auto end = ftello(stream);
+	return end >= 0 && ftruncate(fileno(stream), end) == 0;
+#endif
+}
+
+std::unique_ptr<FCEU_TempFile> FCEU_TempFile::create(const char* prefix, bool deleteOnClose)
+{
+	if ( (prefix == nullptr) || std::strpbrk(prefix, "/\\:"))
+	{
+		FCEU_printf("Invalid temporary filename prefix: expected a non-null prefix without path separators or colons.\n");
+		return nullptr;
+	}
+
+	std::unique_ptr<FCEU_TempFile> file(new FCEU_TempFile(deleteOnClose));
+#ifdef _WIN32
+	char directory[MAX_PATH];
+	const DWORD length = GetTempPathA(MAX_PATH, directory);
+	if (length == 0 || length >= MAX_PATH)
+		return nullptr;
+
+	char path[MAX_PATH];
+	for (int attempt = 0; attempt < 10; ++attempt)
+	{
+		const int len = snprintf(path, sizeof(path), "%s%sXXXXXX", directory, prefix);
+		if (len < 0 || static_cast<size_t>(len) >= sizeof(path))
+		{
+			FCEU_printf("Temporary filename is too long.\n");
+			return nullptr;
+		}
+		if (_mktemp_s(path, sizeof(path)) != 0)
+			return nullptr;
+		file->filename = path;
+
+		// _O_EXCL reserves the name atomically; _O_TEMPORARY deletes it on close.
+		const int fd = _open(file->filename.c_str(),
+			_O_CREAT | _O_EXCL | _O_RDWR | _O_BINARY | _O_NOINHERIT |
+				(file->deleteOnClose ? _O_TEMPORARY : 0),
+			_S_IREAD | _S_IWRITE);
+		if (fd == -1)
+		{
+			if (errno == EEXIST)
+				continue;
+			return nullptr;
+		}
+
+		file->stream = _fdopen(fd, "w+b");
+		if (!file->stream)
+		{
+			_close(fd);
+			if (!file->deleteOnClose)
+				remove(file->filename.c_str());
+			return nullptr;
+		}
+		return file;
+	}
+	return nullptr;
+#else
+	const char* directory = std::getenv("TMPDIR");
+	if ( (directory == nullptr) || (*directory == 0) )
+		directory = "/tmp";
+
+	char path[PATH_MAX];
+	const char* separator = directory[strlen(directory) - 1] == '/' ? "" : "/";
+	const int len = snprintf(path, sizeof(path), "%s%s%sXXXXXX", directory, separator, prefix);
+	if (len < 0 || static_cast<size_t>(len) >= sizeof(path))
+	{
+		FCEU_printf("Temporary filename is too long.\n");
+		return nullptr;
+	}
+
+	const int fd = mkstemp(path);
+	if (fd == -1)
+		return nullptr;
+
+	file->stream = fdopen(fd, "w+b");
+	if (!file->stream)
+	{
+		unlink(path);
+		::close(fd);
+		return nullptr;
+	}
+
+	file->filename.reserve(len);
+	file->filename = path;
+	return file;
+#endif
+}
+
 
 void ApplyIPS(FILE *ips, FCEUFILE* fp)
 {
-	uint8 header[5];
+	uint8 header[5]={0};
 	uint32 count=0;
 
 	if(!ips) return;
@@ -115,11 +250,13 @@ void ApplyIPS(FILE *ips, FCEUFILE* fp)
 			}
 			b=fgetc(ips);
 			start=buf+offset;
-			do
+			// A run length of 0 underflows the uint16 size counter in a
+			// do/while(--size) loop and writes 65536 bytes out of bounds.
+			while(size--)
 			{
 				*start=b;
 				start++;
-			} while(--size);
+			}
 		}
 		else		/* Normal patch */
 		{
@@ -272,13 +409,32 @@ FCEUFILE * FCEU_fopen(const char *path, const char *ipsfn, const char *mode, cha
 	std::string archive,fname,fileToOpen;
 	FCEU_SplitArchiveFilename(path,archive,fname,fileToOpen);
 
+	bool rawRom = false;
+	if (read && archive.empty())
+	{
+		FILE *fp = FCEUD_UTF8fopen(fileToOpen.c_str(), "rb");
+		if (fp)
+		{
+			uint8 header[16] = {};
+			size_t bytesRead = fread(header, 1, sizeof(header), fp);
+			fclose(fp);
+
+			rawRom = (bytesRead >= 4 &&
+				(!memcmp(header, "NES\x1a", 4) ||
+				 !memcmp(header, "FDS\x1a", 4) ||
+				 !memcmp(header, "UNIF", 4))) ||
+				(bytesRead >= 5 && !memcmp(header, "NESM\x1a", 5)) ||
+				(bytesRead >= 15 && !memcmp(header + 1, "*NINTENDO-HVC*", 14));
+		}
+	}
 
 	//try to setup the ips file
 	if(ipsfn && read)
 		ipsfile=FCEUD_UTF8fopen(ipsfn,"rb");
 	if(read)
 	{
-		ArchiveScanRecord asr = FCEUD_ScanArchive(fileToOpen);
+		// ROM data can contain an archive signature in its payload; trust its file header first.
+		ArchiveScanRecord asr = rawRom ? ArchiveScanRecord() : FCEUD_ScanArchive(fileToOpen);
 		if (asr.numFilesInArchive < 0)
 		{
 			// error occurred, return
@@ -302,6 +458,7 @@ FCEUFILE * FCEU_fopen(const char *path, const char *ipsfn, const char *mode, cha
 
 
 			//try to read a zip file
+			if (!rawRom)
 			{
 				fceufp = TryUnzip(fileToOpen);
 				if(fceufp) {
@@ -523,6 +680,14 @@ std::string  FCEU_GetPath(int type)
 				return BaseDirectory + PSS + "movies";
 			break;
 		}
+		case FCEUMKF_SNAP:
+		{
+			if(odirs[FCEUIOD_SNAPS])
+				return (odirs[FCEUIOD_SNAPS]);
+			else
+				return BaseDirectory + PSS + "snaps";
+			break;
+		}
 		case FCEUMKF_MEMW:
 		{
 			if(odirs[FCEUIOD_MEMW])
@@ -585,8 +750,6 @@ std::string  FCEU_GetPath(int type)
 
 std::string FCEU_MakePath(int type, const char* filebase)
 {
-	char ret[FILENAME_MAX];
-
 	switch(type)
 	{
 		case FCEUMKF_MOVIE:
@@ -602,7 +765,7 @@ std::string FCEU_MakePath(int type, const char* filebase)
 				return BaseDirectory + PSS + "fcs" + PSS + filebase;
 			break;
 	}
-	return ret;
+	return "";
 }
 
 std::string FCEU_MakeFName(int type, int id1, const char *cd1)

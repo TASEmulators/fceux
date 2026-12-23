@@ -74,13 +74,32 @@ GUIMESSAGE subtitleMessage;
 
 bool vidGuiMsgEna = true;
 
+static GuiMessageHandler_t guiMessageHandler = NULL;
+
+void FCEU_SetGuiMessageHandler(GuiMessageHandler_t handler)
+{
+	guiMessageHandler = handler;
+}
+
+// Offer the current message to the driver. If the driver displays it
+// somewhere else, the video overlay is suppressed.
+static void routeGuiMessage(bool isMovieMsg)
+{
+	GuiMessageHandler_t handler = guiMessageHandler;
+
+	if ( handler && handler( guiMessage.errmsg, isMovieMsg ) )
+	{
+		guiMessage.howlong = 0;
+	}
+}
+
 //for input display
 extern int input_display;
 extern uint32 cur_input_display;
 
 bool oldInputDisplay = false;
 
-unsigned int lastu = 0;
+static unsigned int lastu = 0;
 
 std::string AsSnapshotName ="";			//adelikat:this will set the snapshot name when for s savesnapshot as function
 
@@ -410,9 +429,11 @@ void FCEU_DispMessageOnMovie( __FCEU_PRINTF_FORMAT const char *format, ...)
 
 	if (FCEUI_AviIsRecording() && FCEUI_AviDisableMovieMessages())
 		guiMessage.howlong = 0;
+
+	routeGuiMessage(true);
 }
 
-void FCEU_DispMessage( __FCEU_PRINTF_FORMAT const char *format, int disppos=0, ...)
+void FCEU_DispMessage( __FCEU_PRINTF_FORMAT const char *format, int disppos, ...)
 {
 	va_list ap;
 
@@ -446,6 +467,8 @@ void FCEU_DispMessage( __FCEU_PRINTF_FORMAT const char *format, int disppos=0, .
 			guiMessage.howlong = 0;
 	}
 	#endif
+
+	routeGuiMessage(false);
 }
 
 void FCEU_ResetMessages()
@@ -531,9 +554,7 @@ int SaveSnapshot(void)
 
 	for (u = lastu; u < 99999; ++u)
 	{
-		pp=FCEUD_UTF8fopen(FCEU_MakeFName(FCEUMKF_SNAP,u,"png").c_str(),"rb");
-		if(pp==NULL) break;
-		fclose(pp);
+		if (!CheckFileExists(FCEU_MakeFName(FCEUMKF_SNAP,u,"png").c_str())) break;
 	}
 	lastu = u;
 
@@ -618,7 +639,7 @@ PNGerr:
 }
 
 //overloaded SaveSnapshot for "Savesnapshot As" function
-int SaveSnapshot(char fileName[512])
+int SaveSnapshot(const char *fileName)
 {
 	int totallines=FSettings.LastSLine-FSettings.FirstSLine+1;
 	int x,y;
@@ -772,7 +793,7 @@ void ShowFPS(void)
 	}
 	boopcount++;
 
-	DrawTextTrans(XBuf + ((256 - ClipSidesOffset) - 40) + (FSettings.FirstSLine + 4) * 256, 256, (uint8*)fpsmsg, 0xA0);
+	DrawTextTrans(XBuf + ((256 - ClipSidesOffset) - 40) + (FSettings.FirstSLine + 4) * 256, 256, (uint8*)fpsmsg, FCEU_GUI_WHITE);
 }
 
 bool showPauseCountDown = true;
@@ -801,7 +822,7 @@ static void FCEU_DrawPauseCountDown(uint8 *XBuf)
 
 			if (text[0])
 			{
-				DrawTextTrans(XBuf + ClipSidesOffset + (FSettings.FirstSLine) * 256, 256, (uint8*)text, 0xA0);
+				DrawTextTrans(XBuf + ClipSidesOffset + (FSettings.FirstSLine) * 256, 256, (uint8*)text, FCEU_GUI_WHITE);
 			}
 		}
 	}

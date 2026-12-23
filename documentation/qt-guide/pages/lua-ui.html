@@ -1,0 +1,199 @@
+<p>The <code>ui</code> library lets a Lua script open its own Qt dialogs: build one from a Lua table, or
+load a <code>.ui</code> file made with Qt Designer, then read and set widget properties, call widget
+methods and react to widget signals. Any widget class from the Qt Widgets module can be used. See
+<a href="lua-api.html">Lua API Reference</a> for the rest of the Lua API.</p>
+
+<div class="note">The library needs the Qt UiTools module at build time. <code>ui.available()</code> returns
+<code>false</code> when FCEUX was built without it, and the other functions raise an error.</div>
+
+<ul>
+	<li><a href="#building">Building a dialog from a table</a></li>
+	<li><a href="#uifile">Loading a Qt Designer file</a></li>
+	<li><a href="#handles">Widget handles</a></li>
+	<li><a href="#properties">Properties and values</a></li>
+	<li><a href="#signals">Signals and callbacks</a>, <a href="#update">periodic GUI thread function</a></li>
+	<li><a href="#methods">Calling widget methods</a></li>
+	<li><a href="#lifecycle">Threads and lifecycle</a></li>
+	<li><a href="#example">Example</a></li>
+</ul>
+
+<h2 id="building">Building a dialog from a table: <code>ui.dialog(spec)</code></h2>
+<p><code>ui.dialog</code> creates a hidden top level window from a nested table and returns a
+<a href="#handles">handle</a> for it. Call <code>:show()</code> to display it. Each table describes one
+widget or layout:</p>
+<table>
+	<thead><tr><th>Key</th><th>Meaning</th></tr></thead>
+	<tbody>
+		<tr><td><code>class</code></td><td>Widget class: a Qt class name such as <code>"QPushButton"</code> or one of the short names below. The root defaults to <code>QDialog</code>.</td></tr>
+		<tr><td><code>name</code></td><td>Qt <code>objectName</code>. Named widgets can be reached later through the handle (<code>dlg.name</code>).</td></tr>
+		<tr><td><code>layout</code></td><td><code>"vbox"</code>, <code>"hbox"</code>, <code>"grid"</code> or <code>"form"</code>. On a widget, children go into this layout. A table with a <code>layout</code> but no <code>class</code> is a nested layout.</td></tr>
+		<tr><td>array entries</td><td>Children, in order. A widget with children and no <code>layout</code> gets a vertical layout, except containers (<code>QTabWidget</code>, <code>QStackedWidget</code>, <code>QSplitter</code>, <code>QToolBox</code>, <code>QScrollArea</code>) which take their children directly.</td></tr>
+		<tr><td><code>on</code></td><td>Table of <code>signal = function</code> pairs connected after creation; see <a href="#signals">signals</a>.</td></tr>
+		<tr><td><code>row</code>, <code>col</code>, <code>rowspan</code>, <code>colspan</code></td><td>Position in a parent grid layout. Without <code>row</code> and <code>col</code>, children fill the grid left to right using the grid's <code>columns</code> key (default 2).</td></tr>
+		<tr><td><code>label</code></td><td>Row label in a parent form layout.</td></tr>
+		<tr><td><code>stretch</code>, <code>align</code></td><td>Stretch factor and placement (for example <code>"AlignRight|AlignTop"</code>) inside a parent box or grid layout. <code>alignment</code> without the abbreviation is the widget property of the same name, as on <code>QLabel</code>.</td></tr>
+		<tr><td><code>tab</code></td><td>Tab or page title when the parent is a <code>QTabWidget</code> or <code>QToolBox</code>. Falls back to <code>title</code>, then <code>name</code>.</td></tr>
+		<tr><td><code>{ stretch = n }</code>, <code>{ spacer = "horizontal"|"vertical" }</code></td><td>A stretch or spacer item instead of a widget.</td></tr>
+		<tr><td>any other key</td><td>A widget property, applied after creation (<code>text</code>, <code>minimum</code>, <code>checked</code>, <code>toolTip</code>, ...). <code>title</code> maps to <code>windowTitle</code> on windows. Range properties are applied before <code>value</code>-like ones.</td></tr>
+	</tbody>
+</table>
+<p>Short class names: <code>button</code>, <code>toolbutton</code>, <code>label</code>, <code>checkbox</code>,
+<code>radio</code>, <code>lineedit</code>, <code>textedit</code>, <code>plaintextedit</code>,
+<code>spinbox</code>, <code>doublespinbox</code>, <code>slider</code>, <code>dial</code>, <code>progressbar</code>,
+<code>combobox</code>, <code>listwidget</code>, <code>tablewidget</code>, <code>treewidget</code>,
+<code>groupbox</code>, <code>tabs</code>, <code>page</code>, <code>widget</code>, <code>frame</code>,
+<code>line</code>, <code>scrollarea</code>, <code>splitter</code>, <code>stack</code>, <code>toolbox</code>,
+<code>lcd</code>, <code>dateedit</code>, <code>timeedit</code>, <code>calendar</code>. Names are
+case-insensitive; anything else is passed to Qt as a class name.</p>
+<p>Errors name the offending table, for example <code>ui.dialog: dialog[2][1]: unknown widget class
+'QFoo'</code>, where the indices follow the array entries from the root.</p>
+
+<h2 id="uifile">Loading a Qt Designer file: <code>ui.load(path)</code></h2>
+<p><code>ui.load</code> builds the widget tree described by a <code>.ui</code> file and returns a handle
+for its top level widget, hidden until <code>:show()</code>. Relative paths are resolved from the script's
+folder, which is the current directory while a script runs. Properties and signal connections set in
+Designer are applied by Qt. Only standard Qt widgets are available; promoted or custom classes are not
+created. Use the Dialog or Widget template; both are shown as a separate window.</p>
+
+<h2 id="handles">Widget handles</h2>
+<p>Handles are returned by <code>ui.dialog</code>, <code>ui.load</code> and child lookups. Indexing a
+handle checks, in order: a handle method, a child widget with that <code>objectName</code> (cached in the
+handle once found), then a property of the widget. Assigning to a handle field sets a property. Use
+<code>:widget(name)</code> when a child is named like a method, for example a button named
+<code>close</code>.</p>
+<table>
+	<thead><tr><th>Method</th><th>Behavior</th></tr></thead>
+	<tbody>
+		<tr><td><code>h:show()</code>, <code>h:hide()</code>, <code>h:close()</code>, <code>h:raise()</code></td><td>Show (and bring to front), hide, close or raise the widget. Closing a script window hides it; the handle stays valid.</td></tr>
+		<tr><td><code>h:exec()</code></td><td>Runs a <code>QDialog</code> modally and returns its result code (<code>1</code> for <code>accept</code>). The script blocks until the dialog closes; <strong>Stop</strong> still works afterwards.</td></tr>
+		<tr><td><code>h:get(property)</code>, <code>h:set(property, value)</code></td><td>Read or write a Qt property by name. Unknown properties and unconvertible values raise an error. <code>set</code> returns the handle.</td></tr>
+		<tr><td><code>h:call(method, ...)</code></td><td>Invoke a slot or invokable method by name and return its result, if any; see <a href="#methods">methods</a>.</td></tr>
+		<tr><td><code>h:on(signal, fn)</code></td><td>Connect a signal; <code>onsignal</code> is an alias. Returns the handle.</td></tr>
+		<tr><td><code>h:widget(name)</code></td><td>Find a descendant by <code>objectName</code>; returns <code>nil</code> if absent. <code>child</code> is an alias.</td></tr>
+		<tr><td><code>h:destroy()</code></td><td>Delete the widget (and, for a top level widget, everything in it). The handle becomes invalid.</td></tr>
+		<tr><td><code>h:adjustsize()</code></td><td>Resize to the layout's preferred size.</td></tr>
+		<tr><td><code>h:valid()</code>, <code>h:name()</code>, <code>h:class()</code></td><td>Whether the widget still exists, its <code>objectName</code>, and its Qt class name.</td></tr>
+	</tbody>
+</table>
+<p><code>ui.closeall()</code> destroys every window the script created. Reading a field of a handle whose
+widget was destroyed returns <code>nil</code>; writing raises an error. <code>ui.available()</code>,
+<code>ui.onguithread()</code> and <code>ui.registerupdate(fn)</code> are described below.</p>
+
+<h2 id="properties">Properties and values</h2>
+<p>Any <code>Q_PROPERTY</code> of the widget can be read or written. Values convert as follows:</p>
+<table>
+	<thead><tr><th>Qt type</th><th>Lua value</th></tr></thead>
+	<tbody>
+		<tr><td><code>bool</code>, numbers, <code>QString</code></td><td>boolean, number, string. Numbers are accepted for strings and vice versa where Qt can convert.</td></tr>
+		<tr><td>enums and flags (<code>orientation</code>, <code>alignment</code>, <code>echoMode</code>, ...)</td><td>The key name as a string, with or without scope: <code>"Horizontal"</code> or <code>"Qt::Horizontal"</code>; flags combine with <code>|</code>. Numbers are accepted when writing.</td></tr>
+		<tr><td><code>QStringList</code></td><td>Array of strings.</td></tr>
+		<tr><td><code>QSize</code>, <code>QPoint</code>, <code>QRect</code></td><td>Tables with <code>width</code>/<code>height</code>, <code>x</code>/<code>y</code> or all four; arrays in that order are accepted when writing.</td></tr>
+		<tr><td><code>QColor</code></td><td><code>"#rrggbb"</code>, a color name, or <code>{r, g, b [, a]}</code> when writing.</td></tr>
+		<tr><td><code>QFont</code></td><td>Table with <code>family</code>, <code>pointSize</code>, <code>bold</code>, <code>italic</code>, <code>underline</code>; a family name string is accepted when writing.</td></tr>
+		<tr><td><code>QPixmap</code>, <code>QIcon</code></td><td>An image file path when writing.</td></tr>
+		<tr><td><code>QDate</code>, <code>QTime</code>, <code>QDateTime</code>, <code>QKeySequence</code>, <code>QUrl</code></td><td>Strings in ISO or Qt portable format.</td></tr>
+	</tbody>
+</table>
+<p>A few pseudo properties cover item widgets, which have no property API for their contents:
+<code>items</code> on <code>QComboBox</code> and <code>QListWidget</code> (array of strings, read and
+write), <code>selectedItems</code> and <code>currentText</code> on <code>QListWidget</code> (read), and
+<code>horizontalHeaderLabels</code>/<code>verticalHeaderLabels</code> on <code>QTableWidget</code> (write).</p>
+
+<h2 id="signals">Signals and callbacks</h2>
+<p><code>h:on("clicked", fn)</code> or <code>on = { clicked = fn }</code> in a spec connects any signal of
+the widget. Give a bare name to use the first signal with that name, or a full signature such as
+<code>"valueChanged(int)"</code>. The callback receives the widget handle followed by the signal's
+arguments, converted like properties. Item pointers (<code>QListWidgetItem*</code>,
+<code>QTreeWidgetItem*</code>) arrive as the item text; <code>QTableWidgetItem*</code> as a table with
+<code>row</code>, <code>column</code> and <code>text</code>; other pointer arguments as <code>nil</code>.</p>
+<p>When the user operates a widget, the callback runs at once on the GUI thread, as soon as the
+emulator thread has finished its current frame, with the emulator lock held. Widget access inside it is
+therefore direct, and emulator state (memory, registers, save states) can be used as in
+<code>emu.registerafter</code>. A signal raised by the script itself (for example
+<code>h:call("click")</code> or a property write that emits <code>valueChanged</code>) is queued instead
+and delivered when the current ui call returns, at the latest at the next frame boundary.</p>
+<p>Callbacks cannot call <code>emu.frameadvance()</code>. This applies to every FCEUX callback, since
+only the main script runs as a coroutine that can yield; a callback that tries it raises an error and
+the script stops. Record what happened in a variable and let the main loop act on it. An error in a
+callback stops the script, as with other callbacks.</p>
+
+<h3 id="update">Periodic GUI thread function: <code>ui.registerupdate(fn)</code></h3>
+<p><code>fn</code> runs about every 20 ms on the GUI thread with the emulator lock held, like a signal
+callback without a triggering widget. Use it to refresh widgets from emulator state without paying a
+round trip per access, or to poll widget values. It returns the previously registered function;
+pass <code>nil</code> to clear. It keeps running after the main script has returned, until the script is
+stopped. Keep it short: the emulator thread waits while it runs.</p>
+<p><code>ui.onguithread()</code> returns whether the calling code is on the GUI thread, which is the case
+inside signal callbacks, inside the update function and before the script's first
+<code>emu.frameadvance()</code>.</p>
+
+<h2 id="methods">Calling widget methods</h2>
+<p><code>h:call(name, ...)</code> reaches every slot and <code>Q_INVOKABLE</code> method of the widget:
+<code>h:call("click")</code> on a button, <code>h:call("setFocus")</code>,
+<code>h:call("clear")</code> or <code>h:call("append", text)</code> on a text edit,
+<code>h:call("setRange", 0, 99)</code> on a progress bar or slider. Arguments convert to the method's
+parameter types; the first overload with a matching argument count that accepts the values is used.
+Plain C++ methods are not reachable this way, so these are added for the common item widgets:</p>
+<table>
+	<thead><tr><th>Widget</th><th>Extra methods</th></tr></thead>
+	<tbody>
+		<tr><td><code>QComboBox</code>, <code>QListWidget</code></td><td><code>addItem(text)</code>, <code>addItems(list)</code>, <code>insertItem(index, text)</code>, <code>removeItem(index)</code>, <code>setItemText(index, text)</code>, <code>itemText(index)</code>; <code>findText(text)</code> on combo boxes. Indices start at 0, as in Qt.</td></tr>
+		<tr><td><code>QTableWidget</code></td><td><code>setItem(row, column, text)</code>, <code>item(row, column)</code>, <code>setHorizontalHeaderLabels(list)</code>, <code>setVerticalHeaderLabels(list)</code>. Set <code>rowCount</code> and <code>columnCount</code> first.</td></tr>
+		<tr><td><code>QTabWidget</code></td><td><code>setTabText(index, text)</code>, <code>tabText(index)</code>, <code>setTabEnabled(index, bool)</code>.</td></tr>
+		<tr><td><code>QSplitter</code></td><td><code>setSizes(list)</code>, <code>sizes()</code>.</td></tr>
+		<tr><td><code>QSpinBox</code>, <code>QDoubleSpinBox</code></td><td><code>setRange(min, max)</code>.</td></tr>
+		<tr><td>any widget</td><td><code>resize(w, h)</code>, <code>move(x, y)</code>, <code>setFixedSize(w, h)</code>, <code>activateWindow()</code>.</td></tr>
+	</tbody>
+</table>
+
+<h2 id="lifecycle">Threads and lifecycle</h2>
+<ul>
+	<li>Widgets belong to the GUI thread. A <code>ui</code> call made on the GUI thread (signal callbacks,
+	the update function, the script before its first <code>emu.frameadvance()</code>) runs directly. A call
+	from the main loop on the emulator thread waits for the GUI thread to perform it; the emulator lock is
+	released while waiting, the same mechanism that keeps the GUI responsive during long scripts. Either
+	way, property reads return the current state. A few calls per frame from the main loop are cheap;
+	for heavy widget traffic use <code>ui.registerupdate</code>.</li>
+	<li><code>ui</code> functions cannot be used inside a memory hook callback
+	(<code>memory.registerread/write/exec</code>), which runs in the middle of a CPU instruction. Such a
+	call raises an error and stops the script.</li>
+	<li>Script windows are children of the main window unless the GUI option for separate taskbar entries
+	is set. Closing one with its title bar button hides it.</li>
+	<li>All windows created by a script are destroyed when the script stops, errors out or is restarted.
+	A script may return after creating a dialog; its callbacks and update function keep running until it
+	is stopped.</li>
+	<li><code>h:exec()</code>, <code>gui.popup</code>, <code>input.popup</code>,
+	<code>input.openfilepopup</code> and <code>input.savefilepopup</code> show native Qt dialogs. Called
+	from a GUI thread callback they pause emulation while the dialog is open.</li>
+</ul>
+
+<h2 id="example">Example</h2>
+<pre>local watch = 0x0075
+
+local dlg = ui.dialog{
+	title = "RAM Poker", layout = "form",
+	{ class = "lineedit", name = "addr", label = "Address", text = string.format("%04X", watch) },
+	{ class = "spinbox", name = "value", label = "Value", minimum = 0, maximum = 255 },
+	{ class = "label", name = "current", label = "Current" },
+	{ layout = "hbox",
+		{ class = "button", name = "write", text = "Write", on = { clicked = function()
+			memory.writebyte(watch, dlg.value.value)
+		end } },
+		{ class = "checkbox", name = "freeze", text = "Freeze" },
+	},
+}
+dlg.addr:on("editingFinished", function(w)
+	watch = tonumber(w.text, 16) or watch
+end)
+dlg:show()
+
+while true do
+	emu.frameadvance()
+	if dlg.freeze.checked then
+		memory.writebyte(watch, dlg.value.value)
+	end
+	dlg.current.text = tostring(memory.readbyte(watch))
+end
+</pre>
+<p>The bundled script <code>UiDialogExample.lua</code> shows more widgets, including tabs, a grid layout,
+a list and a table.</p>

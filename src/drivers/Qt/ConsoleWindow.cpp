@@ -44,10 +44,13 @@
 #include <QDesktopServices>
 #include <QStyleFactory>
 #include <QApplication>
+#include <QGuiApplication>
 #include <QActionGroup>
 #include <QShortcut>
 #include <QUrl>
 #include <QDir>
+#include <QStatusBar>
+#include <QEvent>
 
 #include "../../fceu.h"
 #include "../../fds.h"
@@ -58,7 +61,11 @@
 #include "../../state.h"
 #include "../../cheat.h"
 #include "../../profiler.h"
+#ifdef __FCEU_TEST_SERVER_ENABLE__
+#include "Qt/TestServer.h"
+#endif
 #include "../../version.h"
+#include "../../video.h"
 #include "common/os_utils.h"
 #include "utils/timeStamp.h"
 
@@ -70,15 +77,19 @@
 #include "Qt/dface.h"
 #include "Qt/input.h"
 #include "Qt/throttle.h"
+#include "Qt/VsyncMonitor.h"
 #include "Qt/ColorMenu.h"
 #include "Qt/ConsoleWindow.h"
+
 #include "Qt/InputConf.h"
 #include "Qt/GamePadConf.h"
+#include "Qt/BoardControl.h"
+#include "Qt/GamePadFileBrowser.h"
+#include "Qt/GamePadMenuBrowser.h"
 #include "Qt/FamilyKeyboard.h"
 #include "Qt/HotKeyConf.h"
 #include "Qt/PaletteConf.h"
 #include "Qt/PaletteEditor.h"
-#include "Qt/HelpPages.h"
 #include "Qt/GuiConf.h"
 #include "Qt/AviRecord.h"
 #include "Qt/AviRiffViewer.h"
@@ -86,9 +97,17 @@
 #include "Qt/MovieRecord.h"
 #include "Qt/MovieOptions.h"
 #include "Qt/StateRecorderConf.h"
+#ifdef FCEUX_HAS_RETRO_ACHIEVEMENTS
+#include "Qt/RetroAchievements/RetroAchievements.h"
+#include "Qt/RetroAchievements/RetroAchievementsConf.h"
+#include "Qt/RetroAchievements/RetroAchievementsList.h"
+#include "Qt/RetroAchievements/RetroAchievementsToast.h"
+#endif
 #include "Qt/TimingConf.h"
 #include "Qt/FrameTimingStats.h"
+#include "Qt/ProfilerDialog.h"
 #include "Qt/LuaControl.h"
+#include "Qt/LuaSourceDebugger.h"
 #include "Qt/QtScriptManager.h"
 #include "Qt/CheatsConf.h"
 #include "Qt/GameGenie.h"
@@ -96,7 +115,12 @@
 #include "Qt/TraceLogger.h"
 #include "Qt/CodeDataLogger.h"
 #include "Qt/ConsoleDebugger.h"
+#include "Qt/WindowLayoutManager.h"
+#include "Qt/StateSlotViewer.h"
+#include "Qt/StateRecorderTimeline.h"
 #include "Qt/ConsoleUtilities.h"
+#include "Qt/ConsoleTextOverlay.h"
+#include "Qt/TextOverlayDisplay.h"
 #include "Qt/ConsoleSoundConf.h"
 #include "Qt/ConsoleVideoConf.h"
 #include "Qt/MsgLogViewer.h"
@@ -116,12 +140,29 @@
 void qt_set_sequence_auto_mnemonic(bool enable);
 #endif
 
+// Called by the emulator core for each message. Returns true when the
+// message is displayed in the status bar rather than on the video.
+static bool guiMessageToStatusBar(const char *msg, bool isMovieMsg)
+{
+	(void)isMovieMsg;
+	consoleWin_t *win = consoleWindow;
+
+	if ( (win == nullptr) || !win->isStatusBarVisible() )
+	{
+		return false;
+	}
+	win->postStatusMessage( msg );
+	return true;
+}
+
 consoleWin_t::consoleWin_t(QWidget *parent)
 	: QMainWindow( parent )
 {
 	int opt, xWinPos = -1, yWinPos = -1, xWinSize = 256, yWinSize = 240;
 	int videoDriver = 0;
 	int setFullScreen = false;
+
+	FCEU_PROFILER_SET_THREAD_NAME("GUI");
 
 	//QString libpath = QLibraryInfo::location(QLibraryInfo::PluginsPath);
 	//printf("LibPath: '%s'\n", libpath.toLocal8Bit().constData() );
@@ -155,25 +196,95 @@ consoleWin_t::consoleWin_t(QWidget *parent)
 	viewport_GL      = NULL;
 	viewport_SDL     = NULL;
 	viewport_QWidget = NULL;
+#ifdef FCEUX_HAS_QT_VULKAN
+	viewport_Vulkan  = NULL;
+#endif
+#ifdef FCEUX_HAS_QT_RHI
+	viewport_Rhi     = nullptr;
+#endif
 	viewport_Interface = NULL;
+
+	viewportContainer = new QWidget(this);
+	viewportLayout = new QVBoxLayout(viewportContainer);
+	viewportLayout->setContentsMargins(0, 0, 0, 0);
+	viewportLayout->setSpacing(0);
+	setCentralWidget(viewportContainer);
 
 	contextMenuEnable      = false;
 	soundUseGlobalFocus    = false;
-	mainMenuEmuPauseSet    = false;
-	mainMenuEmuWasPaused   = false;
-	mainMenuPauseWhenActv  = false;
+	gamePadMenuActive      = false;
+	menuAccessPauseEnabled = false;
 	autoHideMenuFullscreen = false;
 	redrawVideoRequest     = false;
 
 	createMainMenu();
 
-	g_config->getOption( "SDL.PauseOnMainMenuAccess", &mainMenuPauseWhenActv );
+	connect(this, &consoleWin_t::romUnload, this, []()
+	{
+		clearFramePresentHistory();
+	});
+
+	{
+		// Emulator messages are shown here instead of on the video when visible
+		int showStatusBar = 0;
+		g_config->getOption( "SDL.ShowStatusBar", &showStatusBar );
+
+		statusBar()->setVisible( showStatusBar != 0 );
+		statusBarMsgRouted = (showStatusBar != 0);
+		statusBarAct->setChecked( showStatusBar != 0 );
+
+		connect( this, &consoleWin_t::statusMessageRequest, this, &consoleWin_t::showStatusMessage, Qt::QueuedConnection );
+
+		FCEU_SetGuiMessageHandler( guiMessageToStatusBar );
+	}
+
+	// Set FCEUX_TEXT_OVERLAY_DEMO=1 to show a few test items on the video
+	if ( qEnvironmentVariableIntValue( "FCEUX_TEXT_OVERLAY_DEMO" ) != 0 )
+	{
+		typedef ConsoleTextOverlay T;
+		T *overlay = T::instance();
+
+		T::Handle title = overlay->createItem();
+		overlay->setText( title, "FCEUX TEXT OVERLAY DEMO" );
+		overlay->setColor( title, QColor( 255, 255, 0 ) );
+		overlay->setPlacement( title, { T::REGION_TOP_BAR, T::REGION_LEFT_BAR }, T::ANCHOR_TOP_LEFT );
+
+		T::Handle bar = overlay->createItem();
+		overlay->setText( bar, "Dead space item (bottom bar, else image)" );
+		overlay->setColor( bar, QColor( 80, 255, 80 ) );
+		overlay->setPlacement( bar, { T::REGION_BOTTOM_BAR, T::REGION_RIGHT_BAR }, T::ANCHOR_BOTTOM_RIGHT );
+
+		T::Handle tick = overlay->createItem();
+		overlay->setColor( tick, QColor( 255, 255, 255 ) );
+		overlay->setPlacement( tick, { T::REGION_TOP_BAR, T::REGION_LEFT_BAR }, T::ANCHOR_TOP_LEFT );
+
+		QTimer *demoTimer = new QTimer( this );
+		connect( demoTimer, &QTimer::timeout, this, [tick]()
+		{
+			static int count = 0;
+			ConsoleTextOverlay::instance()->setText( tick, QString("Updates: %1").arg( ++count ) );
+		});
+		demoTimer->start( 1000 );
+	}
+
+	g_config->getOption( "SDL.PauseOnMainMenuAccess", &menuAccessPauseEnabled );
 	g_config->getOption( "SDL.AutoHideMenuFullsreen", &autoHideMenuFullscreen );
 	g_config->getOption( "SDL.ContextMenuEnable", &contextMenuEnable );
 	g_config->getOption( "SDL.Sound.UseGlobalFocus", &soundUseGlobalFocus );
 	g_config->getOption ("SDL.VideoDriver", &videoDriver);
 
 	loadVideoDriver( videoDriver );
+
+	{
+		// Restore the dock widget visibility and placement
+		std::string dockState;
+		g_config->getOption( "SDL.MainWindowDockState", &dockState );
+
+		if ( dockState.size() > 0 )
+		{
+			restoreState( QByteArray::fromBase64( QByteArray( dockState.c_str() ) ) );
+		}
+	}
 
 	setWindowTitle( tr(FCEU_NAME_AND_VERSION) );
 	setWindowIcon(QIcon(":fceux1.png"));
@@ -183,8 +294,26 @@ consoleWin_t::consoleWin_t(QWidget *parent)
 	emulatorThread = new emulatorThread_t(this);
 
 	connect(emulatorThread, &QThread::finished, emulatorThread, &QObject::deleteLater);
-	connect(emulatorThread, SIGNAL(frameFinished(void)), this, SLOT(emuFrameFinish(void)) );
-	connect(emulatorThread, SIGNAL(loadRomRequest(QString)), this, SLOT(loadRomRequestCB(QString)) );
+	connect(emulatorThread, &emulatorThread_t::frameFinished, this, [this]() {
+		// Coalesce viewport wakeups before they enter the GUI queue. Other subscribers
+		// (such as TAS Editor) still receive every frameFinished signal.
+		if (!frameFinishPending.exchange(true))
+		{
+#ifdef __FCEU_TEST_SERVER_ENABLE__
+			static uint32_t sent = 0;
+			testPresentationMark("signal-send", ++sent);
+#endif
+			QMetaObject::invokeMethod(this, [this]() {
+#ifdef __FCEU_TEST_SERVER_ENABLE__
+				static uint32_t received = 0;
+				testPresentationMark("signal-receive", ++received);
+#endif
+				frameFinishPending.store(false);
+				emuFrameFinish();
+			}, Qt::QueuedConnection);
+		}
+	}, Qt::DirectConnection);
+	connect(emulatorThread, SIGNAL(loadRomRequest(QString)), this, SLOT(loadRomRequestCB(QString)), Qt::QueuedConnection );
 
 	connect( gameTimer, &QTimer::timeout, this, &consoleWin_t::updatePeriodic );
 
@@ -273,15 +402,12 @@ consoleWin_t::consoleWin_t(QWidget *parent)
 	refreshRate = 0.0;
 	updateCounter = 0;
 	recentRomMenuReset = false;
-	helpWin = 0;
 
 	// Viewport Cursor Type and Visibility
 	loadCursor();
 
 	// Create AVI Recording Disk Thread
 	aviDiskThread = new AviRecordDiskThread_t(this);
-
-	scrHandlerConnected = false;
 
 	// Register State Load Callback with Emulation Core
 	auto stateLoadCallback = []( bool loadSuccess )
@@ -306,6 +432,37 @@ consoleWin_t::consoleWin_t(QWidget *parent)
 		}
 	};
 	FCEU_SetCheatChangeEventCallback( cheatChangeCallback, this );
+
+	// Register window types and the main window with the window layout manager
+	WindowLayoutManager *layoutMgr = WindowLayoutManager::instance();
+
+	layoutMgr->registerType( "MainWindow"     , tr("Main Window")             , true );
+	layoutMgr->registerType( "Debugger"       , tr("Debugger")                , true , [this]{ openDebugWindow(); } );
+	layoutMgr->registerType( "HexEditor"      , tr("Hex Editor")              , false, [this]{ openHexEditor(); } );
+	layoutMgr->registerType( "PPUViewer"      , tr("PPU Viewer")              , true , [this]{ openPPUViewer(); } );
+	layoutMgr->registerType( "SpriteViewer"   , tr("Sprite Viewer")           , true , [this]{ openOAMViewer(); } );
+	layoutMgr->registerType( "NameTableViewer", tr("Name Table Viewer")       , true , [this]{ openNTViewer(); } );
+	layoutMgr->registerType( "TraceLogger"    , tr("Trace Logger")            , true , [this]{ openTraceLogger(); } );
+	layoutMgr->registerType( "CodeDataLogger" , tr("Code/Data Logger")        , true , [this]{ openCodeDataLogger(); } );
+	layoutMgr->registerType( "GameGenie"      , tr("Game Genie Encode/Decode"), true , [this]{ openGGEncoder(); } );
+	layoutMgr->registerType( "Cheats"         , tr("Cheats")                  , true , [this]{ openCheats(); } );
+	layoutMgr->registerType( "RamSearch"      , tr("RAM Search")              , true , [this]{ openRamSearch(); } );
+	layoutMgr->registerType( "RamWatch"       , tr("RAM Watch")               , false, [this]{ openRamWatch(); } );
+	layoutMgr->registerType( "FrameTiming"    , tr("Frame Timing")            , true , [this]{ openTimingStatWin(); } );
+	layoutMgr->registerType( "Profiler"       , tr("Profiler")                , false, [this]{ openProfilerWin(); } );
+	layoutMgr->registerType( "PaletteEditor"  , tr("Palette Editor")          , true , [this]{ openPaletteEditorWin(); } );
+	layoutMgr->registerType( "AviRiffViewer"  , tr("AVI RIFF Viewer")         , false, [this]{ openAviRiffViewer(); } );
+	layoutMgr->registerType( "NesHeaderEditor", tr("NES Header Editor")       , false, [this]
+	{
+		// Only restore for a loaded iNES cartridge, otherwise the editor would
+		// prompt for a file or show an error during the layout load.
+		if ( (GameInfo != nullptr) && (GameInfo->type == GIT_CART) )
+		{
+			openNesHeaderEditor();
+		}
+	});
+
+	layoutMgr->registerWindow( this, "MainWindow" );
 }
 
 consoleWin_t::~consoleWin_t(void)
@@ -313,8 +470,15 @@ consoleWin_t::~consoleWin_t(void)
 	QSize w;
 	QClipboard *clipboard;
 
+	WindowLayoutManager::instance()->unregisterWindow( this );
+
+	FCEU_SetGuiMessageHandler( NULL );
+	ConsoleTextOverlay::instance()->setChangedCallback( nullptr );
+
 	// Save window size and image scaling parameters at app exit.
 	w = size();
+
+	g_config->setOption( "SDL.MainWindowDockState", QMainWindow::saveState().toBase64().constData() );
 
 	// Only Save window size if not fullscreen and not maximized
 	if ( !isFullScreen() && !isMaximized() )
@@ -421,46 +585,76 @@ void consoleWin_t::videoReset(void)
 
 void consoleWin_t::initScreenHandler(void)
 {
-	if ( !scrHandlerConnected )
+	QWidget *w = this->window();
+
+	// This needs to be scheduled after window creation. Recreating the native
+	// window (video driver switch) replaces the QWindow, so connect to the new one.
+	if ( w != NULL)
 	{
-		QWidget *w;
-		
-		w = this->window();
+		QWindow *hdl = w->windowHandle();
 
-		// This needs to be scheduled after window creation.
-		if ( w != NULL)
+		if ( (hdl != NULL) && (hdl != scrHandlerWindow) )
 		{
-			QWindow *hdl = w->windowHandle();
+			scrHandlerWindow = hdl;
 
-			if (hdl != NULL)
+			vsyncMonitorSetWindow( (void*)hdl->winId() );
+
+			connect( hdl, &QWindow::screenChanged, this, [this](QScreen *scr)
 			{
-				//printf("Connecting to screenChanged Signal\n");
-				connect( hdl, SIGNAL(screenChanged(QScreen*)), this, SLOT(winScreenChanged(QScreen*)) );
-				scrHandlerConnected = true;
+				winScreenChanged( scr, true );
+			} );
+			winScreenChanged( hdl->screen(), false );
 
-				winScreenChanged( hdl->screen() );
-
-				connect( hdl, SIGNAL(activeChanged(void)), this, SLOT(winActiveChanged(void)) );
-			}
+			connect( hdl, SIGNAL(activeChanged(void)), this, SLOT(winActiveChanged(void)) );
 		}
 	}
-
 }
 
-void consoleWin_t::winScreenChanged(QScreen *scr)
+void consoleWin_t::winScreenChanged(QScreen *scr, bool showNotice)
 {
-	if ( scr == NULL )
+	if ( scr == nullptr )
 	{
 		return;
 	}
 	refreshRate = scr->refreshRate();
-	printf("Screen Refresh Rate: %f\n", scr->refreshRate() );
+
+	QString name = scr->name();
+	const QString model = scr->model();
+	if ( !model.isEmpty() && model != name )
+	{
+		name = name.isEmpty() ? model : QStringLiteral("%1 (%2)").arg(model, name);
+	}
+	if ( name.isEmpty() )
+	{
+		name = QStringLiteral("unnamed");
+	}
+
+	// Scaling Qt's logical dimensions can give the wrong pixel resolution.
+	const QRect geometry = scr->geometry();
+	FCEU_printf("Screen: '%s', logical geometry %d x %d at (%d, %d), scale %.2f, %.3f Hz\n",
+		qUtf8Printable(name), geometry.width(), geometry.height(), geometry.x(), geometry.y(),
+		scr->devicePixelRatio(), refreshRate );
+
+	if ( showNotice )
+	{
+		const QString statusMessage = QStringLiteral("Screen: %1 (%2 Hz)")
+			.arg(name)
+			.arg(refreshRate, 0, 'f', 1);
+		postStatusMessage(qUtf8Printable(statusMessage));
+	}
+	emit refreshRateChanged(refreshRate);
 
 	//printf("Screen Changed: %p\n", scr );
 	if ( viewport_GL != NULL )
 	{
 		viewport_GL->screenChanged( scr );
 	}
+#ifdef FCEUX_HAS_QT_RHI
+	if ( viewport_Rhi != nullptr )
+	{
+		viewport_Rhi->screenChanged( scr );
+	}
+#endif
 }
 
 void consoleWin_t::winActiveChanged(void)
@@ -602,7 +796,7 @@ void consoleWin_t::setViewportAspect(void)
 
 void consoleWin_t::setMenuAccessPauseEnable( bool enable )
 {
-	mainMenuPauseWhenActv = enable;
+	menuAccessPauseEnabled = enable;
 }
 
 void consoleWin_t::setContextMenuEnable( bool enable )
@@ -693,6 +887,7 @@ Qt::CursorShape consoleWin_t::getViewerCursor(void)
 
 void consoleWin_t::resizeEvent(QResizeEvent *event)
 {
+	FCEU_PROFILE_FUNC("MainWindow resizeEvent");
 	if ( firstResize )
 	{
 		// We are assuming that window has been exposed and all sizing of menu is finished
@@ -720,12 +915,13 @@ void consoleWin_t::showErrorMsgWindow()
 {
 	QMessageBox msgBox(this);
 
-	FCEU_WRAPPER_LOCK();
-	msgBox.resize( this->size() );
-	msgBox.setIcon( QMessageBox::Critical );
-	msgBox.setText( tr(errorMsg.c_str()) );
-	errorMsg.clear();
-	FCEU_WRAPPER_UNLOCK();
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+		msgBox.resize( this->size() );
+		msgBox.setIcon( QMessageBox::Critical );
+		msgBox.setText( tr(errorMsg.c_str()) );
+		errorMsg.clear();
+	}
 	//msgBox.show();
 	msgBox.exec();
 }
@@ -735,6 +931,24 @@ void consoleWin_t::QueueErrorMsgWindow( const char *msg )
 	errorMsg.append( msg );
 	errorMsg.append("\n");
 	errorMsgValid = true;
+}
+
+bool consoleWin_t::event(QEvent *event)
+{
+	if (event->type() == QEvent::UpdateRequest)
+	{
+		// Repaints and flushes the window's backing store, which composites the
+		// viewport and presents (swaps) the whole window
+		FCEU_PROFILE_FUNC("Window Backing Store Flush");
+		return QMainWindow::event(event);
+	}
+	if ((event->type() == QEvent::WinIdChange) && internalWinId())
+	{
+		// Qt recreates the native window when a video driver needs a different surface
+		// type (for example switching to OpenGL); the vblank monitor needs the new handle.
+		vsyncMonitorSetWindow( (void*)internalWinId() );
+	}
+	return QMainWindow::event(event);
 }
 
 void consoleWin_t::closeEvent(QCloseEvent *event)
@@ -772,6 +986,18 @@ void consoleWin_t::dragEnterEvent(QDragEnterEvent *event)
 {
 	if (event->mimeData()->hasUrls() )
 	{
+		// While the TAS editor is active, ROM and state loads are refused,
+		// so only accept Lua script drops for the visual drag feedback.
+		if ( !FCEU_IsValidUI( FCEUI_OPENGAME ) )
+		{
+			const QList<QUrl> urls = event->mimeData()->urls();
+			const QString suffix = QFileInfo( urls[0].toString( QUrl::PreferLocalFile ) ).suffix();
+
+			if ( suffix.compare("lua", Qt::CaseInsensitive) != 0 )
+			{
+				return;
+			}
+		}
 		event->acceptProposedAction();
 	}
 }
@@ -787,17 +1013,27 @@ void consoleWin_t::dropEvent(QDropEvent *event)
 		QFileInfo fi( filename );
 		QString suffix = fi.suffix();
 
-		bool isStateSaveFile = (suffix.size() == 3) && 
-						(suffix[0] == 'f') && (suffix[1] == 'c') &&
-							( (suffix[2] == 's') || suffix[2].isDigit() );
+		// .fcs, or .fc followed by 1 to 3 digits (slot ids 0 - 999)
+		bool isStateSaveFile = (suffix.size() >= 3) && (suffix.size() <= 5) &&
+						suffix.startsWith("fc");
+
+		if (isStateSaveFile)
+		{
+			const QString slotStr = suffix.mid(2);
+			bool isSlotNum = false;
+			slotStr.toInt(&isSlotNum);
+
+			isStateSaveFile = (slotStr == "s") || (isSlotNum && slotStr[0].isDigit());
+		}
 
 		//printf("DragNDrop Suffix: %s\n", suffix.toLocal8Bit().constData() );
 
 		if (isStateSaveFile)
 		{
-			FCEU_WRAPPER_LOCK();
-			FCEUI_LoadState( filename.toLocal8Bit().constData() );
-			FCEU_WRAPPER_UNLOCK();
+			{
+				FCEU_WRAPPER_SCOPED_LOCK();
+				FCEUI_LoadState( filename.toLocal8Bit().constData() );
+			}
 
 			event->accept();
 		}
@@ -805,9 +1041,10 @@ void consoleWin_t::dropEvent(QDropEvent *event)
 		{
 			int luaLoadSuccess;
 
-			FCEU_WRAPPER_LOCK();
-			luaLoadSuccess = FCEU_LoadLuaCode( filename.toLocal8Bit().constData() );
-			FCEU_WRAPPER_UNLOCK();
+			{
+				FCEU_WRAPPER_SCOPED_LOCK();
+				luaLoadSuccess = FCEU_LoadLuaCode( filename.toLocal8Bit().constData() );
+			}
 
 			if (luaLoadSuccess)
 			{
@@ -815,13 +1052,14 @@ void consoleWin_t::dropEvent(QDropEvent *event)
 			}
 			event->accept();
 		}
-		else
+		else if ( FCEU_IsValidUI( FCEUI_OPENGAME ) )
 		{
 			int romLoadSuccess;
 
-			FCEU_WRAPPER_LOCK();
-			romLoadSuccess = LoadGame( filename.toLocal8Bit().constData() );
-			FCEU_WRAPPER_UNLOCK();
+			{
+				FCEU_WRAPPER_SCOPED_LOCK();
+				romLoadSuccess = LoadGame( filename.toLocal8Bit().constData() );
+			}
 
 			if (!romLoadSuccess)
 			{
@@ -840,7 +1078,6 @@ void consoleWin_t::showEvent(QShowEvent *event)
 
 void consoleWin_t::contextMenuEvent(QContextMenuEvent *event)
 {
-	QAction *act;
 	QMenu menu(this);
 
 	if ( !contextMenuEnable )
@@ -848,34 +1085,42 @@ void consoleWin_t::contextMenuEvent(QContextMenuEvent *event)
 		return;
 	}
 
-	act = new QAction(tr("Open ROM"), &menu);
-	connect( act, SIGNAL(triggered(void)), this, SLOT(openROMFile(void)) );
-
-	menu.addAction( act );
-
-	act = new QAction(tr("Last ROM Used"), &menu);
-	act->setEnabled( romList.size() > 0 );
-	connect( act, SIGNAL(triggered(void)), this, SLOT(loadMostRecentROM(void)) );
-
-	menu.addAction( act );
+	QAction *openAct = menu.addAction(tr("Open ROM"));
+	QAction *recentAct = menu.addAction(tr("Last ROM Used"));
+	recentAct->setEnabled( romList.size() > 0 );
 
 	menu.addSeparator();
 
-	act = new QAction(tr("Online Help"), &menu);
-	connect( act, SIGNAL(triggered(void)), this, SLOT(openOnlineDocs(void)) );
-
-	menu.addAction( act );
+	QAction *helpAct = menu.addAction(tr("Online Help"));
 
 	menu.addSeparator();
 
-	act = new QAction(tr("Disable Context Menu via Options -> GUI Config"), &menu);
-	connect( act, SIGNAL(triggered(void)), this, SLOT(openGuiConfWin(void)) );
-
-	menu.addAction( act );
+	QAction *configAct = menu.addAction(tr("Disable Context Menu via Options -> GUI Config"));
 
 	menu.addSeparator();
 
-	menu.exec(event->globalPos());
+	QAction *selected;
+	{
+		fceuScopedPause pause(menuAccessPauseEnabled);
+		selected = menu.exec(event->globalPos());
+	}
+
+	if ( selected == openAct )
+	{
+		openROMFile();
+	}
+	else if ( selected == recentAct )
+	{
+		loadMostRecentROM();
+	}
+	else if ( selected == helpAct )
+	{
+		openOnlineDocs();
+	}
+	else if ( selected == configAct )
+	{
+		openGuiConfWin();
+	}
 
 	event->accept();
 }
@@ -899,6 +1144,9 @@ void consoleWin_t::initHotKeys(void)
 	Hotkeys[HK_FRAME_ADVANCE].getShortcut()->setEnabled(false);
 	Hotkeys[HK_TURBO        ].getShortcut()->setEnabled(false);
 
+	// A ROM given on the command line loads before these shortcuts exist
+	updateFamilyKeyboardShortcuts();
+
 	connect( Hotkeys[ HK_SPEED_QUARTER ].getShortcut(), &QShortcut::activated, [] { CustomEmulationSpeed(  25); } );
 	connect( Hotkeys[ HK_SPEED_HALF    ].getShortcut(), &QShortcut::activated, [] { CustomEmulationSpeed(  50); } );
 	connect( Hotkeys[ HK_SPEED_NORMAL  ].getShortcut(), &QShortcut::activated, [] { CustomEmulationSpeed( 100); } );
@@ -920,6 +1168,7 @@ void consoleWin_t::initHotKeys(void)
 	connect( Hotkeys[ HK_TOGGLE_BG            ].getShortcut(), SIGNAL(activated()), this, SLOT(toggleBackground(void))        );
 	connect( Hotkeys[ HK_TOGGLE_FG            ].getShortcut(), SIGNAL(activated()), this, SLOT(toggleForeground(void))        );
 	connect( Hotkeys[ HK_FKB_ENABLE           ].getShortcut(), SIGNAL(activated()), this, SLOT(toggleFamKeyBrdEnable(void))   );
+	connect( Hotkeys[ HK_GAMEPAD_MENU         ].getShortcut(), SIGNAL(activated()), this, SLOT(openGamePadMenu(void))         );
 	connect( Hotkeys[ HK_TOGGLE_ALL_CHEATS    ].getShortcut(), SIGNAL(activated()), this, SLOT(toggleGlobalCheatEnable(void)) );
 
 	connect( Hotkeys[ HK_SAVE_STATE_0         ].getShortcut(), SIGNAL(activated()), this, SLOT(saveState0(void))        );
@@ -985,7 +1234,8 @@ void consoleWin_t::createMainMenu(void)
 	// File -> Open ROM
 	openROM = new QAction(tr("&Open ROM"), this);
 	//openROM->setShortcuts(QKeySequence::Open);
-	openROM->setStatusTip(tr("Open ROM File"));
+	openROM->setStatusTip(tr("Open ROM file via dialog. Loads ROM and initializes emulator."));
+	openROM->setToolTip( openROM->statusTip() );
 	//openROM->setIcon( QIcon(":icons/rom.png") );
 	//openROM->setIcon( style->standardIcon( QStyle::SP_FileIcon ) );
 	openROM->setIcon( style()->standardIcon( QStyle::SP_FileDialogStart ) );
@@ -999,7 +1249,8 @@ void consoleWin_t::createMainMenu(void)
 	// File -> Close ROM
 	closeROM = new QAction(tr("&Close ROM"), this);
 	//closeROM->setShortcut( QKeySequence(tr("Ctrl+C")));
-	closeROM->setStatusTip(tr("Close Loaded ROM"));
+	closeROM->setStatusTip(tr("Close loaded ROM. Deinitializes emulator."));
+	closeROM->setToolTip( closeROM->statusTip() );
 	closeROM->setIcon( style()->standardIcon( QStyle::SP_BrowserStop ) );
 	connect(closeROM, SIGNAL(triggered()), this, SLOT(closeROMCB(void)) );
 	
@@ -1010,6 +1261,8 @@ void consoleWin_t::createMainMenu(void)
 	
 	// File -> Recent ROMs
 	recentRomMenu = fileMenu->addMenu( tr("&Recent ROMs") );
+	recentRomMenu->menuAction()->setStatusTip(tr("Open a recently loaded ROM."));
+	recentRomMenu->menuAction()->setToolTip( recentRomMenu->menuAction()->statusTip() );
 
 	buildRecentRomMenu();
 
@@ -1018,7 +1271,8 @@ void consoleWin_t::createMainMenu(void)
 	// File -> Play NSF
 	playNSF = new QAction(tr("Play &NSF"), this);
 	//playNSF->setShortcut( QKeySequence(tr("Ctrl+N")));
-	playNSF->setStatusTip(tr("Play NSF"));
+	playNSF->setStatusTip(tr("Open an NSF music file and play its tracks."));
+	playNSF->setToolTip( playNSF->statusTip() );
 	connect(playNSF, SIGNAL(triggered()), this, SLOT(loadNSF(void)) );
 	
 	fileMenu->addAction(playNSF);
@@ -1028,7 +1282,8 @@ void consoleWin_t::createMainMenu(void)
 	// File -> Load State From
 	loadStateAct = new QAction(tr("Load State &From"), this);
 	//loadStateAct->setShortcut( QKeySequence(tr("Ctrl+N")));
-	loadStateAct->setStatusTip(tr("Load State From"));
+	loadStateAct->setStatusTip(tr("Load State From File"));
+	loadStateAct->setToolTip(tr("Load state from file selected via dialog"));
 	loadStateAct->setIcon( style()->standardIcon( QStyle::SP_FileDialogStart ) );
 	connect(loadStateAct, SIGNAL(triggered()), this, SLOT(loadStateFrom(void)) );
 	
@@ -1037,7 +1292,8 @@ void consoleWin_t::createMainMenu(void)
 	// File -> Save State As
 	saveStateAct = new QAction(tr("Save State &As"), this);
 	//loadStateAct->setShortcut( QKeySequence(tr("Ctrl+N")));
-	saveStateAct->setStatusTip(tr("Save State As"));
+	saveStateAct->setStatusTip(tr("Save state to a file via dialog"));
+	saveStateAct->setToolTip( saveStateAct->statusTip() );
 	saveStateAct->setIcon( style()->standardIcon( QStyle::SP_DialogSaveButton ) );
 	connect(saveStateAct, SIGNAL(triggered()), this, SLOT(saveStateAs(void)) );
 	
@@ -1046,7 +1302,8 @@ void consoleWin_t::createMainMenu(void)
 	// File -> Quick Load
 	quickLoadAct = new QAction(tr("Quick &Load"), this);
 	//quickLoadAct->setShortcut( QKeySequence(tr("Shift+I")));
-	quickLoadAct->setStatusTip(tr("Quick Load"));
+	quickLoadAct->setStatusTip(tr("Quick load state from current save/load slot"));
+	quickLoadAct->setToolTip( quickLoadAct->statusTip() );
 	connect(quickLoadAct, SIGNAL(triggered()), this, SLOT(quickLoad(void)) );
 	
 	fileMenu->addAction(quickLoadAct);
@@ -1056,8 +1313,9 @@ void consoleWin_t::createMainMenu(void)
 	
 	// File -> Quick Save
 	quickSaveAct = new QAction(tr("Quick &Save"), this);
-	//quickSaveAct->setShortcut( QKeySequence(tr("F5")));
-	quickSaveAct->setStatusTip(tr("Quick Save"));
+	//quickSaveAct->setShortcut( QKeySequence(QStringLiteral("F5")));
+	quickSaveAct->setStatusTip(tr("Quick save state to current save/load slot"));
+	quickSaveAct->setToolTip( quickSaveAct->statusTip() );
 	connect(quickSaveAct, SIGNAL(triggered()), this, SLOT(quickSave(void)) );
 	
 	fileMenu->addAction(quickSaveAct);
@@ -1067,6 +1325,8 @@ void consoleWin_t::createMainMenu(void)
 	
 	// File -> Change State Slot
 	subMenu = fileMenu->addMenu(tr("Change &State Slot"));
+	subMenu->menuAction()->setStatusTip(tr("Choose the save state slot used by quick save and quick load."));
+	subMenu->menuAction()->setToolTip( subMenu->menuAction()->statusTip() );
 	group   = new QActionGroup(this);
 
 	group->setExclusive(true);
@@ -1079,11 +1339,36 @@ void consoleWin_t::createMainMenu(void)
 
 	        state[i] = new QAction(tr(stmp), this);
 	        state[i]->setCheckable(true);
+	        state[i]->setStatusTip(tr("Select the save state slot used by quick save and quick load."));
+	        state[i]->setToolTip( state[i]->statusTip() );
 
 	        group->addAction(state[i]);
 		subMenu->addAction(state[i]);
 	}
 	state[0]->setChecked(true);
+
+	subMenu->addSeparator();
+
+	{
+		int zeroBased = 0;
+		g_config->getOption( "SDL.StateSlotZeroBased", &zeroBased );
+		zeroBasedStateSlots = (zeroBased != 0);
+
+		act = new QAction(tr("&Zero Based Slot Order"), this);
+		act->setCheckable(true);
+		act->setChecked(zeroBasedStateSlots);
+		act->setStatusTip(tr("Step through slots in the order 0,1,...,9 instead of 1,2,...,9,0 when selecting the next or previous slot."));
+		act->setToolTip( act->statusTip() );
+		connect( act, &QAction::triggered, this, [](bool checked)
+		{
+			{
+				FCEU_WRAPPER_SCOPED_LOCK();
+				zeroBasedStateSlots = checked;
+			}
+			g_config->setOption( "SDL.StateSlotZeroBased", checked ? 1 : 0 );
+		});
+		subMenu->addAction(act);
+	}
 
 	connect(state[0], SIGNAL(triggered()), this, SLOT(changeState0(void)) );
 	connect(state[1], SIGNAL(triggered()), this, SLOT(changeState1(void)) );
@@ -1123,11 +1408,84 @@ void consoleWin_t::createMainMenu(void)
 	connect( Hotkeys[ HK_SELECT_STATE_PREV ].getShortcut(), SIGNAL(activated()), this, SLOT(decrementState(void)) );
 	connect( Hotkeys[ HK_SELECT_STATE_NEXT ].getShortcut(), SIGNAL(activated()), this, SLOT(incrementState(void)) );
 
+	connect( Hotkeys[ HK_SELECT_STATE_BANK_PREV ].getShortcut(), SIGNAL(activated()), this, SLOT(decrementStateBank(void)) );
+	connect( Hotkeys[ HK_SELECT_STATE_BANK_NEXT ].getShortcut(), SIGNAL(activated()), this, SLOT(incrementStateBank(void)) );
+
+	// Tools -> Dockable Widgets -> State Slot Viewer
+	stateSlotDock = new StateSlotDock_t(this);
+	addDockWidget( Qt::BottomDockWidgetArea, stateSlotDock );
+	stateSlotDock->hide();
+
+	// The dock reports absolute slot ids (bank * 10 + slot), which can be in a neighboring bank
+	connect( stateSlotDock, &StateSlotDock_t::selectRequested, this, [this](int slotId)
+	{
+		{
+			FCEU_WRAPPER_SCOPED_LOCK();
+			FCEUI_SetStateBank( slotId / 10, false );
+		}
+		changeState( slotId % 10 );
+	});
+	connect( stateSlotDock, &StateSlotDock_t::stepRequested, this, [this](int direction)
+	{
+		if (direction > 0)
+			incrementState();
+		else
+			decrementState();
+	});
+	connect( stateSlotDock, &StateSlotDock_t::loadRequested, this, [this](int slotId)
+	{
+		int prevBank;
+		{
+			FCEU_WRAPPER_SCOPED_LOCK();
+			prevBank = FCEUI_SetStateBank( slotId / 10, false );
+		}
+		loadState( slotId % 10 );
+		{
+			FCEU_WRAPPER_SCOPED_LOCK();
+			FCEUI_SetStateBank( prevBank, false );
+		}
+	});
+	connect( stateSlotDock, &StateSlotDock_t::saveRequested, this, [this](int slotId)
+	{
+		int prevBank;
+		{
+			FCEU_WRAPPER_SCOPED_LOCK();
+			prevBank = FCEUI_SetStateBank( slotId / 10, false );
+		}
+		saveState( slotId % 10 );
+		{
+			FCEU_WRAPPER_SCOPED_LOCK();
+			FCEUI_SetStateBank( prevBank, false );
+		}
+	});
+
+	dockMenu = new QMenu( tr("&Dockable Widgets"), this );
+
+	act = stateSlotDock->toggleViewAction();
+	act->setText( tr("State Slot &Viewer") );
+	act->setStatusTip( tr("Show a dockable view of the selected save state slot and its neighbors with a screenshot of each saved state.") );
+	act->setToolTip( act->statusTip() );
+
+	dockMenu->addAction(act);
+
+	// Tools -> Dockable Widgets -> State Recorder Timeline
+	stateTimelineDock = new StateRecorderTimelineDock_t(this);
+	addDockWidget( Qt::BottomDockWidgetArea, stateTimelineDock );
+	stateTimelineDock->hide();
+
+	act = stateTimelineDock->toggleViewAction();
+	act->setText( tr("State Recorder &Timeline") );
+	act->setStatusTip( tr("Show a timeline of the state recorder history with rewind, fast forward, play and pause controls. Can be docked at the top or bottom of the window.") );
+	act->setToolTip( act->statusTip() );
+
+	dockMenu->addAction(act);
+
 #ifdef _S9XLUA_H
 	// File -> Load Lua
 	loadLuaAct = new QAction(tr("Load &Lua Script"), this);
-	//loadLuaAct->setShortcut( QKeySequence(tr("F5")));
-	loadLuaAct->setStatusTip(tr("Load Lua Script"));
+	//loadLuaAct->setShortcut( QKeySequence(QStringLiteral("F5")));
+	loadLuaAct->setStatusTip(tr("Load Lua script via file dialog"));
+	loadLuaAct->setToolTip( loadLuaAct->statusTip() );
 	//loadLuaAct->setIcon( QIcon(":icons/lua-logo.png") );
 	connect(loadLuaAct, SIGNAL(triggered()), this, SLOT(loadLua(void)) );
 	
@@ -1141,7 +1499,8 @@ void consoleWin_t::createMainMenu(void)
 #ifdef __FCEU_QSCRIPT_ENABLE__
 	// File -> Load JavaScript
 	loadJsAct = new QAction(tr("Load &JavaScript"), this);
-	loadJsAct->setStatusTip(tr("Load JavaScript"));
+	loadJsAct->setStatusTip(tr("Load JavaScript file via dialog"));
+	loadJsAct->setToolTip( loadJsAct->statusTip() );
 	connect(loadJsAct, SIGNAL(triggered()), this, SLOT(loadJs(void)) );
 	
 	fileMenu->addAction(loadJsAct);
@@ -1153,8 +1512,10 @@ void consoleWin_t::createMainMenu(void)
 
 	// File -> Screenshot
 	scrShotAct = new QAction(tr("Screens&hot"), this);
-	//scrShotAct->setShortcut( QKeySequence(tr("F12")));
-	scrShotAct->setStatusTip(tr("Screenshot"));
+	//scrShotAct->setShortcut( QKeySequence(QStringLiteral("F12")));
+	const QString scrShotPath = FCEU_GetPath(FCEUMKF_SNAP).c_str();
+	scrShotAct->setStatusTip(tr("Takes a screenshot and saves it to: ") + scrShotPath);
+	scrShotAct->setToolTip( scrShotAct->statusTip() );
 	scrShotAct->setIcon( QIcon(":icons/camera.png") );
 	connect(scrShotAct, SIGNAL(triggered()), this, SLOT(prepareScreenShot(void)));
 	
@@ -1166,7 +1527,8 @@ void consoleWin_t::createMainMenu(void)
 	// File -> Quit
 	quitAct = new QAction(tr("&Quit"), this);
 	//quitAct->setShortcut( QKeySequence(tr("Ctrl+Q")));
-	quitAct->setStatusTip(tr("Quit the Application"));
+	quitAct->setStatusTip(tr("Quit the application. Performs an orderly shutdown. Open ROM and windows are closed before application exits."));
+	quitAct->setToolTip( quitAct->statusTip() );
 	//quitAct->setIcon( style()->standardIcon( QStyle::SP_DialogCloseButton ) );
 	quitAct->setIcon( QIcon(":icons/application-exit.png") );
 	connect(quitAct, SIGNAL(triggered()), this, SLOT(closeApp()));
@@ -1185,7 +1547,8 @@ void consoleWin_t::createMainMenu(void)
 	// Options -> Input Config
 	inputConfig = new QAction(tr("&Input Config"), this);
 	//inputConfig->setShortcut( QKeySequence(tr("Ctrl+C")));
-	inputConfig->setStatusTip(tr("Input Configure"));
+	inputConfig->setStatusTip(tr("Choose the devices on controller ports 1 and 2 and the Famicom expansion port, and manage input presets."));
+	inputConfig->setToolTip( inputConfig->statusTip() );
 	inputConfig->setIcon( QIcon(":icons/input-gaming.png") );
 	connect(inputConfig, SIGNAL(triggered()), this, SLOT(openInputConfWin(void)) );
 	
@@ -1194,7 +1557,8 @@ void consoleWin_t::createMainMenu(void)
 	// Options -> GamePad Config
 	gamePadConfig = new QAction(tr("&GamePad Config"), this);
 	//gamePadConfig->setShortcut( QKeySequence(tr("Ctrl+C")));
-	gamePadConfig->setStatusTip(tr("GamePad Configure"));
+	gamePadConfig->setStatusTip(tr("Map keyboard keys and gamepad buttons to NES controller buttons, with mapping profiles."));
+	gamePadConfig->setToolTip( gamePadConfig->statusTip() );
 	gamePadConfig->setIcon( QIcon(":icons/input-gaming-symbolic.png") );
 	connect(gamePadConfig, SIGNAL(triggered()), this, SLOT(openGamePadConfWin(void)) );
 	
@@ -1203,7 +1567,8 @@ void consoleWin_t::createMainMenu(void)
 	// Options -> Sound Config
 	gameSoundConfig = new QAction(tr("&Sound Config"), this);
 	//gameSoundConfig->setShortcut( QKeySequence(tr("Ctrl+C")));
-	gameSoundConfig->setStatusTip(tr("Sound Configure"));
+	gameSoundConfig->setStatusTip(tr("Configure audio output, including enable/mute, low pass filter, and per-channel volume."));
+	gameSoundConfig->setToolTip( gameSoundConfig->statusTip() );
 	gameSoundConfig->setIcon( style()->standardIcon( QStyle::SP_MediaVolume ) );
 	connect(gameSoundConfig, SIGNAL(triggered()), this, SLOT(openGameSndConfWin(void)) );
 	
@@ -1212,7 +1577,8 @@ void consoleWin_t::createMainMenu(void)
 	// Options -> Video Config
 	gameVideoConfig = new QAction(tr("&Video Config"), this);
 	//gameVideoConfig->setShortcut( QKeySequence(tr("Ctrl+C")));
-	gameVideoConfig->setStatusTip(tr("Video Preferences"));
+	gameVideoConfig->setStatusTip(tr("Configure video rendering, scaling, region and PPU options, on-screen overlays, and the mouse cursor."));
+	gameVideoConfig->setToolTip( gameVideoConfig->statusTip() );
 	gameVideoConfig->setIcon( style()->standardIcon( QStyle::SP_ComputerIcon ) );
 	connect(gameVideoConfig, SIGNAL(triggered()), this, SLOT(openGameVideoConfWin(void)) );
 	
@@ -1221,7 +1587,8 @@ void consoleWin_t::createMainMenu(void)
 	// Options -> HotKey Config
 	hotkeyConfig = new QAction(tr("Hot&Key Config"), this);
 	//hotkeyConfig->setShortcut( QKeySequence(tr("Ctrl+C")));
-	hotkeyConfig->setStatusTip(tr("Hotkey Configure"));
+	hotkeyConfig->setStatusTip(tr("View and assign keyboard shortcuts for emulator commands."));
+	hotkeyConfig->setToolTip( hotkeyConfig->statusTip() );
 	hotkeyConfig->setIcon( QIcon(":icons/input-keyboard.png") );
 	connect(hotkeyConfig, SIGNAL(triggered()), this, SLOT(openHotkeyConfWin(void)) );
 	
@@ -1230,7 +1597,8 @@ void consoleWin_t::createMainMenu(void)
 	// Options -> Palette Config
 	paletteConfig = new QAction(tr("&Palette Config"), this);
 	//paletteConfig->setShortcut( QKeySequence(tr("Ctrl+C")));
-	paletteConfig->setStatusTip(tr("Palette Configure"));
+	paletteConfig->setStatusTip(tr("Load a custom NES color palette file or force grayscale output."));
+	paletteConfig->setToolTip( paletteConfig->statusTip() );
 	paletteConfig->setIcon( QIcon(":icons/graphics-palette.png") );
 	connect(paletteConfig, SIGNAL(triggered()), this, SLOT(openPaletteConfWin(void)) );
 	
@@ -1239,7 +1607,8 @@ void consoleWin_t::createMainMenu(void)
 	// Options -> GUI Config
 	guiConfig = new QAction(tr("G&UI Config"), this);
 	//guiConfig->setShortcut( QKeySequence(tr("Ctrl+C")));
-	guiConfig->setStatusTip(tr("GUI Configure"));
+	guiConfig->setStatusTip(tr("Configure the application's look and behavior, such as style, native dialogs and menu bar, and menu access."));
+	guiConfig->setToolTip( guiConfig->statusTip() );
 	guiConfig->setIcon( style()->standardIcon( QStyle::SP_TitleBarNormalButton ) );
 	connect(guiConfig, SIGNAL(triggered()), this, SLOT(openGuiConfWin(void)) );
 	
@@ -1248,7 +1617,8 @@ void consoleWin_t::createMainMenu(void)
 	// Options -> Timing Config
 	timingConfig = new QAction(tr("&Timing Config"), this);
 	//timingConfig->setShortcut( QKeySequence(tr("Ctrl+C")));
-	timingConfig->setStatusTip(tr("Timing Configure"));
+	timingConfig->setStatusTip(tr("Adjust emulation thread scheduling priority and PPU overclocking."));
+	timingConfig->setToolTip( timingConfig->statusTip() );
 	timingConfig->setIcon( QIcon(":icons/timer.png") );
 	connect(timingConfig, SIGNAL(triggered()), this, SLOT(openTimingConfWin(void)) );
 	
@@ -1257,16 +1627,32 @@ void consoleWin_t::createMainMenu(void)
 	// Options -> State Recorder Config
 	stateRecordConfig = new QAction(tr("&State Recorder Config"), this);
 	//stateRecordConfig->setShortcut( QKeySequence(tr("Ctrl+C")));
-	stateRecordConfig->setStatusTip(tr("State Recorder Configure"));
+	stateRecordConfig->setStatusTip(tr("Configure automatic save state snapshots: auto start, snapshot interval, history length, and compression."));
+	stateRecordConfig->setToolTip( stateRecordConfig->statusTip() );
 	stateRecordConfig->setIcon( QIcon(":icons/media-record.png") );
 	connect(stateRecordConfig, SIGNAL(triggered()), this, SLOT(openStateRecorderConfWin(void)) );
 	
 	optMenu->addAction(stateRecordConfig);
 
+#ifdef FCEUX_HAS_RETRO_ACHIEVEMENTS
+	// Options -> RetroAchievements
+	QAction *retroAchConfig = new QAction(tr("&RetroAchievements..."), this);
+	retroAchConfig->setStatusTip(tr("Enable RetroAchievements and log in to your account."));
+	retroAchConfig->setToolTip( retroAchConfig->statusTip() );
+	retroAchConfig->setIcon( QIcon(":/retroachievements/ra-icon.png") );
+	connect(retroAchConfig, &QAction::triggered, this, [this]() { RetroAchievementsDialog_t::open(this); });
+
+	optMenu->addAction(retroAchConfig);
+
+	// Popup notifications for the main window
+	new RaToastManager(this);
+#endif
+
 	// Options -> Movie Options
 	movieConfig = new QAction(tr("&Movie Options"), this);
 	//movieConfig->setShortcut( QKeySequence(tr("Ctrl+C")));
-	movieConfig->setStatusTip(tr("Movie Options"));
+	movieConfig->setStatusTip(tr("Configure movie playback, recording, backup, subtitle, and AVI capture behavior."));
+	movieConfig->setToolTip( movieConfig->statusTip() );
 	movieConfig->setIcon( QIcon(":icons/movie.png") );
 	connect(movieConfig, SIGNAL(triggered()), this, SLOT(openMovieOptWin(void)) );
 	
@@ -1276,7 +1662,8 @@ void consoleWin_t::createMainMenu(void)
 	autoResume = new QAction(tr("Auto-&Resume Play"), this);
 	//autoResume->setShortcut( QKeySequence(tr("Ctrl+C")));
 	autoResume->setCheckable(true);
-	autoResume->setStatusTip(tr("Auto-Resume Play"));
+	autoResume->setStatusTip(tr("Resume emulation automatically when a game is loaded."));
+	autoResume->setToolTip( autoResume->statusTip() );
 	syncActionConfig( autoResume, "SDL.AutoResume" );
 	connect(autoResume, SIGNAL(triggered()), this, SLOT(toggleAutoResume(void)) );
 
@@ -1286,6 +1673,8 @@ void consoleWin_t::createMainMenu(void)
 
 	// Options -> Window Resize
 	subMenu = optMenu->addMenu( tr("Window Resi&ze") );
+	subMenu->menuAction()->setStatusTip(tr("Resize the game window to a multiple of the original resolution."));
+	subMenu->menuAction()->setToolTip( subMenu->menuAction()->statusTip() );
 
 	for (int i=0; i<4; i++)
 	{
@@ -1294,6 +1683,8 @@ void consoleWin_t::createMainMenu(void)
 	        snprintf( stmp, sizeof(stmp), "&%ix", i+1 );
 
 	        winSizeAct[i] = new QAction(tr(stmp), this);
+	        winSizeAct[i]->setStatusTip(tr("Resize the game window to %1 times the original resolution.").arg(i + 1));
+	        winSizeAct[i]->setToolTip( winSizeAct[i]->statusTip() );
 
 		subMenu->addAction(winSizeAct[i]);
 
@@ -1303,7 +1694,8 @@ void consoleWin_t::createMainMenu(void)
 	// Options -> Full Screen
 	fullscreen = new QAction(tr("&Fullscreen"), this);
 	//fullscreen->setShortcut( QKeySequence(tr("Alt+Return")));
-	fullscreen->setStatusTip(tr("Fullscreen"));
+	fullscreen->setStatusTip(tr("Toggle fullscreen display."));
+	fullscreen->setToolTip( fullscreen->statusTip() );
 	fullscreen->setIcon( QIcon(":icons/view-fullscreen.png") );
 	connect(fullscreen, SIGNAL(triggered()), this, SLOT(toggleFullscreen(void)) );
 	
@@ -1315,7 +1707,8 @@ void consoleWin_t::createMainMenu(void)
 	// Options -> Hide Menu Screen
 	act = new QAction(tr("&Hide Menu"), this);
 	//act->setShortcut( QKeySequence(tr("Alt+/")));
-	act->setStatusTip(tr("Hide Menu"));
+	act->setStatusTip(tr("Hide or show the main menu bar."));
+	act->setToolTip( act->statusTip() );
 	act->setIcon( style()->standardIcon( QStyle::SP_TitleBarMaxButton ) );
 	connect(act, SIGNAL(triggered()), this, SLOT(toggleMenuVis(void)) );
 	
@@ -1331,18 +1724,44 @@ void consoleWin_t::createMainMenu(void)
 	//act->setShortcut( QKeySequence(tr("Alt+/")));
 	act->setCheckable(true);
 	act->setChecked( autoHideMenuFullscreen );
-	act->setStatusTip(tr("Auto Hide Menu on Fullscreen"));
+	act->setStatusTip(tr("Hide the menu bar automatically while fullscreen."));
+	act->setToolTip( act->statusTip() );
 	//act->setIcon( style()->standardIcon( QStyle::SP_TitleBarMaxButton ) );
 	connect(act, SIGNAL(triggered(bool)), this, SLOT(toggleMenuAutoHide(bool)) );
 
 	optMenu->addAction(act);
 
+	// Options -> Show Status Bar
+	statusBarAct = new QAction(tr("Show &Status Bar"), this);
+	statusBarAct->setCheckable(true);
+	statusBarAct->setStatusTip(tr("Show the status bar and route emulator messages to it instead of the video overlay."));
+	statusBarAct->setToolTip( statusBarAct->statusTip() );
+	connect(statusBarAct, SIGNAL(triggered(bool)), this, SLOT(toggleStatusBar(bool)) );
+
+	optMenu->addAction(statusBarAct);
+
 	optMenu->addSeparator();
+
+	// Options -> Screenshot from Video Buffer
+	bool useLocalBufferScreenshot = false;
+	g_config->getOption("SDL.QtScreenshotUseLocalBuffer", &useLocalBufferScreenshot);
+	QAction *localBufferScreenshotAct = new QAction(tr("Screenshot use Raw Video Buffer"), this);
+	localBufferScreenshotAct->setCheckable(true);
+	localBufferScreenshotAct->setChecked(useLocalBufferScreenshot);
+	localBufferScreenshotAct->setStatusTip(
+		tr("Pulls screen shot from actual video buffer being rendered. Includes video scaling and overlays in the captured image."));
+	localBufferScreenshotAct->setToolTip( localBufferScreenshotAct->statusTip() );
+	connect(localBufferScreenshotAct, &QAction::toggled, this, [](bool checked) {
+		g_config->setOption("SDL.QtScreenshotUseLocalBuffer", checked);
+	});
+	optMenu->addAction(localBufferScreenshotAct);
 
 	// Options -> Video BG Color
 	fceuLoadConfigColor( "SDL.VideoBgColor", &videoBgColor );
 
 	bgColorMenuItem = new ColorMenuItem( tr("BG Side Panel Color"), "SDL.VideoBgColor", this );
+	bgColorMenuItem->setStatusTip(tr("Choose the color shown beside the game image."));
+	bgColorMenuItem->setToolTip( bgColorMenuItem->statusTip() );
 	bgColorMenuItem->connectColor( &videoBgColor );
 
 	optMenu->addAction(bgColorMenuItem);
@@ -1356,13 +1775,21 @@ void consoleWin_t::createMainMenu(void)
 	//act->setShortcut( QKeySequence(tr("Alt+/")));
 	act->setCheckable(true);
 	act->setChecked( usePaletteForVideoBg );
-	act->setStatusTip(tr("Use BG Palette for Video BG Color"));
+	act->setStatusTip(tr("Use the game's background palette for the side panel color."));
+	act->setToolTip( act->statusTip() );
 	//act->setIcon( style()->standardIcon( QStyle::SP_TitleBarMaxButton ) );
 	connect(act, SIGNAL(triggered(bool)), this, SLOT(toggleUseBgPaletteForVideo(bool)) );
 
 	optMenu->addAction(act);
 
 	bgColorMenuItem->setEnabled( !usePaletteForVideoBg );
+
+	// Options -> Text Overlay
+	optMenu->addSeparator();
+
+	textOverlayDisplay = new TextOverlayDisplay_t( this );
+	optMenu->addMenu( textOverlayDisplay->createMenu( optMenu ) );
+
 	//-----------------------------------------------------------------------
 	// Emulation
 
@@ -1372,7 +1799,8 @@ void consoleWin_t::createMainMenu(void)
 	// Emulation -> Power
 	powerAct = new QAction(tr("&Power"), this);
 	//powerAct->setShortcut( QKeySequence(tr("Ctrl+P")));
-	powerAct->setStatusTip(tr("Power On Console"));
+	powerAct->setStatusTip(tr("Power on the emulated console."));
+	powerAct->setToolTip( powerAct->statusTip() );
 	powerAct->setIcon( QIcon(":icons/power.png") );
 	connect(powerAct, SIGNAL(triggered()), this, SLOT(powerConsoleCB(void)) );
 	
@@ -1384,7 +1812,8 @@ void consoleWin_t::createMainMenu(void)
 	// Emulation -> Reset
 	resetAct = new QAction(tr("Hard &Reset"), this);
 	//resetAct->setShortcut( QKeySequence(tr("Ctrl+R")));
-	resetAct->setStatusTip(tr("Hard Reset of Console"));
+	resetAct->setStatusTip(tr("Restart the emulated console, resetting hardware state."));
+	resetAct->setToolTip( resetAct->statusTip() );
 	resetAct->setIcon( style()->standardIcon( QStyle::SP_DialogResetButton ) );
 	connect(resetAct, SIGNAL(triggered()), this, SLOT(consoleHardReset(void)) );
 	
@@ -1396,7 +1825,8 @@ void consoleWin_t::createMainMenu(void)
 	// Emulation -> Soft Reset
 	sresetAct = new QAction(tr("&Soft Reset"), this);
 	//sresetAct->setShortcut( QKeySequence(tr("Ctrl+R")));
-	sresetAct->setStatusTip(tr("Soft Reset of Console"));
+	sresetAct->setStatusTip(tr("Reset the emulated console without cycling power."));
+	sresetAct->setToolTip( sresetAct->statusTip() );
 	sresetAct->setIcon( style()->standardIcon( QStyle::SP_BrowserReload ) );
 	connect(sresetAct, SIGNAL(triggered()), this, SLOT(consoleSoftReset(void)) );
 	
@@ -1408,7 +1838,8 @@ void consoleWin_t::createMainMenu(void)
 	// Emulation -> Pause
 	pauseAct = new QAction(tr("&Pause"), this);
 	//pauseAct->setShortcut( QKeySequence(tr("Pause")));
-	pauseAct->setStatusTip(tr("Pause Console"));
+	pauseAct->setStatusTip(tr("Pause or resume emulation."));
+	pauseAct->setToolTip( pauseAct->statusTip() );
 	pauseAct->setIcon( style()->standardIcon( QStyle::SP_MediaPause ) );
 	connect(pauseAct, SIGNAL(triggered()), this, SLOT(consolePause(void)) );
 	
@@ -1421,6 +1852,8 @@ void consoleWin_t::createMainMenu(void)
 
 	// Emulation -> Region
 	subMenu = emuMenu->addMenu(tr("&Region"));
+	subMenu->menuAction()->setStatusTip(tr("Choose the video timing standard used by the emulated console."));
+	subMenu->menuAction()->setToolTip( subMenu->menuAction()->statusTip() );
 	group   = new QActionGroup(this);
 
 	group->setExclusive(true);
@@ -1444,6 +1877,8 @@ void consoleWin_t::createMainMenu(void)
 
 	        region[i] = new QAction(tr(txt), this);
 	        region[i]->setCheckable(true);
+	        region[i]->setStatusTip(tr("Use %1 video timing for emulation.").arg(region[i]->text().remove('&')));
+	        region[i]->setToolTip( region[i]->statusTip() );
 
 	        group->addAction(region[i]);
 		subMenu->addAction(region[i]);
@@ -1456,6 +1891,8 @@ void consoleWin_t::createMainMenu(void)
 
 	// Emulation -> RAM Init
 	subMenu = emuMenu->addMenu(tr("&RAM Init"));
+	subMenu->menuAction()->setStatusTip(tr("Choose the values used to initialize emulated RAM."));
+	subMenu->menuAction()->setToolTip( subMenu->menuAction()->statusTip() );
 	group   = new QActionGroup(this);
 
 	group->setExclusive(true);
@@ -1483,6 +1920,14 @@ void consoleWin_t::createMainMenu(void)
 
 	        ramInit[i] = new QAction(tr(txt), this);
 	        ramInit[i]->setCheckable(true);
+	        switch (i)
+	        {
+			case 1: ramInit[i]->setStatusTip(tr("Initialize RAM to $FF when the console starts.")); break;
+			case 2: ramInit[i]->setStatusTip(tr("Initialize RAM to $00 when the console starts.")); break;
+			case 3: ramInit[i]->setStatusTip(tr("Initialize RAM with random values when the console starts.")); break;
+			default: ramInit[i]->setStatusTip(tr("Use the default RAM initialization behavior.")); break;
+	        }
+	        ramInit[i]->setToolTip( ramInit[i]->statusTip() );
 
 	        group->addAction(ramInit[i]);
 		subMenu->addAction(ramInit[i]);
@@ -1503,7 +1948,8 @@ void consoleWin_t::createMainMenu(void)
 	gameGenieAct = new QAction(tr("Enable Game &Genie"), this);
 	//gameGenieAct->setShortcut( QKeySequence(tr("Ctrl+G")));
 	gameGenieAct->setCheckable(true);
-	gameGenieAct->setStatusTip(tr("Enable Game Genie"));
+	gameGenieAct->setStatusTip(tr("Enable or disable Game Genie cheats."));
+	gameGenieAct->setToolTip( gameGenieAct->statusTip() );
 	connect(gameGenieAct, SIGNAL(triggered(bool)), this, SLOT(toggleGameGenie(bool)) );
 
 	syncActionConfig( gameGenieAct, "SDL.GameGenie" );
@@ -1513,7 +1959,8 @@ void consoleWin_t::createMainMenu(void)
 	// Emulation -> Load Game Genie ROM
 	loadGgROMAct = new QAction(tr("Load Game Genie ROM"), this);
 	//loadGgROMAct->setShortcut( QKeySequence(tr("Ctrl+G")));
-	loadGgROMAct->setStatusTip(tr("Load Game Genie ROM"));
+	loadGgROMAct->setStatusTip(tr("Load the Game Genie BIOS ROM."));
+	loadGgROMAct->setToolTip( loadGgROMAct->statusTip() );
 	connect(loadGgROMAct, SIGNAL(triggered()), this, SLOT(loadGameGenieROM(void)) );
 	
 	emuMenu->addAction(loadGgROMAct);
@@ -1523,7 +1970,8 @@ void consoleWin_t::createMainMenu(void)
 	// Emulation -> Virtual Family Keyboard
 	act = new QAction(tr("Virtual Family Keyboard"), this);
 	//act->setShortcut( QKeySequence(tr("Ctrl+G")));
-	act->setStatusTip(tr("Virtual Family Keyboard"));
+	act->setStatusTip(tr("Open the on-screen Family Keyboard."));
+	act->setToolTip( act->statusTip() );
 	connect(act, SIGNAL(triggered()), this, SLOT(openFamilyKeyboard(void)) );
 
 	emuMenu->addAction(act);
@@ -1533,7 +1981,8 @@ void consoleWin_t::createMainMenu(void)
 	// Emulation -> Insert Coin
 	insCoinAct = new QAction(tr("&Insert Coin"), this);
 	//insCoinAct->setShortcut( QKeySequence(tr("Ctrl+G")));
-	insCoinAct->setStatusTip(tr("Insert Coin"));
+	insCoinAct->setStatusTip(tr("Insert a coin in a VS. System game."));
+	insCoinAct->setToolTip( insCoinAct->statusTip() );
 	connect(insCoinAct, SIGNAL(triggered()), this, SLOT(insertCoin(void)) );
 	
 	emuMenu->addAction(insCoinAct);
@@ -1545,11 +1994,14 @@ void consoleWin_t::createMainMenu(void)
 
 	// Emulation -> FDS
 	subMenu = emuMenu->addMenu(tr("&FDS"));
+	subMenu->menuAction()->setStatusTip(tr("Manage disks and BIOS for Famicom Disk System games."));
+	subMenu->menuAction()->setToolTip( subMenu->menuAction()->statusTip() );
 
 	// Emulation -> FDS -> Switch Disk
 	fdsSwitchAct = new QAction(tr("&Switch Disk"), this);
 	//fdsSwitchAct->setShortcut( QKeySequence(tr("Ctrl+G")));
-	fdsSwitchAct->setStatusTip(tr("Switch Disk"));
+	fdsSwitchAct->setStatusTip(tr("Switch to the other side or disk in the Famicom Disk System."));
+	fdsSwitchAct->setToolTip( fdsSwitchAct->statusTip() );
 	connect(fdsSwitchAct, SIGNAL(triggered()), this, SLOT(fdsSwitchDisk(void)) );
 	
 	Hotkeys[ HK_FDS_SELECT ].setAction( fdsSwitchAct );
@@ -1560,7 +2012,8 @@ void consoleWin_t::createMainMenu(void)
 	// Emulation -> FDS -> Eject Disk
 	fdsEjectAct = new QAction(tr("&Eject Disk"), this);
 	//fdsEjectAct->setShortcut( QKeySequence(tr("Ctrl+G")));
-	fdsEjectAct->setStatusTip(tr("Eject Disk"));
+	fdsEjectAct->setStatusTip(tr("Eject the currently inserted Famicom Disk System disk."));
+	fdsEjectAct->setToolTip( fdsEjectAct->statusTip() );
 	connect(fdsEjectAct, SIGNAL(triggered()), this, SLOT(fdsEjectDisk(void)) );
 	
 	Hotkeys[ HK_FDS_EJECT ].setAction( fdsEjectAct );
@@ -1571,7 +2024,8 @@ void consoleWin_t::createMainMenu(void)
 	// Emulation -> FDS -> Load BIOS
 	fdsLoadBiosAct = new QAction(tr("&Load BIOS"), this);
 	//fdsLoadBiosAct->setShortcut( QKeySequence(tr("Ctrl+G")));
-	fdsLoadBiosAct->setStatusTip(tr("Load BIOS"));
+	fdsLoadBiosAct->setStatusTip(tr("Select and load a Famicom Disk System BIOS file."));
+	fdsLoadBiosAct->setToolTip( fdsLoadBiosAct->statusTip() );
 	connect(fdsLoadBiosAct, SIGNAL(triggered()), this, SLOT(fdsLoadBiosFile(void)) );
 	
 	subMenu->addAction(fdsLoadBiosAct);
@@ -1580,13 +2034,17 @@ void consoleWin_t::createMainMenu(void)
 
 	// Emulation -> Speed
 	subMenu = emuMenu->addMenu(tr("&Speed"));
+	subMenu->menuAction()->setStatusTip(tr("Change emulation speed or frame-advance delay."));
+	subMenu->menuAction()->setToolTip( subMenu->menuAction()->statusTip() );
 
 	// Emulation -> Speed -> Speed Up
 	act = new QAction(tr("Speed &Up"), this);
-	//act->setShortcut( QKeySequence(tr("=")));
-	act->setStatusTip(tr("Speed Up"));
+	//act->setShortcut( QKeySequence(QStringLiteral("=")));
+	act->setStatusTip(tr("Increase emulation speed."));
+	act->setToolTip( act->statusTip() );
 	act->setIcon( style()->standardIcon( QStyle::SP_MediaSeekForward ) );
 	connect(act, SIGNAL(triggered()), this, SLOT(emuSpeedUp(void)) );
+	speedActs.push_back(act);
 	
 	Hotkeys[ HK_INCREASE_SPEED ].setAction( act );
 	connect( Hotkeys[ HK_INCREASE_SPEED ].getShortcut(), SIGNAL(activated()), this, SLOT(emuSpeedUp(void)) );
@@ -1595,10 +2053,12 @@ void consoleWin_t::createMainMenu(void)
 
 	// Emulation -> Speed -> Slow Down
 	act = new QAction(tr("Slow &Down"), this);
-	//act->setShortcut( QKeySequence(tr("-")));
-	act->setStatusTip(tr("Slow Down"));
+	//act->setShortcut( QKeySequence(QStringLiteral("-")));
+	act->setStatusTip(tr("Decrease emulation speed."));
+	act->setToolTip( act->statusTip() );
 	act->setIcon( style()->standardIcon( QStyle::SP_MediaSeekBackward ) );
 	connect(act, SIGNAL(triggered()), this, SLOT(emuSlowDown(void)) );
+	speedActs.push_back(act);
 	
 	Hotkeys[ HK_DECREASE_SPEED ].setAction( act );
 	connect( Hotkeys[ HK_DECREASE_SPEED ].getShortcut(), SIGNAL(activated()), this, SLOT(emuSlowDown(void)) );
@@ -1609,17 +2069,20 @@ void consoleWin_t::createMainMenu(void)
 
 	// Emulation -> Speed -> Slowest Speed
 	act = new QAction(tr("&Slowest"), this);
-	//act->setShortcut( QKeySequence(tr("-")));
-	act->setStatusTip(tr("Slowest"));
+	//act->setShortcut( QKeySequence(QStringLiteral("-")));
+	act->setStatusTip(tr("Run emulation at the slowest speed."));
+	act->setToolTip( act->statusTip() );
 	act->setIcon( style()->standardIcon( QStyle::SP_MediaSkipBackward ) );
 	connect(act, SIGNAL(triggered()), this, SLOT(emuSlowestSpd(void)) );
+	speedActs.push_back(act);
 	
 	subMenu->addAction(act);
 
 	// Emulation -> Speed -> Normal Speed
 	act = new QAction(tr("&Normal"), this);
-	//act->setShortcut( QKeySequence(tr("-")));
-	act->setStatusTip(tr("Normal"));
+	//act->setShortcut( QKeySequence(QStringLiteral("-")));
+	act->setStatusTip(tr("Run emulation at normal speed."));
+	act->setToolTip( act->statusTip() );
 	act->setIcon( style()->standardIcon( QStyle::SP_MediaPlay ) );
 	connect(act, SIGNAL(triggered()), this, SLOT(emuNormalSpd(void)) );
 	
@@ -1627,18 +2090,22 @@ void consoleWin_t::createMainMenu(void)
 	
 	// Emulation -> Speed -> Fastest Speed
 	act = new QAction(tr("&Turbo"), this);
-	//act->setShortcut( QKeySequence(tr("-")));
-	act->setStatusTip(tr("Turbo (Fastest)"));
+	//act->setShortcut( QKeySequence(QStringLiteral("-")));
+	act->setStatusTip(tr("Run emulation at the fastest speed."));
+	act->setToolTip( act->statusTip() );
 	act->setIcon( style()->standardIcon( QStyle::SP_MediaSkipForward ) );
 	connect(act, SIGNAL(triggered()), this, SLOT(emuFastestSpd(void)) );
+	speedActs.push_back(act);
 	
 	subMenu->addAction(act);
 	
 	// Emulation -> Speed -> Custom Speed
 	act = new QAction(tr("&Custom"), this);
-	//act->setShortcut( QKeySequence(tr("-")));
-	act->setStatusTip(tr("Custom"));
+	//act->setShortcut( QKeySequence(QStringLiteral("-")));
+	act->setStatusTip(tr("Set a custom emulation speed."));
+	act->setToolTip( act->statusTip() );
 	connect(act, SIGNAL(triggered()), this, SLOT(emuCustomSpd(void)) );
+	speedActs.push_back(act);
 	
 	subMenu->addAction(act);
 	
@@ -1646,9 +2113,11 @@ void consoleWin_t::createMainMenu(void)
 	
 	// Emulation -> Speed -> Set Frame Advance Delay
 	act = new QAction(tr("Set Frame &Advance Delay"), this);
-	//act->setShortcut( QKeySequence(tr("-")));
-	act->setStatusTip(tr("Set Frame Advance Delay"));
+	//act->setShortcut( QKeySequence(QStringLiteral("-")));
+	act->setStatusTip(tr("Set the delay used when advancing one frame at a time."));
+	act->setToolTip( act->statusTip() );
 	connect(act, SIGNAL(triggered()), this, SLOT(emuSetFrameAdvDelay(void)) );
+	speedActs.push_back(act);
 	
 	subMenu->addAction(act);
 
@@ -1656,6 +2125,8 @@ void consoleWin_t::createMainMenu(void)
 
 	// Emulation -> AutoFire Pattern
 	subMenu = emuMenu->addMenu(tr("&AutoFire Pattern"));
+	subMenu->menuAction()->setStatusTip(tr("Choose how many frames AutoFire presses and releases a button."));
+	subMenu->menuAction()->setToolTip( subMenu->menuAction()->statusTip() );
 	
 	group   = new QActionGroup(this);
 	group->setExclusive(true);
@@ -1669,6 +2140,8 @@ void consoleWin_t::createMainMenu(void)
 			snprintf( stmp, sizeof(stmp), "%i On, %i Off", i, j );
 			autoFireMenuAction *afAct = new autoFireMenuAction( i, j, tr(stmp), this);
 			afAct->setCheckable(true);
+			afAct->setStatusTip(tr("Repeat a cycle of %1 pressed frame(s) followed by %2 released frame(s).").arg(i).arg(j));
+			afAct->setToolTip( afAct->statusTip() );
 			group->addAction(afAct);
 			subMenu->addAction(afAct);
 			afActList.push_back(afAct);
@@ -1682,6 +2155,8 @@ void consoleWin_t::createMainMenu(void)
 
 	afActCustom = new autoFireMenuAction( customAutofireOnFrames, customAutofireOffFrames, tr("Custom"), this);
 	afActCustom->setCheckable(true);
+	afActCustom->setStatusTip(tr("Use the currently configured custom AutoFire pattern."));
+	afActCustom->setToolTip( afActCustom->statusTip() );
 	group->addAction(afActCustom);
 	subMenu->addAction(afActCustom);
 	//afActList.push_back(afAct);
@@ -1694,7 +2169,8 @@ void consoleWin_t::createMainMenu(void)
 
 	// Emulation -> AutoFire Pattern -> Set Custom Pattern
 	act = new QAction(tr("Set Custom Pattern"), this);
-	act->setStatusTip(tr("Set Custom Pattern"));
+	act->setStatusTip(tr("Configure the number of pressed and released frames in a custom AutoFire pattern."));
+	act->setToolTip( act->statusTip() );
 	connect(act, SIGNAL(triggered()), this, SLOT(setCustomAutoFire(void)) );
 	
 	subMenu->addAction(act);
@@ -1708,7 +2184,8 @@ void consoleWin_t::createMainMenu(void)
 	// NetPlay -> Host
 	act = new QAction(tr("&Host"), this);
 	//act->setShortcut( QKeySequence(tr("Shift+F7")));
-	act->setStatusTip(tr("Host Game Window"));
+	act->setStatusTip(tr("Host a NetPlay session for other players to join."));
+	act->setToolTip( act->statusTip() );
 	connect(act, SIGNAL(triggered()), this, SLOT(openNetPlayHostWindow(void)) );
 	netPlayHostAct = act;
 
@@ -1717,7 +2194,8 @@ void consoleWin_t::createMainMenu(void)
 	// NetPlay -> Join
 	act = new QAction(tr("&Join"), this);
 	//act->setShortcut( QKeySequence(tr("Shift+F7")));
-	act->setStatusTip(tr("Join Game Window"));
+	act->setStatusTip(tr("Connect to a NetPlay session hosted by another player."));
+	act->setToolTip( act->statusTip() );
 	connect(act, SIGNAL(triggered()), this, SLOT(openNetPlayJoinWindow(void)) );
 	netPlayJoinAct = act;
 
@@ -1727,6 +2205,7 @@ void consoleWin_t::createMainMenu(void)
 	act = new QAction(tr("Host &Status"), this);
 	//act->setShortcut( QKeySequence(tr("Shift+F7")));
 	act->setStatusTip(tr("Open Netplay Host Status Dialog"));
+	act->setToolTip( act->statusTip() );
 	connect(act, SIGNAL(triggered()), this, SLOT(openNetPlayStatusWindow(void)) );
 	act->setEnabled(false);
 	act->setVisible(false);
@@ -1738,6 +2217,7 @@ void consoleWin_t::createMainMenu(void)
 	act = new QAction(tr("Client &Status"), this);
 	//act->setShortcut( QKeySequence(tr("Shift+F7")));
 	act->setStatusTip(tr("Open Netplay Client Status Dialog"));
+	act->setToolTip( act->statusTip() );
 	connect(act, SIGNAL(triggered()), this, SLOT(openNetPlayStatusWindow(void)) );
 	act->setEnabled(false);
 	act->setVisible(false);
@@ -1746,14 +2226,15 @@ void consoleWin_t::createMainMenu(void)
 	netPlayMenu->addAction(act);
 
 	netPlayMenu->addSeparator();
-	act = new QAction(tr(""), this);
+	act = new QAction(QStringLiteral(""), this);
 	act->setEnabled(false);
 	netPlayMenu->addAction(act);
 
 	// NetPlay -> End Game / Disconnect
 	act = new QAction(tr("&Disconnect/End Game"), this);
 	//act->setShortcut( QKeySequence(tr("Shift+F7")));
-	act->setStatusTip(tr("Disconnect Netplay Game"));
+	act->setStatusTip(tr("Disconnect from the current NetPlay session or end the hosted game."));
+	act->setToolTip( act->statusTip() );
 	connect(act, SIGNAL(triggered()), this, SLOT(closeNetPlaySession(void)) );
 	act->setEnabled(false);
 	netPlayDiscAct = act;
@@ -1771,7 +2252,8 @@ void consoleWin_t::createMainMenu(void)
 	// Tools -> Cheats
 	cheatsAct = new QAction(tr("&Cheats..."), this);
 	//cheatsAct->setShortcut( QKeySequence(tr("Shift+F7")));
-	cheatsAct->setStatusTip(tr("Open Cheat Window"));
+	cheatsAct->setStatusTip(tr("View, add, and manage cheats for the loaded game."));
+	cheatsAct->setToolTip( cheatsAct->statusTip() );
 	connect(cheatsAct, SIGNAL(triggered()), this, SLOT(openCheats(void)) );
 	
 	Hotkeys[ HK_CHEAT_MENU ].setAction( cheatsAct );
@@ -1782,7 +2264,8 @@ void consoleWin_t::createMainMenu(void)
 	// Tools -> RAM Search
 	ramSearchAct = new QAction(tr("RAM &Search..."), this);
 	//ramSearchAct->setShortcut( QKeySequence(tr("Shift+F7")));
-	ramSearchAct->setStatusTip(tr("Open RAM Search Window"));
+	ramSearchAct->setStatusTip(tr("Find RAM addresses by filtering values as the game runs."));
+	ramSearchAct->setToolTip( ramSearchAct->statusTip() );
 	connect(ramSearchAct, SIGNAL(triggered()), this, SLOT(openRamSearch(void)) );
 	
 	toolsMenu->addAction(ramSearchAct);
@@ -1790,23 +2273,45 @@ void consoleWin_t::createMainMenu(void)
 	// Tools -> RAM Watch
 	ramWatchAct = new QAction(tr("RAM &Watch..."), this);
 	//ramWatchAct->setShortcut( QKeySequence(tr("Shift+F7")));
-	ramWatchAct->setStatusTip(tr("Open RAM Watch Window"));
+	ramWatchAct->setStatusTip(tr("Monitor selected RAM addresses while the game runs."));
+	ramWatchAct->setToolTip( ramWatchAct->statusTip() );
 	connect(ramWatchAct, SIGNAL(triggered()), this, SLOT(openRamWatch(void)) );
 	
 	toolsMenu->addAction(ramWatchAct);
 
+#ifdef FCEUX_HAS_RETRO_ACHIEVEMENTS
+	// Tools -> Achievements
+	act = new QAction(tr("&Achievements ..."), this);
+	act->setStatusTip(tr("View the RetroAchievements achievements and leaderboards of the loaded game."));
+	act->setToolTip( act->statusTip() );
+	act->setIcon( QIcon(":/retroachievements/ra-icon.png") );
+	connect(act, &QAction::triggered, this, [this]() { RetroAchievementsListDialog_t::open(this); });
+
+	toolsMenu->addAction(act);
+#endif
+
 	// Tools -> Frame Timing
 	act = new QAction(tr("&Frame Timing ..."), this);
 	//act->setShortcut( QKeySequence(tr("Shift+F7")));
-	act->setStatusTip(tr("Open Frame Timing Window"));
+	act->setStatusTip(tr("View frame timing and emulation performance statistics."));
+	act->setToolTip( act->statusTip() );
 	connect(act, SIGNAL(triggered()), this, SLOT(openTimingStatWin(void)) );
+
+	toolsMenu->addAction(act);
+
+	// Tools -> Profiler
+	act = new QAction(tr("&Profiler ..."), this);
+	act->setStatusTip(tr("Capture profiler markers from all threads to a file and view captures."));
+	act->setToolTip( act->statusTip() );
+	connect(act, SIGNAL(triggered()), this, SLOT(openProfilerWin(void)) );
 
 	toolsMenu->addAction(act);
 
 	// Tools -> Palette Editor
 	act = new QAction(tr("&Palette Editor ..."), this);
 	//act->setShortcut( QKeySequence(tr("Shift+F7")));
-	act->setStatusTip(tr("Open Palette Editor Window"));
+	act->setStatusTip(tr("View and edit the emulator's color palette."));
+	act->setToolTip( act->statusTip() );
 	connect(act, SIGNAL(triggered()), this, SLOT(openPaletteEditorWin(void)) );
 
 	toolsMenu->addAction(act);
@@ -1814,7 +2319,8 @@ void consoleWin_t::createMainMenu(void)
 	// Tools -> AVI RIFF Viewer
 	act = new QAction(tr("&AVI RIFF Viewer ..."), this);
 	//act->setShortcut( QKeySequence(tr("Shift+F7")));
-	act->setStatusTip(tr("Open AVI RIFF Viewer Window"));
+	act->setStatusTip(tr("Inspect the structure and metadata of AVI files."));
+	act->setToolTip( act->statusTip() );
 	connect(act, SIGNAL(triggered()), this, SLOT(openAviRiffViewer(void)) );
 
 	toolsMenu->addAction(act);
@@ -1822,10 +2328,38 @@ void consoleWin_t::createMainMenu(void)
 	// Tools -> TAS Editor
 	tasEditorAct = act = new QAction(tr("&TAS Editor ..."), this);
 	//act->setShortcut( QKeySequence(tr("Shift+F7")));
-	act->setStatusTip(tr("Open TAS Editor Window"));
+	act->setStatusTip(tr("Create and edit frame-by-frame tool-assisted play input."));
+	act->setToolTip( act->statusTip() );
 	connect(act, SIGNAL(triggered()), this, SLOT(openTasEditor(void)) );
 
 	toolsMenu->addAction(act);
+
+	// Tools -> Board Control
+	boardControlAct = act = new QAction(tr("&Board Control ..."), this);
+	act->setStatusTip(tr("View and change the state of the loaded cartridge board, such as DIP switches."));
+	act->setToolTip( act->statusTip() );
+	connect(act, SIGNAL(triggered()), this, SLOT(openBoardControlWin(void)) );
+
+	toolsMenu->addAction(act);
+
+	toolsMenu->addSeparator();
+
+	// Tools -> Dockable Widgets (menu populated where each dock is created)
+	toolsMenu->addMenu( dockMenu );
+
+	toolsMenu->addSeparator();
+
+	// Tools -> Window Layouts
+	subMenu = toolsMenu->addMenu( tr("&Window Layouts") );
+	{
+		QMenu *layoutMenu = subMenu;
+
+		connect( layoutMenu, &QMenu::aboutToShow, this, [this, layoutMenu]
+		{
+			WindowLayoutManager::instance()->populateMenu( layoutMenu, this );
+		});
+		WindowLayoutManager::instance()->populateMenu( layoutMenu, this );
+	}
 
 	 //-----------------------------------------------------------------------
 	 // Debug
@@ -1836,7 +2370,8 @@ void consoleWin_t::createMainMenu(void)
 	// Debug -> Debugger 
 	debuggerAct = new QAction(tr("&Debugger..."), this);
 	//debuggerAct->setShortcut( QKeySequence(tr("Shift+F7")));
-	debuggerAct->setStatusTip(tr("Open 6502 Debugger"));
+	debuggerAct->setStatusTip(tr("Inspect and step through 6502 CPU execution."));
+	debuggerAct->setToolTip( debuggerAct->statusTip() );
 	connect(debuggerAct, SIGNAL(triggered()), this, SLOT(openDebugWindow(void)) );
 	
 	debugMenu->addAction(debuggerAct);
@@ -1844,7 +2379,8 @@ void consoleWin_t::createMainMenu(void)
 	// Debug -> Hex Editor
 	hexEditAct = new QAction(tr("&Hex Editor..."), this);
 	//hexEditAct->setShortcut( QKeySequence(tr("Shift+F7")));
-	hexEditAct->setStatusTip(tr("Open Memory Hex Editor"));
+	hexEditAct->setStatusTip(tr("View and edit emulated memory in hexadecimal."));
+	hexEditAct->setToolTip( hexEditAct->statusTip() );
 	connect(hexEditAct, SIGNAL(triggered()), this, SLOT(openHexEditor(void)) );
 	
 	debugMenu->addAction(hexEditAct);
@@ -1852,7 +2388,8 @@ void consoleWin_t::createMainMenu(void)
 	// Debug -> PPU Viewer
 	ppuViewAct = new QAction(tr("&PPU Viewer..."), this);
 	//ppuViewAct->setShortcut( QKeySequence(tr("Shift+F7")));
-	ppuViewAct->setStatusTip(tr("Open PPU Viewer"));
+	ppuViewAct->setStatusTip(tr("Inspect PPU memory, registers, and rendering state."));
+	ppuViewAct->setToolTip( ppuViewAct->statusTip() );
 	connect(ppuViewAct, SIGNAL(triggered()), this, SLOT(openPPUViewer(void)) );
 	
 	debugMenu->addAction(ppuViewAct);
@@ -1860,7 +2397,8 @@ void consoleWin_t::createMainMenu(void)
 	// Debug -> Sprite Viewer
 	oamViewAct = new QAction(tr("&Sprite Viewer..."), this);
 	//oamViewAct->setShortcut( QKeySequence(tr("Shift+F7")));
-	oamViewAct->setStatusTip(tr("Open Sprite Viewer"));
+	oamViewAct->setStatusTip(tr("View the sprites currently stored in OAM."));
+	oamViewAct->setToolTip( oamViewAct->statusTip() );
 	connect(oamViewAct, SIGNAL(triggered()), this, SLOT(openOAMViewer(void)) );
 	
 	debugMenu->addAction(oamViewAct);
@@ -1868,7 +2406,8 @@ void consoleWin_t::createMainMenu(void)
 	// Debug -> Name Table Viewer
 	ntViewAct = new QAction(tr("&Name Table Viewer..."), this);
 	//ntViewAct->setShortcut( QKeySequence(tr("Shift+F7")));
-	ntViewAct->setStatusTip(tr("Open Name Table Viewer"));
+	ntViewAct->setStatusTip(tr("Inspect nametable, attribute, and tile data."));
+	ntViewAct->setToolTip( ntViewAct->statusTip() );
 	connect(ntViewAct, SIGNAL(triggered()), this, SLOT(openNTViewer(void)) );
 	
 	debugMenu->addAction(ntViewAct);
@@ -1876,7 +2415,8 @@ void consoleWin_t::createMainMenu(void)
 	// Debug -> Trace Logger
 	traceLogAct = new QAction(tr("&Trace Logger..."), this);
 	//traceLogAct->setShortcut( QKeySequence(tr("Shift+F7")));
-	traceLogAct->setStatusTip(tr("Open Trace Logger"));
+	traceLogAct->setStatusTip(tr("Record and inspect 6502 instruction execution."));
+	traceLogAct->setToolTip( traceLogAct->statusTip() );
 	connect(traceLogAct, SIGNAL(triggered()), this, SLOT(openTraceLogger(void)) );
 	
 	debugMenu->addAction(traceLogAct);
@@ -1884,15 +2424,29 @@ void consoleWin_t::createMainMenu(void)
 	// Debug -> Code/Data Logger
 	codeDataLogAct = new QAction(tr("&Code/Data Logger..."), this);
 	//codeDataLogAct->setShortcut( QKeySequence(tr("Shift+F7")));
-	codeDataLogAct->setStatusTip(tr("Open Code Data Logger"));
+	codeDataLogAct->setStatusTip(tr("Identify memory used as executable code or data."));
+	codeDataLogAct->setToolTip( codeDataLogAct->statusTip() );
 	connect(codeDataLogAct, SIGNAL(triggered()), this, SLOT(openCodeDataLogger(void)) );
 	
 	debugMenu->addAction(codeDataLogAct);
 
+#ifdef _S9XLUA_H
+	// Debug -> Lua Debugger
+	luaDebuggerAct = new QAction(tr("&Lua Debugger..."), this);
+	luaDebuggerAct->setStatusTip(tr("Step through Lua scripts, set breakpoints, and inspect variables."));
+	luaDebuggerAct->setToolTip( luaDebuggerAct->statusTip() );
+	connect(luaDebuggerAct, SIGNAL(triggered()), this, SLOT(openLuaDebugger(void)) );
+
+	debugMenu->addAction(luaDebuggerAct);
+#else
+	luaDebuggerAct = nullptr;
+#endif
+
 	// Debug -> Game Genie Encode/Decode Viewer
 	ggEncodeAct = new QAction(tr("&Game Genie Encode/Decode"), this);
 	//ggEncodeAct->setShortcut( QKeySequence(tr("Shift+F7")));
-	ggEncodeAct->setStatusTip(tr("Open Game Genie Encode/Decode"));
+	ggEncodeAct->setStatusTip(tr("Convert Game Genie codes between encoded and address/value forms."));
+	ggEncodeAct->setToolTip( ggEncodeAct->statusTip() );
 	connect(ggEncodeAct, SIGNAL(triggered()), this, SLOT(openGGEncoder(void)) );
 	
 	debugMenu->addAction(ggEncodeAct);
@@ -1900,7 +2454,8 @@ void consoleWin_t::createMainMenu(void)
 	// Debug -> NES Header Editor
 	iNesEditAct = new QAction(tr("NES Header Edito&r..."), this);
 	//iNesEditAct->setShortcut( QKeySequence(tr("Shift+F7")));
-	iNesEditAct->setStatusTip(tr("Open NES Header Editor"));
+	iNesEditAct->setStatusTip(tr("View and edit the loaded ROM's iNES header."));
+	iNesEditAct->setToolTip( iNesEditAct->statusTip() );
 	connect(iNesEditAct, SIGNAL(triggered()), this, SLOT(openNesHeaderEditor(void)) );
 	
 	debugMenu->addAction(iNesEditAct);
@@ -1914,7 +2469,8 @@ void consoleWin_t::createMainMenu(void)
 	// Movie -> Play
 	openMovAct = new QAction(tr("Movie &Play"), this);
 	//openMovAct->setShortcut( QKeySequence(tr("Shift+F7")));
-	openMovAct->setStatusTip(tr("Play Movie File"));
+	openMovAct->setStatusTip(tr("Choose a movie file and play its recorded input."));
+	openMovAct->setToolTip( openMovAct->statusTip() );
 	openMovAct->setIcon( style()->standardIcon( QStyle::SP_MediaPlay ) );
 	connect(openMovAct, SIGNAL(triggered()), this, SLOT(openMovie(void)) );
 	
@@ -1926,7 +2482,8 @@ void consoleWin_t::createMainMenu(void)
 	// Movie -> Play From Beginning
 	playMovBeginAct = new QAction(tr("Movie Play From &Beginning"), this);
 	//playMovBeginAct->setShortcut( QKeySequence(tr("Shift+F7")));
-	playMovBeginAct->setStatusTip(tr("Play Movie From Beginning"));
+	playMovBeginAct->setStatusTip(tr("Restart the current movie from its first frame."));
+	playMovBeginAct->setToolTip( playMovBeginAct->statusTip() );
 	//playMovBeginAct->setIcon( style()->standardIcon( QStyle::SP_MediaPlay ) );
 	connect(playMovBeginAct, SIGNAL(triggered()), this, SLOT(playMovieFromBeginning(void)) );
 	
@@ -1938,7 +2495,8 @@ void consoleWin_t::createMainMenu(void)
 	// Movie -> Stop
 	stopMovAct = new QAction(tr("Movie &Stop"), this);
 	//stopMovAct->setShortcut( QKeySequence(tr("Shift+F7")));
-	stopMovAct->setStatusTip(tr("Stop Movie Recording"));
+	stopMovAct->setStatusTip(tr("Stop movie playback or recording."));
+	stopMovAct->setToolTip( stopMovAct->statusTip() );
 	stopMovAct->setIcon( style()->standardIcon( QStyle::SP_MediaStop ) );
 	connect(stopMovAct, SIGNAL(triggered()), this, SLOT(stopMovie(void)) );
 	
@@ -1952,7 +2510,8 @@ void consoleWin_t::createMainMenu(void)
 	// Movie -> Record
 	recMovAct = new QAction(tr("Movie &Record"), this);
 	//recMovAct->setShortcut( QKeySequence(tr("Shift+F5")));
-	recMovAct->setStatusTip(tr("Record Movie"));
+	recMovAct->setStatusTip(tr("Record gameplay input to a movie file."));
+	recMovAct->setToolTip( recMovAct->statusTip() );
 	recMovAct->setIcon( QIcon(":icons/media-record.png") );
 	connect(recMovAct, SIGNAL(triggered()), this, SLOT(recordMovie(void)) );
 	
@@ -1968,7 +2527,8 @@ void consoleWin_t::createMainMenu(void)
 	// Movie -> Avi Recording -> Record
 	recAviAct = new QAction(tr("AVI &Record"), this);
 	//recAviAct->setShortcut( QKeySequence(tr("Shift+F5")));
-	recAviAct->setStatusTip(tr("AVI Record Start"));
+	recAviAct->setStatusTip(tr("Start recording the game video to an AVI file."));
+	recAviAct->setToolTip( recAviAct->statusTip() );
 	recAviAct->setIcon( QIcon(":icons/media-record.png") );
 	connect(recAviAct, SIGNAL(triggered()), this, SLOT(aviRecordStart(void)) );
 	
@@ -1980,7 +2540,8 @@ void consoleWin_t::createMainMenu(void)
 	// Movie -> Avi Recording -> Record As
 	recAsAviAct = new QAction(tr("AVI Record &As"), this);
 	//recAsAviAct->setShortcut( QKeySequence(tr("Shift+F5")));
-	recAsAviAct->setStatusTip(tr("AVI Record As Start"));
+	recAsAviAct->setStatusTip(tr("Choose an AVI file and start recording game video."));
+	recAsAviAct->setToolTip( recAsAviAct->statusTip() );
 	//recAsAviAct->setIcon( QIcon(":icons/media-record.png") );
 	connect(recAsAviAct, SIGNAL(triggered()), this, SLOT(aviRecordAsStart(void)) );
 	
@@ -1992,7 +2553,8 @@ void consoleWin_t::createMainMenu(void)
 	// Movie -> Avi Recording -> Stop
 	stopAviAct = new QAction(tr("AVI &Stop"), this);
 	//stopAviAct->setShortcut( QKeySequence(tr("Shift+F5")));
-	stopAviAct->setStatusTip(tr("AVI Record Stop"));
+	stopAviAct->setStatusTip(tr("Stop AVI video recording."));
+	stopAviAct->setToolTip( stopAviAct->statusTip() );
 	stopAviAct->setIcon( style()->standardIcon( QStyle::SP_MediaStop ) );
 	connect(stopAviAct, SIGNAL(triggered()), this, SLOT(aviRecordStop(void)) );
 	
@@ -2008,7 +2570,8 @@ void consoleWin_t::createMainMenu(void)
 	// Movie -> WAV Recording -> Record
 	recWavAct = new QAction(tr("WAV &Record"), this);
 	//recWavAct->setShortcut( QKeySequence(tr("Shift+F5")));
-	recWavAct->setStatusTip(tr("WAV Record Start"));
+	recWavAct->setStatusTip(tr("Start recording game audio to a WAV file."));
+	recWavAct->setToolTip( recWavAct->statusTip() );
 	recWavAct->setIcon( QIcon(":icons/media-record.png") );
 	connect(recWavAct, SIGNAL(triggered()), this, SLOT(wavRecordStart(void)) );
 	
@@ -2020,7 +2583,8 @@ void consoleWin_t::createMainMenu(void)
 	// Movie -> WAV Recording -> Record As
 	recAsWavAct = new QAction(tr("WAV Record &As"), this);
 	//recAsWavAct->setShortcut( QKeySequence(tr("Shift+F5")));
-	recAsWavAct->setStatusTip(tr("WAV Record As Start"));
+	recAsWavAct->setStatusTip(tr("Choose a WAV file and start recording game audio."));
+	recAsWavAct->setToolTip( recAsWavAct->statusTip() );
 	//recAsWavAct->setIcon( QIcon(":icons/media-record.png") );
 	connect(recAsWavAct, SIGNAL(triggered()), this, SLOT(wavRecordAsStart(void)) );
 	
@@ -2032,7 +2596,8 @@ void consoleWin_t::createMainMenu(void)
 	// Movie -> WAV Recording -> Stop
 	stopWavAct = new QAction(tr("WAV &Stop"), this);
 	//stopWavAct->setShortcut( QKeySequence(tr("Shift+F5")));
-	stopWavAct->setStatusTip(tr("WAV Record Stop"));
+	stopWavAct->setStatusTip(tr("Stop WAV audio recording."));
+	stopWavAct->setToolTip( stopWavAct->statusTip() );
 	stopWavAct->setIcon( style()->standardIcon( QStyle::SP_MediaStop ) );
 	connect(stopWavAct, SIGNAL(triggered()), this, SLOT(wavRecordStop(void)) );
 	
@@ -2049,7 +2614,8 @@ void consoleWin_t::createMainMenu(void)
 
 	// Help -> About FCEUX
 	aboutAct = new QAction(tr("&About FCEUX"), this);
-	aboutAct->setStatusTip(tr("About FCEUX"));
+	aboutAct->setStatusTip(tr("View FCEUX version and application information."));
+	aboutAct->setToolTip( aboutAct->statusTip() );
 	aboutAct->setIcon( style()->standardIcon( QStyle::SP_MessageBoxInformation ) );
 	connect(aboutAct, SIGNAL(triggered()), this, SLOT(aboutFCEUX(void)) );
 	
@@ -2057,7 +2623,8 @@ void consoleWin_t::createMainMenu(void)
 
 	// Help -> About Qt
 	aboutActQt = new QAction(tr("About &Qt"), this);
-	aboutActQt->setStatusTip(tr("About Qt"));
+	aboutActQt->setStatusTip(tr("View information about the Qt framework."));
+	aboutActQt->setToolTip( aboutActQt->statusTip() );
 	aboutActQt->setIcon( style()->standardIcon( QStyle::SP_TitleBarMenuButton ) );
 	connect(aboutActQt, SIGNAL(triggered()), this, SLOT(aboutQt(void)) );
 	
@@ -2065,7 +2632,8 @@ void consoleWin_t::createMainMenu(void)
 
 	// Help -> Message Log
 	msgLogAct = new QAction(tr("&Message Log"), this);
-	msgLogAct->setStatusTip(tr("Message Log"));
+	msgLogAct->setStatusTip(tr("View emulator messages and diagnostic output."));
+	msgLogAct->setToolTip( msgLogAct->statusTip() );
 	msgLogAct->setIcon( style()->standardIcon( QStyle::SP_MessageBoxWarning ) );
 	connect(msgLogAct, SIGNAL(triggered()), this, SLOT(openMsgLogWin(void)) );
 	
@@ -2073,27 +2641,226 @@ void consoleWin_t::createMainMenu(void)
 
 	// Help -> Documentation Online
 	subMenu = helpMenu->addMenu( tr("&Documentation") );
+	subMenu->menuAction()->setStatusTip(tr("Open FCEUX documentation online or locally."));
+	subMenu->menuAction()->setToolTip( subMenu->menuAction()->statusTip() );
 	subMenu->setIcon( style()->standardIcon( QStyle::SP_DialogHelpButton ) );
 
 	// Help -> Documentation Online
 	act = new QAction(tr("&Online"), this);
-	act->setStatusTip(tr("Documentation"));
+	act->setStatusTip(tr("Opens a web browser to online documentation."));
+	act->setToolTip( act->statusTip() );
 	//act->setIcon( style()->standardIcon( QStyle::SP_DialogHelpButton ) );
 	connect(act, SIGNAL(triggered()), this, SLOT(openOnlineDocs(void)) );
 	
 	subMenu->addAction(act);
 
-#if  defined(WIN32) || defined(_USE_QHELP)
 	// Help -> Documentation Offline
 	act = new QAction(tr("&Local"), this);
-	act->setStatusTip(tr("Documentation"));
+	act->setStatusTip(tr("Opens local documentation. Not internet required."));
+	act->setToolTip( act->statusTip() );
 	//act->setIcon( style()->standardIcon( QStyle::SP_DialogHelpButton ) );
 	connect(act, SIGNAL(triggered()), this, SLOT(openOfflineDocs(void)) );
 
 	subMenu->addAction(act);
+
+	// Help -> Show Main Menu Tool Tips
+	bool showToolTips = false;
+	g_config->getOption( "SDL.ShowMenuToolTips", &showToolTips );
+
+	act = new QAction(tr("Show Main Menu Tool Tips"), this);
+	//act->setShortcut( QKeySequence(tr("Alt+/")));
+	act->setCheckable(true);
+	act->setChecked( showToolTips );
+	act->setStatusTip(tr("Enable/disable Main Menu Tool Tips"));
+	act->setToolTip( act->statusTip() );
+	//act->setIcon( style()->standardIcon( QStyle::SP_TitleBarMaxButton ) );
+	connect(act, SIGNAL(triggered(bool)), this, SLOT(toggleMenuToolTips(bool)) );
+
+	helpMenu->addAction(act);
+
+	toggleMenuToolTips( showToolTips );
+
+#ifdef FCEUX_HAS_RETRO_ACHIEVEMENTS
+	if ( RetroAchievements::instance() != nullptr )
+	{
+		connect( RetroAchievements::instance(), &RetroAchievements::hardcoreChanged,
+			this, &consoleWin_t::onHardcoreChanged );
+	}
 #endif
+	onHardcoreChanged( FCEU_HardcoreActive() );
 };
 //---------------------------------------------------------------------------
+bool consoleWin_t::hardcoreBlocked(void)
+{
+	if ( !FCEU_HardcoreActive() )
+	{
+		return false;
+	}
+	FCEU_WRAPPER_SCOPED_LOCK();
+	FCEU_DispMessage("Not available in Hardcore mode.", 0);
+
+	return true;
+}
+//---------------------------------------------------------------------------
+void consoleWin_t::onHardcoreChanged(bool active)
+{
+	// Everything that can read or change the emulated memory, influence the game or play recorded input.
+	static const QStringList toolTypes =
+	{
+		"Debugger", "HexEditor", "TraceLogger", "CodeDataLogger", "GameGenie", "Cheats",
+		"RamSearch", "RamWatch", "PPUViewer", "SpriteViewer", "NameTableViewer"
+	};
+	QAction *toolActions[] =
+	{
+		cheatsAct, ramSearchAct, ramWatchAct, debuggerAct, hexEditAct, ppuViewAct, oamViewAct, ntViewAct,
+		traceLogAct, codeDataLogAct, luaDebuggerAct, ggEncodeAct, loadLuaAct, loadJsAct, gameGenieAct, loadGgROMAct,
+		boardControlAct
+	};
+
+	// Runs before the game is reset, so nothing is left open that could touch it.
+	WindowLayoutManager::instance()->setTypesBlocked( toolTypes, active );
+
+	if ( active )
+	{
+		const QList<QWidget*> windows = QApplication::topLevelWidgets();
+
+		for ( QWidget *win : windows )
+		{
+#ifdef _S9XLUA_H
+			if ( dynamic_cast<LuaControlDialog_t*>(win) || dynamic_cast<LuaSourceDebuggerDialog_t*>(win) )
+			{
+				win->close();
+			}
+#endif
+#ifdef __FCEU_QSCRIPT_ENABLE__
+			if ( dynamic_cast<QScriptDialog_t*>(win) )
+			{
+				win->close();
+			}
+#endif
+		}
+		if ( tasWindowIsOpen() )
+		{
+			tasWin->requestWindowClose();
+		}
+		closeBoardControlWindow();
+	}
+
+	for ( QAction *act : toolActions )
+	{
+		if ( act != nullptr )
+		{
+			act->setEnabled( !active );
+		}
+	}
+	for ( QAction *act : speedActs )
+	{
+		act->setEnabled( !active );
+	}
+	// Hardcore mode runs the game in its own region, the selection only applies again outside of it.
+	for ( QAction *act : region )
+	{
+		act->setEnabled( !active );
+	}
+	if ( GameInfo != nullptr )
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+		int gameRegion = FCEUI_GetRegion();
+		bool haveRegion = true;
+
+		if ( active )
+		{
+			gameRegion = fceuWrapperRegionForGame();
+		}
+		else if ( g_config->getOption("SDL.PAL", &gameRegion) != 0 )
+		{
+			FCEU_PrintError("Could not restore the configured video region.\n");
+			haveRegion = false;
+		}
+
+		const bool changed = FCEUI_GetRegion() != gameRegion;
+		// The displayed region can match even when the core timing does not.
+		if ( haveRegion && (active || changed) )
+		{
+			FCEUI_SetRegion( gameRegion, changed );
+		}
+	}
+
+	netPlayMenu->setEnabled( !active );
+	onNetPlayChange();
+
+	if ( active )
+	{
+		// Not from inside this call, which runs with the emulator lock held: a session is torn down with it released.
+		QMetaObject::invokeMethod( this, []()
+		{
+			if ( !FCEU_HardcoreActive() )
+			{
+				return;
+			}
+			NetPlayCloseSession();
+
+			if ( NetPlayHostDialog::GetInstance() )         NetPlayHostDialog::GetInstance()->close();
+			if ( NetPlayJoinDialog::GetInstance() )         NetPlayJoinDialog::GetInstance()->close();
+			if ( NetPlayHostStatusDialog::GetInstance() )   NetPlayHostStatusDialog::GetInstance()->close();
+			if ( NetPlayClientStatusDialog::GetInstance() ) NetPlayClientStatusDialog::GetInstance()->close();
+		}, Qt::QueuedConnection );
+	}
+	if ( active && (GameInfo != nullptr) )
+	{
+		// Back to normal speed, which is the only one allowed.
+		FCEU_WRAPPER_SCOPED_LOCK();
+		FCEUD_SetEmulationSpeed( EMUSPEED_NORMAL );
+	}
+
+	// These follow the state of the emulator, which the periodic update keeps in sync.
+	openMovAct->setEnabled( FCEU_IsValidUI( FCEUI_PLAYMOVIE ) );
+	playMovBeginAct->setEnabled( FCEU_IsValidUI( FCEUI_PLAYFROMBEGINNING ) );
+	loadStateAct->setEnabled( FCEU_IsValidUI( FCEUI_LOADSTATE ) );
+	quickLoadAct->setEnabled( FCEU_IsValidUI( FCEUI_QUICKLOAD ) );
+	tasEditorAct->setEnabled( FCEU_IsValidUI( FCEUI_TASEDITOR ) );
+}
+//---------------------------------------------------------------------------
+//---------------------------------------------------------------------------
+void consoleWin_t::setViewportWidget(QWidget *w)
+{
+	// Retire any previous viewport still in the container
+	while ( QLayoutItem *item = viewportLayout->takeAt(0) )
+	{
+		if ( QWidget *old = item->widget() )
+		{
+			old->hide();
+			old->deleteLater();
+		}
+		delete item;
+	}
+	viewportLayout->addWidget(w);
+}
+//---------------------------------------------------------------------------
+#ifdef FCEUX_HAS_QT_RHI
+void consoleWin_t::rhiRenderFailed(void)
+{
+	if ( viewport_Rhi == nullptr )
+	{
+		return;
+	}
+	FCEU_printf("QRhi %s rendering failed, using QPainter video driver\n",
+		qUtf8Printable(ConsoleViewRhi_t::backendName(viewport_Rhi->backend())));
+	if (g_config)
+	{
+		g_config->setOption("SDL.VideoDriver", (int)ConsoleViewerBase::VIDEO_DRIVER_QPAINTER);
+		g_config->save();
+	}
+	unloadVideoDriver();
+	loadVideoDriver(ConsoleViewerBase::VIDEO_DRIVER_QPAINTER);
+}
+//---------------------------------------------------------------------------
+#endif
+void consoleWin_t::removeViewportWidget(QWidget *w)
+{
+	viewportLayout->removeWidget(w);
+	w->setParent(NULL);
+}
 //---------------------------------------------------------------------------
 int consoleWin_t::unloadVideoDriver(void)
 {
@@ -2101,14 +2868,7 @@ int consoleWin_t::unloadVideoDriver(void)
 
 	if (viewport_GL != NULL)
 	{
-		if ( viewport_GL == centralWidget() )
-		{
-			takeCentralWidget();
-		}
-		else
-		{
-			printf("Error: Central Widget Failed!\n");
-		}
+		removeViewportWidget(viewport_GL);
 		viewport_GL->deleteLater();
 
 		viewport_GL = NULL;
@@ -2116,14 +2876,7 @@ int consoleWin_t::unloadVideoDriver(void)
 
 	if (viewport_SDL != NULL)
 	{
-		if ( viewport_SDL == centralWidget() )
-		{
-			takeCentralWidget();
-		}
-		else
-		{
-			printf("Error: Central Widget Failed!\n");
-		}
+		removeViewportWidget(viewport_SDL);
 		viewport_SDL->deleteLater();
 
 		viewport_SDL = NULL;
@@ -2131,18 +2884,31 @@ int consoleWin_t::unloadVideoDriver(void)
 
 	if (viewport_QWidget != NULL)
 	{
-		if ( viewport_QWidget == centralWidget() )
-		{
-			takeCentralWidget();
-		}
-		else
-		{
-			printf("Error: Central Widget Failed!\n");
-		}
+		removeViewportWidget(viewport_QWidget);
 		viewport_QWidget->deleteLater();
 
 		viewport_QWidget = NULL;
 	}
+#ifdef FCEUX_HAS_QT_VULKAN
+	if (viewport_Vulkan != NULL)
+	{
+		removeViewportWidget(viewport_Vulkan);
+		viewport_Vulkan->shutdown();
+		viewport_Vulkan->deleteLater();
+		viewport_Vulkan = NULL;
+	}
+#endif
+#ifdef FCEUX_HAS_QT_RHI
+	if (viewport_Rhi != nullptr)
+	{
+		// Delete now so the next QRhi viewport does not share the GPU with this one
+		ConsoleViewRhi_t *rhiView = viewport_Rhi;
+
+		viewport_Rhi = nullptr;
+		viewportLayout->removeWidget(rhiView);
+		delete rhiView;
+	}
+#endif
 	return 0;
 }
 //---------------------------------------------------------------------------
@@ -2180,6 +2946,26 @@ void consoleWin_t::videoDriverDestroyed(QObject* obj)
 		}
 		viewport_QWidget = NULL;
 	}
+#ifdef FCEUX_HAS_QT_VULKAN
+	if (viewport_Vulkan == obj)
+	{
+		if (viewport_Interface == static_cast<ConsoleViewerBase*>(viewport_Vulkan))
+		{
+			viewport_Interface = NULL;
+		}
+		viewport_Vulkan = NULL;
+	}
+#endif
+#ifdef FCEUX_HAS_QT_RHI
+	if (viewport_Rhi == obj)
+	{
+		if (viewport_Interface == static_cast<ConsoleViewerBase*>(viewport_Rhi))
+		{
+			viewport_Interface = nullptr;
+		}
+		viewport_Rhi = nullptr;
+	}
+#endif
 	printf("Video Driver Destroyed: %p\n", obj);
 	//printf("viewport_GL: %p\n", viewport_GL);
 	//printf("viewport_SDL: %p\n", viewport_SDL);
@@ -2203,6 +2989,33 @@ int consoleWin_t::loadVideoDriver( int driverId, bool force )
 			}
 		}
 	}
+#ifdef FCEUX_HAS_QT_RHI
+	// The QRhi viewport is deleted right away, never later
+	if (viewport_Rhi != nullptr)
+	{
+		unloadVideoDriver();
+	}
+#endif
+
+#if (defined(__linux__) || defined(__unix__)) && !defined(__APPLE__)
+	// Qt on Wayland gives QWidget::winId() that is not an X11 window. SDL2 is
+	// initialized with the X11 video driver before this and SDL_CreateWindowFrom
+	// then triggers XGetWindowProperty on that id; libX11's default error handler
+	// calls exit(1) (BadWindow). Fall back to OpenGL on Wayland.
+	if (driverId == ConsoleViewerBase::VIDEO_DRIVER_SDL &&
+	    QGuiApplication::platformName() == QLatin1String("wayland"))
+	{
+		fprintf(stderr,
+			"FCEUX: SDL video driver cannot embed into Qt on Wayland; using OpenGL instead.\n");
+		driverId = ConsoleViewerBase::VIDEO_DRIVER_OPENGL;
+		if (g_config)
+		{
+			g_config->setOption("SDL.VideoDriver",
+				(int)ConsoleViewerBase::VIDEO_DRIVER_OPENGL);
+			g_config->save();
+		}
+	}
+#endif
 
 	switch ( driverId )
 	{  
@@ -2212,7 +3025,7 @@ int consoleWin_t::loadVideoDriver( int driverId, bool force )
 
 			viewport_Interface = static_cast<ConsoleViewerBase*>(viewport_SDL);
 
-			setCentralWidget(viewport_SDL);
+			setViewportWidget(viewport_SDL);
 
 			setViewportAspect();
 
@@ -2227,7 +3040,7 @@ int consoleWin_t::loadVideoDriver( int driverId, bool force )
 
 			viewport_Interface = static_cast<ConsoleViewerBase*>(viewport_GL);
 
-			setCentralWidget(viewport_GL);
+			setViewportWidget(viewport_GL);
 
 			setViewportAspect();
 
@@ -2236,6 +3049,74 @@ int consoleWin_t::loadVideoDriver( int driverId, bool force )
 			connect( viewport_GL, SIGNAL(destroyed(QObject*)), this, SLOT(videoDriverDestroyed(QObject*)) );
 		}
 		break;
+#ifdef FCEUX_HAS_QT_VULKAN
+		case ConsoleViewerBase::VIDEO_DRIVER_VULKAN:
+		{
+			viewport_Vulkan = new ConsoleViewVulkan_t(this);
+			viewport_Interface = static_cast<ConsoleViewerBase*>(viewport_Vulkan);
+			setViewportWidget(viewport_Vulkan);
+			setViewportAspect();
+			connect(viewport_Vulkan, SIGNAL(destroyed(QObject*)), this, SLOT(videoDriverDestroyed(QObject*)));
+			if (viewport_Vulkan->init() != 0)
+			{
+				unloadVideoDriver();
+				if (g_config)
+				{
+					g_config->setOption("SDL.VideoDriver", (int)ConsoleViewerBase::VIDEO_DRIVER_QPAINTER);
+					g_config->save();
+				}
+				return loadVideoDriver(ConsoleViewerBase::VIDEO_DRIVER_QPAINTER);
+			}
+		}
+		break;
+#endif
+#ifdef FCEUX_HAS_QT_RHI
+		case ConsoleViewerBase::VIDEO_DRIVER_QRHI:
+		{
+			int backend = ConsoleViewRhi_t::BACKEND_AUTO;
+
+			if (g_config)
+			{
+				g_config->getOption("SDL.RhiBackend", &backend);
+			}
+			backend = ConsoleViewRhi_t::resolveBackend(backend);
+
+			if (!ConsoleViewRhi_t::backendAvailable(backend))
+			{
+				FCEU_printf("QRhi %s backend is not available, using QPainter video driver\n",
+					qUtf8Printable(ConsoleViewRhi_t::backendName(backend)));
+				if (g_config)
+				{
+					g_config->setOption("SDL.VideoDriver", (int)ConsoleViewerBase::VIDEO_DRIVER_QPAINTER);
+					g_config->save();
+				}
+				return loadVideoDriver(ConsoleViewerBase::VIDEO_DRIVER_QPAINTER);
+			}
+			unloadVideoDriver();
+
+			viewport_Rhi = new ConsoleViewRhi_t(this);
+
+			viewport_Interface = static_cast<ConsoleViewerBase*>(viewport_Rhi);
+
+			setViewportWidget(viewport_Rhi);
+
+			setViewportAspect();
+
+			connect( viewport_Rhi, SIGNAL(destroyed(QObject*)), this, SLOT(videoDriverDestroyed(QObject*)) );
+
+			if (viewport_Rhi->init() != 0)
+			{
+				unloadVideoDriver();
+				if (g_config)
+				{
+					g_config->setOption("SDL.VideoDriver", (int)ConsoleViewerBase::VIDEO_DRIVER_QPAINTER);
+					g_config->save();
+				}
+				return loadVideoDriver(ConsoleViewerBase::VIDEO_DRIVER_QPAINTER);
+			}
+		}
+		break;
+#endif
 		default:
 		case ConsoleViewerBase::VIDEO_DRIVER_QPAINTER:
 		{
@@ -2243,7 +3124,7 @@ int consoleWin_t::loadVideoDriver( int driverId, bool force )
 
 			viewport_Interface = static_cast<ConsoleViewerBase*>(viewport_QWidget);
 
-			setCentralWidget(viewport_QWidget);
+			setViewportWidget(viewport_QWidget);
 
 			setViewportAspect();
 
@@ -2256,6 +3137,19 @@ int consoleWin_t::loadVideoDriver( int driverId, bool force )
 
 	// Reload Viewport Cursor Type and Visibility
 	loadCursor();
+
+	initScreenHandler();
+
+	if ( viewport_Interface )
+	{
+		// Drivers that can't tell yet (OpenGL) report from their own init
+		const QString info = viewport_Interface->driverInfo();
+
+		if ( !info.isEmpty() )
+		{
+			showStatusMessage( tr("Video driver: %1").arg( info ) );
+		}
+	}
 
 	return 0;
 }
@@ -2293,6 +3187,8 @@ void consoleWin_t::buildRecentRomMenu(void)
 		if ( fileExists )
 		{
 			act = new consoleRecentRomAction( tr(s.c_str()), recentRomMenu);
+			act->setStatusTip(tr("Load this recently used ROM."));
+			act->setToolTip(act->statusTip());
 
 			recentRomMenu->addAction( act );
 
@@ -2320,6 +3216,8 @@ void consoleWin_t::buildRecentRomMenu(void)
 	recentRomMenu->addAction(act);
 
 	act = new QAction(tr("Clear Recent ROM List"), recentRomMenu);
+	act->setStatusTip(tr("Remove all entries from the recent ROM list."));
+	act->setToolTip(act->statusTip());
 	connect(act, SIGNAL(triggered()), this, SLOT(clearRecentRomMenu(void)) );
 	recentRomMenu->addAction(act);
 }
@@ -2423,6 +3321,47 @@ void consoleWin_t::toggleMenuVis(void)
 	}
 }
 //---------------------------------------------------------------------------
+void consoleWin_t::toggleStatusBar(bool checked)
+{
+	setStatusBarVisible( checked );
+
+	g_config->setOption( "SDL.ShowStatusBar", checked ? 1 : 0 );
+	g_config->save();
+}
+//---------------------------------------------------------------------------
+void consoleWin_t::setStatusBarVisible(bool visible)
+{
+	statusBarMsgRouted = visible;
+
+	statusBar()->setVisible( visible );
+
+	if ( !visible )
+	{
+		statusBar()->clearMessage();
+	}
+	if ( statusBarAct->isChecked() != visible )
+	{
+		statusBarAct->setChecked( visible );
+	}
+}
+//---------------------------------------------------------------------------
+bool consoleWin_t::isStatusBarVisible(void)
+{
+	return statusBarMsgRouted;
+}
+//---------------------------------------------------------------------------
+// May be called from the emulator thread
+void consoleWin_t::postStatusMessage( const char *msg )
+{
+	emit statusMessageRequest( QString::fromUtf8( msg ) );
+}
+//---------------------------------------------------------------------------
+void consoleWin_t::showStatusMessage(QString msg)
+{
+	// Matches the 180 frame (3 second) lifetime of the video overlay message
+	statusBar()->showMessage( msg, 3000 );
+}
+//---------------------------------------------------------------------------
 void consoleWin_t::toggleMenuAutoHide(bool checked)
 {
 	autoHideMenuFullscreen = checked;
@@ -2443,10 +3382,26 @@ void consoleWin_t::toggleUseBgPaletteForVideo(bool checked)
 		fceuLoadConfigColor( "SDL.VideoBgColor", &videoBgColor );
 	}
 	bgColorMenuItem->setEnabled( !usePaletteForVideoBg );
+
+	if ( stateTimelineDock )
+	{
+		stateTimelineDock->requestRefresh();
+	}
 }
 //---------------------------------------------------------------------------
 void consoleWin_t::closeApp(void)
 {
+	// Since closeAllWindows pumps the Qt event queue, it is possible for this
+	// function to be re-entered and cause crashes at application exit. Adding
+	// this simple static re-entry guard for this singleton window object should
+	// prevent this from happening.
+	static bool reentryGuard = false;
+	if (reentryGuard)
+	{
+		return;
+	}
+	reentryGuard = true;
+
 	nes_shm->runEmulator = 0;
 
 	gameTimer->stop();
@@ -2465,9 +3420,10 @@ void consoleWin_t::closeApp(void)
 		tasWin->requestWindowClose();
 	}
 
-	FCEU_WRAPPER_LOCK();
-	fceuWrapperClose();
-	FCEU_WRAPPER_UNLOCK();
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+		fceuWrapperClose();
+	}
 
 	// LoadGame() checks for an IP and if it finds one begins a network session
 	// clear the NetworkIP field so this doesn't happen unintentionally
@@ -2478,6 +3434,8 @@ void consoleWin_t::closeApp(void)
 
 	// Delay Application Quit to allow event processing to complete
 	QTimer::singleShot( 250, qApp, SLOT(quit(void)) );
+
+	reentryGuard = false;
 }
 //---------------------------------------------------------------------------
 void consoleWin_t::videoBgColorChanged( QColor &c )
@@ -2488,6 +3446,10 @@ void consoleWin_t::videoBgColorChanged( QColor &c )
 	{
 		viewport_Interface->setBgColor(c);
 		viewport_Interface->queueRedraw();
+	}
+	if ( stateTimelineDock )
+	{
+		stateTimelineDock->requestRefresh();
 	}
 }
 //---------------------------------------------------------------------------
@@ -2581,7 +3543,7 @@ int  consoleWin_t::showListSelectDialog( const char *title, std::vector <std::st
 }
 //---------------------------------------------------------------------------
 
-void consoleWin_t::openROMFile(void)
+void consoleWin_t::openROMFile(bool openedByGamepad)
 {
 	int ret, useNativeFileDialogVal;
 	QString filename;
@@ -2591,6 +3553,12 @@ void consoleWin_t::openROMFile(void)
 	QFileDialog  dialog(this, tr("Open ROM File") );
 	QList<QUrl> urls;
 	QDir d;
+
+	// Hotkeys and the gamepad menu bypass the disabled menu action
+	if ( !FCEU_IsValidUI( FCEUI_OPENGAME ) )
+	{
+		return;
+	}
 
 	const QStringList filters(
 			{ "All Useable files (*.nes *.NES *.nsf *.NSF *.fds *.FDS *.unf *.UNF *.unif *.UNIF *.zip *.ZIP, *.7z *.7zip)",
@@ -2619,36 +3587,60 @@ void consoleWin_t::openROMFile(void)
 		}
 	}
 
-	dialog.setFileMode(QFileDialog::ExistingFile);
-
-	dialog.setNameFilters( filters );
-
-	dialog.setViewMode(QFileDialog::List);
-	dialog.setFilter( QDir::AllEntries | QDir::AllDirs | QDir::Hidden );
-	dialog.setLabelText( QFileDialog::Accept, tr("Open") );
-
 	g_config->getOption ("SDL.LastOpenFile", &last );
 
-	getDirFromFile( last.c_str(), dir);
-
-	dialog.setDirectory( tr(dir.c_str()) );
-
-	// Check config option to use native file dialog or not
-	g_config->getOption ("SDL.UseNativeFileDialog", &useNativeFileDialogVal);
-
-	dialog.setOption(QFileDialog::DontUseNativeDialog, !useNativeFileDialogVal);
-	dialog.setSidebarUrls(urls);
-
-	ret = dialog.exec();
-
-	if ( ret )
+	if ( openedByGamepad )
 	{
-		QStringList fileList;
-		fileList = dialog.selectedFiles();
+		fceuScopedPause pause(menuAccessPauseEnabled);
+		// The Qt and native file dialogs can not be operated with a gamepad
+		GamePadFileBrowser browser(this, tr("Open ROM File") );
+		QStringList places;
 
-		if ( fileList.size() > 0 )
+		for ( const QUrl &url : urls )
 		{
-			filename = fileList[0];
+			places << url.toLocalFile();
+		}
+		browser.setNameFilters( filters );
+		browser.setPlaces( places );
+		browser.selectFile( QString::fromStdString(last) );
+
+		if ( browser.exec() )
+		{
+			filename = browser.selectedFile();
+		}
+	}
+	else
+	{
+		fceuScopedPause pause(menuAccessPauseEnabled);
+		dialog.setFileMode(QFileDialog::ExistingFile);
+
+		dialog.setNameFilters( filters );
+
+		dialog.setViewMode(QFileDialog::List);
+		dialog.setFilter( QDir::AllEntries | QDir::AllDirs | QDir::Hidden );
+		dialog.setLabelText( QFileDialog::Accept, tr("Open") );
+
+		getDirFromFile( last.c_str(), dir);
+
+		dialog.setDirectory( tr(dir.c_str()) );
+
+		// Check config option to use native file dialog or not
+		g_config->getOption ("SDL.UseNativeFileDialog", &useNativeFileDialogVal);
+
+		dialog.setOption(QFileDialog::DontUseNativeDialog, !useNativeFileDialogVal);
+		dialog.setSidebarUrls(urls);
+
+		ret = dialog.exec();
+
+		if ( ret )
+		{
+			QStringList fileList;
+			fileList = dialog.selectedFiles();
+
+			if ( fileList.size() > 0 )
+			{
+				filename = fileList[0];
+			}
 		}
 	}
 
@@ -2660,25 +3652,63 @@ void consoleWin_t::openROMFile(void)
 
 	g_config->setOption ("SDL.LastOpenFile", filename.toLocal8Bit().constData() );
 
-	FCEU_WRAPPER_LOCK();
-	CloseGame ();
-	LoadGame ( filename.toLocal8Bit().constData() );
-	FCEU_WRAPPER_UNLOCK();
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+		CloseGame ();
+		LoadGame ( filename.toLocal8Bit().constData() );
+	}
 
    return;
+}
+
+void consoleWin_t::openGamePadMenu(void)
+{
+	QPointer<QAction> action;
+
+	if ( gamePadMenuActive )
+	{
+		return;
+	}
+
+	gamePadMenuActive = true;
+	{
+		fceuScopedPause pause(menuAccessPauseEnabled);
+		GamePadMenuBrowser browser( this, menuBar() );
+
+		if ( browser.exec() )
+		{
+			action = browser.selectedAction();
+		}
+	}
+	gamePadMenuActive = false;
+
+	if ( action == openROM )
+	{
+		// The regular file dialog can not be operated with the gamepad
+		openROMFile(true);
+	}
+	else if ( action )
+	{
+		action->trigger();
+	}
 }
 
 void consoleWin_t::loadRomRequestCB( QString s )
 {
 	printf("Load ROM Req: '%s'\n", s.toLocal8Bit().constData() );
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	CloseGame ();
 	LoadGame ( s.toLocal8Bit().constData() );
-	FCEU_WRAPPER_UNLOCK();
 }
 
 void consoleWin_t::closeROMCB(void)
 {
+	// The close hotkey bypasses the disabled menu action
+	if ( !FCEU_IsValidUI( FCEUI_CLOSEGAME ) )
+	{
+		return;
+	}
+
 	if (isNetPlayClient())
 	{
 		QString msgBoxTxt = tr("Unloading ROM will cause a disconnect from the current netplay session.\n\nDo you want to continue with unloading and disconnection?");
@@ -2691,9 +3721,8 @@ void consoleWin_t::closeROMCB(void)
 		NetPlayCloseSession();
 	}
 
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	CloseGame();
-	FCEU_WRAPPER_UNLOCK();
 }
 
 void consoleWin_t::loadNSF(void)
@@ -2765,9 +3794,8 @@ void consoleWin_t::loadNSF(void)
 
 	g_config->setOption ("SDL.LastOpenNSF", filename.toLocal8Bit().constData() );
 
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	LoadGame( filename.toLocal8Bit().constData() );
-	FCEU_WRAPPER_UNLOCK();
 }
 
 void consoleWin_t::loadStateFrom(void)
@@ -2810,7 +3838,7 @@ void consoleWin_t::loadStateFrom(void)
 
 	dialog.setFileMode(QFileDialog::ExistingFile);
 
-	dialog.setNameFilter(tr("FCS & SAV Files (*.sav *.SAV *.fc? *.FC?) ;; All files (*)"));
+	dialog.setNameFilter(tr("FCS & SAV Files (*.sav *.SAV *.fc? *.FC? *.fc?? *.FC?? *.fc??? *.FC??\?) ;; All files (*)"));
 
 	dialog.setViewMode(QFileDialog::List);
 	dialog.setFilter( QDir::AllEntries | QDir::AllDirs | QDir::Hidden );
@@ -2849,9 +3877,8 @@ void consoleWin_t::loadStateFrom(void)
 
 	g_config->setOption ("SDL.LastLoadStateFrom", filename.toLocal8Bit().constData() );
 
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	FCEUI_LoadState( filename.toLocal8Bit().constData() );
-	FCEU_WRAPPER_UNLOCK();
 }
 
 void consoleWin_t::saveStateAs(void)
@@ -2898,7 +3925,7 @@ void consoleWin_t::saveStateAs(void)
 	dialog.setViewMode(QFileDialog::List);
 	dialog.setFilter( QDir::AllEntries | QDir::AllDirs | QDir::Hidden );
 	dialog.setLabelText( QFileDialog::Accept, tr("Save") );
-	dialog.setDefaultSuffix( tr(".sav") );
+	dialog.setDefaultSuffix( QStringLiteral(".sav") );
 
 	g_config->getOption ("SDL.LastSaveStateAs", &last );
 
@@ -2940,26 +3967,23 @@ void consoleWin_t::saveStateAs(void)
 
 	g_config->setOption ("SDL.LastSaveStateAs", filename.toLocal8Bit().constData() );
 
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	FCEUI_SaveState( filename.toLocal8Bit().constData() );
-	FCEU_WRAPPER_UNLOCK();
 }
 
 void consoleWin_t::quickLoad(void)
 {
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	FCEUI_LoadState( NULL );
-	FCEU_WRAPPER_UNLOCK();
 }
 
 void consoleWin_t::loadState(int slot)
 {
 	int prevState;
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	prevState = FCEUI_SelectState( slot, false );
 	FCEUI_LoadState( NULL, true );
 	FCEUI_SelectState( prevState, false );
-	FCEU_WRAPPER_UNLOCK();
 }
 void consoleWin_t::loadState0(void){ loadState(0); }
 void consoleWin_t::loadState1(void){ loadState(1); }
@@ -2974,33 +3998,28 @@ void consoleWin_t::loadState9(void){ loadState(9); }
 
 void consoleWin_t::loadPrevState(void)
 {
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	FCEU_StateRecorderLoadPrevState();
-	FCEU_WRAPPER_UNLOCK();
 }
 
 void consoleWin_t::loadNextState(void)
 {
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	FCEU_StateRecorderLoadNextState();
-	FCEU_WRAPPER_UNLOCK();
 }
 
 void consoleWin_t::quickSave(void)
 {
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	FCEUI_SaveState( NULL );
-	FCEU_WRAPPER_UNLOCK();
 }
 
 void consoleWin_t::saveState(int slot)
 {
-	int prevState;
-	FCEU_WRAPPER_LOCK();
-	prevState = FCEUI_SelectState( slot, false );
+	FCEU_WRAPPER_SCOPED_LOCK();
+	const int prevState = FCEUI_SelectState( slot, false );
 	FCEUI_SaveState( NULL, true );
 	FCEUI_SelectState( prevState, false );
-	FCEU_WRAPPER_UNLOCK();
 }
 void consoleWin_t::saveState0(void){ saveState(0); }
 void consoleWin_t::saveState1(void){ saveState(1); }
@@ -3015,9 +4034,10 @@ void consoleWin_t::saveState9(void){ saveState(9); }
 
 void consoleWin_t::changeState(int slot)
 {
-	FCEU_WRAPPER_LOCK();
+	{
+	FCEU_WRAPPER_SCOPED_LOCK();
 	FCEUI_SelectState( slot, true );
-	FCEU_WRAPPER_UNLOCK();
+	}
 	state[slot]->setChecked(true);
 }
 void consoleWin_t::changeState0(void){ changeState(0); }
@@ -3033,44 +4053,68 @@ void consoleWin_t::changeState9(void){ changeState(9); }
 
 void consoleWin_t::incrementState(void)
 {
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	FCEUI_SelectStateNext(1);
-	FCEU_WRAPPER_UNLOCK();
 }
 
 void consoleWin_t::decrementState(void)
 {
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	FCEUI_SelectStateNext(-1);
-	FCEU_WRAPPER_UNLOCK();
+}
+
+void consoleWin_t::incrementStateBank(void)
+{
+	FCEU_WRAPPER_SCOPED_LOCK();
+	FCEUI_SetStateBank( FCEUI_GetStateBank()+1, true);
+}
+
+void consoleWin_t::decrementStateBank(void)
+{
+	FCEU_WRAPPER_SCOPED_LOCK();
+	FCEUI_SetStateBank( FCEUI_GetStateBank()-1, true);
 }
 
 void consoleWin_t::mainMenuOpen(void)
 {
-	//printf("Main Menu Open\n");
-
-	mainMenuEmuWasPaused = FCEUI_EmulationPaused() ? true : false;
-
-	if ( mainMenuPauseWhenActv && !mainMenuEmuPauseSet && !mainMenuEmuWasPaused )
+	// The gamepad browser emits aboutToShow to populate menus without showing them.
+	if ( gamePadMenuActive || !menuAccessPauseEnabled )
 	{
-		FCEUI_ToggleEmulationPause();
-		mainMenuEmuPauseSet  = true;
+		return;
+	}
+
+	QMenu *menu = qobject_cast<QMenu *>(sender());
+
+	if ( menu == nullptr )
+	{
+		qWarning("Main menu pause requested without a menu sender");
+		return;
+	}
+
+	if ( mainMenuPauses.find(menu) == mainMenuPauses.end() )
+	{
+		mainMenuPauses.emplace(menu, std::unique_ptr<fceuScopedPause>(new fceuScopedPause()));
 	}
 }
 
 void consoleWin_t::mainMenuClose(void)
 {
-	//printf("Main Menu Close\n");
+	QMenu *menu = qobject_cast<QMenu *>(sender());
 
-	if ( mainMenuEmuPauseSet )
+	if ( menu == nullptr )
 	{
-		bool isPaused = FCEUI_EmulationPaused() ? true : false;
+		qWarning("Main menu pause released without a menu sender");
+		return;
+	}
 
-		if ( isPaused != mainMenuEmuWasPaused )
-		{
-			FCEUI_ToggleEmulationPause();
-		}
-		mainMenuEmuPauseSet = false;
+	mainMenuPauses.erase(menu);
+}
+
+void consoleWin_t::toggleMenuToolTips(bool checked)
+{
+	for (QMenu *menu : menubar->findChildren<QMenu *>())
+	{
+		menu->setToolTipsVisible(checked);
 	}
 }
 
@@ -3081,65 +4125,67 @@ void consoleWin_t::prepareScreenShot(void)
 	QTimer::singleShot( 100, Qt::CoarseTimer, this, SLOT(takeScreenShot(void)) );
 }
 
-//void consoleWin_t::takeScreenShot(void)
-//{
-//	FCEU_WRAPPER_LOCK();
-//	FCEUI_SaveSnapshot();
-//	FCEU_WRAPPER_UNLOCK();
-//}
-
-void consoleWin_t::takeScreenShot(void)
+void consoleWin_t::takeScreenShotLocalBuffer()
 {
-	int u=0;
-	QPixmap  image;
-	QScreen *screen = QGuiApplication::primaryScreen();
-
-	if (const QWindow *window = windowHandle())
+	QImage image;
+	if (viewport_Interface != nullptr)
 	{
-		screen = window->screen();
+		FCEU::autoScopedLock lock(videoBufferMutex);
+		image = viewport_Interface->getFrameImage();
 	}
 
-	if (screen == NULL)
+	if (image.isNull())
 	{
-		FCEU_DispMessage("Error saving screen snapshot.",0);
+		QMessageBox::warning(this, tr("Screenshot"),
+			tr("The current video frame could not be captured."));
 		return;
 	}
 
-	FCEU_WRAPPER_LOCK();
-
-	if ( viewport_GL )
+	int idx=0;
+	QFileInfo fi;
+	for (int i=0; i< 99999; i++)
 	{
-		image = screen->grabWindow( viewport_GL->winId() );
-	}
-	else if ( viewport_SDL )
-	{
-		image = screen->grabWindow( viewport_SDL->winId() );
-	}
-	else if ( viewport_QWidget )
-	{
-		image = screen->grabWindow( viewport_QWidget->winId() );
-	}
-
-	for (u = 0; u < 99999; ++u)
-	{
-		FILE *pp = FCEUD_UTF8fopen( FCEU_MakeFName(FCEUMKF_SNAP,u,"png").c_str(), "rb");
-
-		if (pp == NULL)
+		fi.setFile( QString(FCEU_MakeFName(FCEUMKF_SNAP,i,"png").c_str()) );
+		if (!fi.exists())
 		{
+			idx = i;
 			break;
 		}
-		fclose(pp);
 	}
 
-	image.save( tr( FCEU_MakeFName(FCEUMKF_SNAP,u,"png").c_str() ), "png" );
+	if (image.save(fi.absoluteFilePath(), "PNG"))
+	{
+		FCEU_DispMessage("Screen snapshot %i saved.", 0, idx);
+	}
+	else
+	{
+		QMessageBox::warning(this, tr("Screenshot"),
+			tr("The screenshot could not be saved."));
+	}
+	return;
+}
 
-	FCEU_WRAPPER_UNLOCK();
-
-	FCEU_DispMessage("Screen snapshot %d saved.",0,u);
+void consoleWin_t::takeScreenShot(void)
+{
+	bool useLocalBufferScreenshot = false;
+	g_config->getOption("SDL.QtScreenshotUseLocalBuffer", &useLocalBufferScreenshot);
+	if (useLocalBufferScreenshot)
+	{
+		takeScreenShotLocalBuffer();
+	}
+	else
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+		FCEUI_SaveSnapshot();
+	}
 }
 
 void consoleWin_t::loadLua(void)
 {
+	if (hardcoreBlocked())
+	{
+		return;
+	}
 #ifdef _S9XLUA_H
 	LuaControlDialog_t *luaCtrlWin;
 
@@ -3153,6 +4199,10 @@ void consoleWin_t::loadLua(void)
 
 void consoleWin_t::loadJs(void)
 {
+	if (hardcoreBlocked())
+	{
+		return;
+	}
 #ifdef __FCEU_QSCRIPT_ENABLE__
 	QScriptDialog_t *jsCtrlWin;
 
@@ -3246,24 +4296,32 @@ void consoleWin_t::openTimingConfWin(void)
 
 void consoleWin_t::openTimingStatWin(void)
 {
-	FrameTimingDialog_t *tmStatWin;
-
 	//printf("Open Timing Statistics Window\n");
-	
-   tmStatWin = new FrameTimingDialog_t(this);
-	
-   tmStatWin->show();
+
+	openFrameTimingWindow(this);
+}
+
+void consoleWin_t::openBoardControlWin(void)
+{
+	if (hardcoreBlocked())
+	{
+		return;
+	}
+	openBoardControlWindow(this);
+}
+
+void consoleWin_t::openProfilerWin(void)
+{
+	ProfilerDialog_t *win = new ProfilerDialog_t(this);
+
+	win->show();
 }
 
 void consoleWin_t::openPaletteEditorWin(void)
 {
-	PaletteEditorDialog_t *win;
-
 	//printf("Open Palette Editor Window\n");
-	
-   win = new PaletteEditorDialog_t(this);
-	
-   win->show();
+
+	openPaletteEditorWindow(this);
 }
 
 void consoleWin_t::openNetPlayHostWindow(void)
@@ -3312,7 +4370,11 @@ void consoleWin_t::openAviRiffViewer(void)
 
 void consoleWin_t::openTasEditor(void)
 {
-	FCEU_WRAPPER_LOCK();
+	if (hardcoreBlocked())
+	{
+		return;
+	}
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	if ( tasWindowIsOpen() )
 	{
@@ -3326,9 +4388,8 @@ void consoleWin_t::openTasEditor(void)
 		
 		win->show();
 
-		connect(emulatorThread, SIGNAL(frameFinished(void)), win, SLOT(frameUpdate(void)) );
+		connect(emulatorThread, SIGNAL(frameFinished(void)), win, SLOT(frameUpdate(void)), Qt::QueuedConnection);
 	}
-	FCEU_WRAPPER_UNLOCK();
 }
 
 void consoleWin_t::openMovieOptWin(void)
@@ -3344,6 +4405,10 @@ void consoleWin_t::openMovieOptWin(void)
 
 void consoleWin_t::openCheats(void)
 {
+	if (hardcoreBlocked())
+	{
+		return;
+	}
 	//printf("Open GUI Cheat Window\n");
 	
    openCheatDialog(this);
@@ -3351,6 +4416,10 @@ void consoleWin_t::openCheats(void)
 
 void consoleWin_t::openRamWatch(void)
 {
+	if (hardcoreBlocked())
+	{
+		return;
+	}
 	RamWatchDialog_t *ramWatchWin;
 
 	//printf("Open GUI RAM Watch Window\n");
@@ -3362,12 +4431,20 @@ void consoleWin_t::openRamWatch(void)
 
 void consoleWin_t::openRamSearch(void)
 {
+	if (hardcoreBlocked())
+	{
+		return;
+	}
 	//printf("Open GUI RAM Search Window\n");
 	openRamSearchWindow(this);
 }
 
 void consoleWin_t::openDebugWindow(void)
 {
+	if (hardcoreBlocked())
+	{
+		return;
+	}
 	//printf("Open GUI 6502 Debugger Window\n");
 	
 	if ( debuggerWindowIsOpen() )
@@ -3386,6 +4463,10 @@ void consoleWin_t::openDebugWindow(void)
 
 void consoleWin_t::openHexEditor(void)
 {
+	if (hardcoreBlocked())
+	{
+		return;
+	}
 	HexEditorDialog_t *hexEditWin;
 
 	//printf("Open GUI Hex Editor Window\n");
@@ -3397,6 +4478,10 @@ void consoleWin_t::openHexEditor(void)
 
 void consoleWin_t::openPPUViewer(void)
 {
+	if (hardcoreBlocked())
+	{
+		return;
+	}
 	//printf("Open GUI PPU Viewer Window\n");
 	
 	openPPUViewWindow(this);
@@ -3404,6 +4489,10 @@ void consoleWin_t::openPPUViewer(void)
 
 void consoleWin_t::openOAMViewer(void)
 {
+	if (hardcoreBlocked())
+	{
+		return;
+	}
 	//printf("Open GUI OAM Viewer Window\n");
 	
 	openOAMViewWindow(this);
@@ -3411,6 +4500,10 @@ void consoleWin_t::openOAMViewer(void)
 
 void consoleWin_t::openNTViewer(void)
 {
+	if (hardcoreBlocked())
+	{
+		return;
+	}
 	//printf("Open GUI Name Table Viewer Window\n");
 	
 	openNameTableViewWindow(this);
@@ -3418,18 +4511,33 @@ void consoleWin_t::openNTViewer(void)
 
 void consoleWin_t::openCodeDataLogger(void)
 {
+	if (hardcoreBlocked())
+	{
+		return;
+	}
 	openCDLWindow(this);
+}
+
+void consoleWin_t::openLuaDebugger(void)
+{
+	if (hardcoreBlocked())
+	{
+		return;
+	}
+#ifdef _S9XLUA_H
+	openLuaSourceDebugger(this);
+#endif
 }
 
 void consoleWin_t::openGGEncoder(void)
 {
-	GameGenieDialog_t *win;
-
+	if (hardcoreBlocked())
+	{
+		return;
+	}
 	//printf("Open Game Genie Window\n");
-	
-	win = new GameGenieDialog_t(this);
-	
-	win->show();
+
+	openGameGenieWindow(this);
 }
 
 void consoleWin_t::openNesHeaderEditor(void)
@@ -3452,6 +4560,10 @@ void consoleWin_t::openNesHeaderEditor(void)
 
 void consoleWin_t::openTraceLogger(void)
 {
+	if (hardcoreBlocked())
+	{
+		return;
+	}
 	openTraceLoggerWindow(this);
 }
 
@@ -3552,9 +4664,10 @@ extern int globalCheatDisabled;
 
 void consoleWin_t::toggleGlobalCheatEnable(void)
 {
-	FCEU_WRAPPER_LOCK();
-	FCEUI_GlobalToggleCheat(globalCheatDisabled);
-	FCEU_WRAPPER_UNLOCK();
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+		FCEUI_GlobalToggleCheat(globalCheatDisabled);
+	}
 
 	g_config->setOption("SDL.CheatsDisabled", globalCheatDisabled);
 	g_config->save();
@@ -3599,38 +4712,41 @@ void consoleWin_t::warnAmbiguousShortcut( QShortcut *shortcut)
 
 void consoleWin_t::powerConsoleCB(void)
 {
-	FCEU_WRAPPER_LOCK();
-	FCEUI_PowerNES();
-	FCEU_WRAPPER_UNLOCK();
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+		FCEUI_PowerNES();
+	}
    return;
 }
 
 void consoleWin_t::consoleHardReset(void)
 {
-	FCEU_WRAPPER_LOCK();
-	fceuWrapperHardReset();
-	FCEU_WRAPPER_UNLOCK();
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+		fceuWrapperHardReset();
+	}
    return;
 }
 
 void consoleWin_t::consoleSoftReset(void)
 {
-	FCEU_WRAPPER_LOCK();
-	fceuWrapperSoftReset();
-	FCEU_WRAPPER_UNLOCK();
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+		fceuWrapperSoftReset();
+	}
    return;
 }
 
 void consoleWin_t::consolePause(void)
 {
-	FCEU_WRAPPER_LOCK();
-	fceuWrapperTogglePause();
-	FCEU_WRAPPER_UNLOCK();
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+		fceuWrapperTogglePause();
+	}
 
 	bool isPaused = FCEUI_EmulationPaused() ? true : false;
 	emit pauseToggled( isPaused );
 
-	mainMenuEmuPauseSet = false;
    return;
 }
 
@@ -3638,6 +4754,10 @@ void consoleWin_t::setRegion(int region)
 {
 	int currentRegion;
 
+	if ( hardcoreBlocked() )
+	{
+		return;
+	}
 	g_config->setOption ("SDL.PAL", region);
 	g_config->save ();
 
@@ -3645,9 +4765,8 @@ void consoleWin_t::setRegion(int region)
 
 	if ( currentRegion != region )
 	{
-		FCEU_WRAPPER_LOCK();
+		FCEU_WRAPPER_SCOPED_LOCK();
 		FCEUI_SetRegion (region, true);
-		FCEU_WRAPPER_UNLOCK();
 	}
 	return;
 }
@@ -3706,12 +4825,13 @@ void consoleWin_t::toggleGameGenie(bool checked)
 {
 	int gg_enabled;
 
-	FCEU_WRAPPER_LOCK();
-	g_config->getOption ("SDL.GameGenie", &gg_enabled);
-	g_config->setOption ("SDL.GameGenie", !gg_enabled);
-	g_config->save ();
-	FCEUI_SetGameGenie (gg_enabled);
-	FCEU_WRAPPER_UNLOCK();
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+		g_config->getOption ("SDL.GameGenie", &gg_enabled);
+		g_config->setOption ("SDL.GameGenie", !gg_enabled);
+		g_config->save ();
+		FCEUI_SetGameGenie (gg_enabled);
+	}
    return;
 }
 
@@ -3788,25 +4908,28 @@ void consoleWin_t::openFamilyKeyboard(void)
 
 void consoleWin_t::insertCoin(void)
 {
-	FCEU_WRAPPER_LOCK();
-	FCEUI_VSUniCoin();
-	FCEU_WRAPPER_UNLOCK();
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+		FCEUI_VSUniCoin();
+	}
    return;
 }
 
 void consoleWin_t::fdsSwitchDisk(void)
 {
-	FCEU_WRAPPER_LOCK();
-	FCEU_FDSSelect();
-	FCEU_WRAPPER_UNLOCK();
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+		FCEU_FDSSelect();
+	}
    return;
 }
 
 void consoleWin_t::fdsEjectDisk(void)
 {
-	FCEU_WRAPPER_LOCK();
-	FCEU_FDSInsert();
-	FCEU_WRAPPER_UNLOCK();
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+		FCEU_FDSInsert();
+	}
    return;
 }
 
@@ -4053,62 +5176,55 @@ void consoleWin_t::setCustomAutoFire(void)
 
 void consoleWin_t::muteSoundVolume(void)
 {
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	FCEUD_SoundToggle();
-	FCEU_WRAPPER_UNLOCK();
 }
 
 void consoleWin_t::incrSoundVolume(void)
 {
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	FCEUD_SoundVolumeAdjust( 1);
-	FCEU_WRAPPER_UNLOCK();
 }
 
 void consoleWin_t::decrSoundVolume(void)
 {
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	FCEUD_SoundVolumeAdjust(-1);
-	FCEU_WRAPPER_UNLOCK();
 }
 
 void consoleWin_t::toggleLagCounterDisplay(void)
 {
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	lagCounterDisplay = !lagCounterDisplay;
 	g_config->setOption("SDL.ShowLagCount", lagCounterDisplay);
-	FCEU_WRAPPER_UNLOCK();
 }
 
 void consoleWin_t::toggleFrameAdvLagSkip(void)
 {
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	frameAdvanceLagSkip = !frameAdvanceLagSkip;
 	FCEUI_DispMessage ("Skipping lag in Frame Advance %sabled.", 0, frameAdvanceLagSkip ? "en" : "dis");
-	FCEU_WRAPPER_UNLOCK();
 }
 
 void consoleWin_t::toggleMovieBindSaveState(void)
 {
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	bindSavestate = !bindSavestate;
 	g_config->setOption("SDL.MovieBindSavestate", bindSavestate);
 	FCEUI_DispMessage ("Savestate binding to movie %sabled.", 0, bindSavestate ? "en" : "dis");
-	FCEU_WRAPPER_UNLOCK();
 }
 
 void consoleWin_t::toggleMovieFrameDisplay(void)
 {
 	extern int frame_display;
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	FCEUI_MovieToggleFrameDisplay();
 	g_config->setOption("SDL.ShowFrameCount", frame_display );
-	FCEU_WRAPPER_UNLOCK();
 }
 
 void consoleWin_t::toggleMovieReadWrite(void)
 {
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	//FCEUI_SetMovieToggleReadOnly (!FCEUI_GetMovieToggleReadOnly ());
 	FCEUI_MovieToggleReadOnly();
 
@@ -4116,33 +5232,29 @@ void consoleWin_t::toggleMovieReadWrite(void)
 	{
 		tasWin->updateRecordStatus();
 	}
-	FCEU_WRAPPER_UNLOCK();
 }
 
 void consoleWin_t::toggleInputDisplay(void)
 {
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	FCEUI_ToggleInputDisplay();
 	g_config->setOption ("SDL.InputDisplay", input_display);
-	FCEU_WRAPPER_UNLOCK();
 }
 
 void consoleWin_t::toggleBackground(void)
 {
 	bool fgOn, bgOn;
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	FCEUI_GetRenderPlanes( fgOn,  bgOn );
 	FCEUI_SetRenderPlanes( fgOn, !bgOn );
-	FCEU_WRAPPER_UNLOCK();
 }
 
 void consoleWin_t::toggleForeground(void)
 {
 	bool fgOn, bgOn;
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	FCEUI_GetRenderPlanes(  fgOn, bgOn );
 	FCEUI_SetRenderPlanes( !fgOn, bgOn );
-	FCEU_WRAPPER_UNLOCK();
 }
 
 void consoleWin_t::toggleTurboMode(void)
@@ -4170,28 +5282,29 @@ void consoleWin_t::openMovie(void)
 
 void consoleWin_t::playMovieFromBeginning(void)
 {
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	FCEUI_MoviePlayFromBeginning();
-	FCEU_WRAPPER_UNLOCK();
 }
 
 void consoleWin_t::stopMovie(void)
 {
-	FCEU_WRAPPER_LOCK();
-	FCEUI_StopMovie();
-	FCEU_WRAPPER_UNLOCK();
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+		FCEUI_StopMovie();
+	}
    return;
 }
 
 void consoleWin_t::recordMovie(void)
 {
-	FCEU_WRAPPER_LOCK();
-	if (fceuWrapperGameLoaded())
 	{
-		MovieRecordDialog_t dialog(this);
-		dialog.exec();
+		FCEU_WRAPPER_SCOPED_LOCK();
+		if (fceuWrapperGameLoaded())
+		{
+			MovieRecordDialog_t dialog(this);
+			dialog.exec();
+		}
 	}
-	FCEU_WRAPPER_UNLOCK();
 	return;
 }
 
@@ -4199,12 +5312,11 @@ void consoleWin_t::aviRecordStart(void)
 {
 	if ( !aviRecordRunning() )
 	{
-		FCEU_WRAPPER_LOCK();
+		FCEU_WRAPPER_SCOPED_LOCK();
 		if ( aviRecordOpenFile(NULL) == 0 )
 		{
 			aviDiskThread->start();
 		}
-		FCEU_WRAPPER_UNLOCK();
 	}
 }
 
@@ -4252,7 +5364,7 @@ void consoleWin_t::aviRecordAsStart(void)
 
 		dialog.setDirectory( d.absolutePath() );
 	}
-	dialog.setDefaultSuffix( tr(".avi") );
+	dialog.setDefaultSuffix( QStringLiteral(".avi") );
 
 	g_config->getOption ("SDL.AviFilePath", &lastPath);
 	if ( lastPath.size() > 0 )
@@ -4307,12 +5419,11 @@ void consoleWin_t::aviRecordAsStart(void)
 		g_config->setOption ("SDL.AviFilePath", lastPath);
 	}
 
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	if ( aviRecordOpenFile( filename.toLocal8Bit().constData() ) == 0 )
 	{
 		aviDiskThread->start();
 	}
-	FCEU_WRAPPER_UNLOCK();
 }
 
 void consoleWin_t::aviRecordStop(void)
@@ -4320,11 +5431,12 @@ void consoleWin_t::aviRecordStop(void)
 	if ( aviRecordRunning() )
 	{
 		QGuiApplication::setOverrideCursor( QCursor(Qt::BusyCursor) );
-		FCEU_WRAPPER_LOCK();
-		aviDiskThread->requestInterruption();
-		aviDiskThread->quit();
-		aviDiskThread->wait(10000);
-		FCEU_WRAPPER_UNLOCK();
+		{
+			FCEU_WRAPPER_SCOPED_LOCK();
+			aviDiskThread->requestInterruption();
+			aviDiskThread->quit();
+			aviDiskThread->wait(10000);
+		}
 		QGuiApplication::restoreOverrideCursor();
 	}
 }
@@ -4396,9 +5508,8 @@ void consoleWin_t::wavRecordStart(void)
 		{
 			return;
 		}
-		FCEU_WRAPPER_LOCK();
+		FCEU_WRAPPER_SCOPED_LOCK();
 		FCEUI_BeginWaveRecord( fileName.c_str() );
-		FCEU_WRAPPER_UNLOCK();
 	}
 }
 
@@ -4444,7 +5555,7 @@ void consoleWin_t::wavRecordAsStart(void)
 
 		dialog.setDirectory( d.absolutePath() );
 	}
-	dialog.setDefaultSuffix( tr(".wav") );
+	dialog.setDefaultSuffix( QStringLiteral(".wav") );
 
 	g_config->getOption ("SDL.WavFilePath", &lastPath);
 	if ( lastPath.size() > 0 )
@@ -4499,18 +5610,16 @@ void consoleWin_t::wavRecordAsStart(void)
 		g_config->setOption ("SDL.WavFilePath", lastPath);
 	}
 
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	FCEUI_BeginWaveRecord( filename.toLocal8Bit().constData() );
-	FCEU_WRAPPER_UNLOCK();
 }
 
 void consoleWin_t::wavRecordStop(void)
 {
 	if ( FCEUI_WaveRecordRunning() )
 	{
-		FCEU_WRAPPER_LOCK();
+		FCEU_WRAPPER_SCOPED_LOCK();
 		FCEUI_EndWaveRecord();
-		FCEU_WRAPPER_UNLOCK();
 	}
 }
 
@@ -4550,16 +5659,63 @@ void consoleWin_t::openMsgLogWin(void)
 
 void consoleWin_t::openOnlineDocs(void)
 {
-	if ( QDesktopServices::openUrl( QUrl("https://fceux.com/web/help/fceux.html") ) == false )
+	const char *url = "https://fceux.com/web/qt-guide/index.html";
+
+	if ( QDesktopServices::openUrl( QUrl(url) ) == false )
 	{
-		QueueErrorMsgWindow("Error: Failed to open link to: https://fceux.com/web/help/fceux.html");
+		QueueErrorMsgWindow( (std::string("Error: Failed to open link to: ") + url).c_str() );
 	}
 	return;
 }
 
+QString consoleWin_t::findLocalQtGuide(void)
+{
+	QStringList candidates;
+	const char *exePath = fceuExecutablePath();
+
+	if ( exePath[0] != 0 )
+	{
+		const QString exeDir(exePath);
+
+		candidates << exeDir + "/../doc/qt-guide/index.html";       // Windows package
+		candidates << exeDir + "/../Resources/qt-guide/index.html"; // macOS bundle
+#ifdef FCEUX_QT_GUIDE_REL_DIR
+		candidates << exeDir + "/../" FCEUX_QT_GUIDE_REL_DIR "/index.html";   // Relocated Unix install prefix
+#endif
+		candidates << exeDir + "/../qt-guide/index.html";           // CMake build tree
+	}
+#ifdef FCEUX_QT_GUIDE_FULL_DIR
+	candidates << FCEUX_QT_GUIDE_FULL_DIR "/index.html";              // Unix install prefix
+#endif
+	candidates << "/usr/local/share/doc/fceux/qt-guide/index.html";
+	candidates << "/usr/share/doc/fceux/qt-guide/index.html";
+
+	for ( const QString &path : candidates )
+	{
+		QFileInfo info(path);
+
+		if ( info.isFile() )
+		{
+			return info.canonicalFilePath();
+		}
+	}
+	return QString();
+}
+
 void consoleWin_t::openOfflineDocs(void)
 {
-	OpenHelpWindow();
+	QString docs = findLocalQtGuide();
+
+	if ( docs.isEmpty() )
+	{
+		QueueErrorMsgWindow("Error: Could not find the local documentation (qt-guide/index.html). Use Help -> Documentation -> Online instead.");
+		return;
+	}
+
+	if ( QDesktopServices::openUrl( QUrl::fromLocalFile(docs) ) == false )
+	{
+		QueueErrorMsgWindow( (std::string("Error: Failed to open local documentation: ") + docs.toStdString()).c_str() );
+	}
 	return;
 }
 
@@ -4735,10 +5891,9 @@ void consoleWin_t::loadMostRecentROM(void)
 	{
 		return;
 	}
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	CloseGame ();
 	LoadGame ( (romList.back())->c_str() );
-	FCEU_WRAPPER_UNLOCK();
 }
 
 QString consoleWin_t::getTempDir()
@@ -4762,13 +5917,18 @@ int consoleWin_t::getPeriodicInterval(void)
 
 void consoleWin_t::transferVideoBuffer(bool allowRedraw)
 {
-	FCEU_PROFILE_FUNC(prof, "VideoXfer");
+	FCEU_PROFILE_FUNC("VideoXfer");
 
 	{
 		FCEU::autoScopedLock lock(videoBufferMutex);
 		if ( nes_shm->blitUpdated )
 		{
 			nes_shm->blitUpdated = 0;
+
+			if (fceuWrapperGameLoaded())
+			{
+				videoFrameTransferMark( nes_shm->blit_count );
+			}
 
 			if (viewport_Interface != nullptr)
 			{
@@ -4815,11 +5975,20 @@ void consoleWin_t::emuFrameFinish(void)
 //#endif
 
 	transferVideoBuffer(false);
+#ifdef FCEUX_HAS_QT_VULKAN
+	const bool signalDriven = viewport_Interface &&
+		viewport_Interface->driver() == ConsoleViewerBase::VIDEO_DRIVER_VULKAN;
+	if (signalDriven && redrawVideoRequest)
+	{
+		static_cast<ConsoleViewVulkan_t *>(viewport_Interface)->frameReady();
+		redrawVideoRequest = false;
+	}
+#endif
 }
 
 void consoleWin_t::updatePeriodic(void)
 {
-	FCEU_PROFILE_FUNC(prof, "updatePeriodic");
+	FCEU_PROFILE_FUNC("updatePeriodic");
 	static bool eventProcessingInProg = false;
 
 	//if ( eventProcessingInProg )
@@ -4829,6 +5998,7 @@ void consoleWin_t::updatePeriodic(void)
 	// Prevent recursion as processEvents function can double back on us
 	if ( !eventProcessingInProg )
 	{
+		FCEU_PROFILE_FUNC("updatePeriodic processEvents");
 		eventProcessingInProg = true;
 		// Process all events before attempting to render viewport
 		QCoreApplication::processEvents();
@@ -4836,7 +6006,10 @@ void consoleWin_t::updatePeriodic(void)
 	}
 
 	// Update Input Devices
-	FCEUD_UpdateInput();
+	{
+		FCEU_PROFILE_FUNC("updatePeriodic UpdateInput");
+		FCEUD_UpdateInput();
+	}
 	
 	// RePaint Game Viewport
 	transferVideoBuffer(true);
@@ -4860,7 +6033,10 @@ void consoleWin_t::updatePeriodic(void)
 		fdsSwitchAct->setEnabled( FCEU_IsValidUI( FCEUI_SWITCH_DISK ) );
 		fdsEjectAct->setEnabled( FCEU_IsValidUI( FCEUI_EJECT_DISK ) );
 		stopMovAct->setEnabled( FCEU_IsValidUI( FCEUI_STOPMOVIE ) );
-		recentRomMenu->setEnabled( !recentRomMenu->isEmpty() );
+		recentRomMenu->setEnabled( !recentRomMenu->isEmpty() && FCEU_IsValidUI( FCEUI_OPENGAME ) );
+		openROM->setEnabled( FCEU_IsValidUI( FCEUI_OPENGAME ) );
+		closeROM->setEnabled( FCEU_IsValidUI( FCEUI_CLOSEGAME ) );
+		playNSF->setEnabled( FCEU_IsValidUI( FCEUI_OPENGAME ) );
 		quickLoadAct->setEnabled( FCEU_IsValidUI( FCEUI_QUICKLOAD ) );
 		quickSaveAct->setEnabled( FCEU_IsValidUI( FCEUI_QUICKSAVE ) );
 		loadStateAct->setEnabled( FCEU_IsValidUI( FCEUI_LOADSTATE ) );
@@ -4884,10 +6060,9 @@ void consoleWin_t::updatePeriodic(void)
 
 	if ( recentRomMenuReset )
 	{
-		FCEU_WRAPPER_LOCK();
+		FCEU_WRAPPER_SCOPED_LOCK();
 		buildRecentRomMenu();
 		recentRomMenuReset = false;
-		FCEU_WRAPPER_UNLOCK();
 	}
 
 	if ( closeRequested )
@@ -4901,7 +6076,7 @@ void consoleWin_t::updatePeriodic(void)
 	updateCounter++;
 
 #ifdef __FCEU_PROFILER_ENABLE__
-		FCEU_profiler_log_thread_activity();
+	FCEU_profiler_log_thread_activity();
 #endif
    return;
 }
@@ -4909,9 +6084,10 @@ void consoleWin_t::updatePeriodic(void)
 void consoleWin_t::onNetPlayChange(void)
 {
 	const bool netPlayactv = NetPlayActive();
+	const bool hardcore = FCEU_HardcoreActive();
 
-	netPlayHostAct->setEnabled( !netPlayactv );
-	netPlayJoinAct->setEnabled( !netPlayactv );
+	netPlayHostAct->setEnabled( !netPlayactv && !hardcore );
+	netPlayJoinAct->setEnabled( !netPlayactv && !hardcore );
 	netPlayDiscAct->setEnabled(  netPlayactv );
 
 	if (netPlayactv)
@@ -4972,7 +6148,8 @@ void emulatorThread_t::init(void)
 
 	if ( opt )
 	{
-		#ifndef WIN32
+		// Changing scheduling priority settings will crash thread sanitizer
+		#if !defined(WIN32) && !defined(__SANITIZE_THREAD__)
 		int policy, prio, nice;
 
 		g_config->getOption( "SDL.EmuSchedPolicy", &policy );
@@ -5132,6 +6309,7 @@ int emulatorThread_t::setSchedParam( int policy, int priority )
 void emulatorThread_t::run(void)
 {
 	printf("Emulator Start\n");
+	FCEU_PROFILER_SET_THREAD_NAME("Emulator");
 	nes_shm->runEmulator = 1;
 
 	init();
@@ -5218,10 +6396,9 @@ void consoleRecentRomAction::activateCB(void)
 {
 	printf("Activate Recent ROM: %s \n", path.c_str() );
 
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	CloseGame ();
 	LoadGame ( path.c_str() );
-	FCEU_WRAPPER_UNLOCK();
 }
 //-----------------------------------------------------------------------------
 autoFireMenuAction::autoFireMenuAction(int on, int off, QString name, QWidget *parent)

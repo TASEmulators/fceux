@@ -54,6 +54,12 @@ pal palette_unvarying[] = {
 { 255,  0,255}, // 20 = Bright Magenta
 { 255,255,  0}, // 21 = Bright Yellow
 { 255,255,255}, // 22 = Bright White
+// Fixed white-to-blue text fade, independent of the NES palette
+{ 158,255,243}, // 23 = FCEU_GUI_TEXT_FADE1
+{ 170,231,255}, // 24 = FCEU_GUI_TEXT_FADE2
+{  60,190,255}, // 25 = FCEU_GUI_TEXT_FADE3
+{   0, 85,179}, // 26 = FCEU_GUI_TEXT_FADE4
+{  27, 18,106}, // 27 = FCEU_GUI_TEXT_FADE5
 };
 
 

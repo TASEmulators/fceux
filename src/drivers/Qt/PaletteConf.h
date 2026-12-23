@@ -26,7 +26,7 @@ public:
 	~PaletteConfDialog_t(void);
 
 protected:
-	void closeEvent(QCloseEvent *event);
+	void closeEvent(QCloseEvent *event) override;
 
 	QLineEdit *custom_palette_path;
 	QCheckBox *useCustom;
@@ -57,15 +57,16 @@ public slots:
 	void closeWindow(void);
 private slots:
 	void updatePeriodic(void);
+	void paletteFileChanged(void);
 	void hueChanged(int value);
 	void tintChanged(int value);
 	void openPaletteFile(void);
 	void clearPalette(void);
 	void ntscResetClicked(void);
 	void use_NTSC_Changed(bool v);
-	void use_Custom_Changed(int v);
-	void force_GrayScale_Changed(int v);
-	void deemphswap_Changed(int v);
+	void use_Custom_Changed(bool v);
+	void force_GrayScale_Changed(bool v);
+	void deemphswap_Changed(bool v);
 	void palResetClicked(void);
 	void palNotchChanged(int value);
 	void palSaturationChanged(int value);

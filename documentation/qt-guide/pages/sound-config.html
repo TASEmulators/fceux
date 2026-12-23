@@ -1,0 +1,62 @@
+<p>The <strong>Sound Config</strong> window controls audio output, sound quality and the volume of each NES sound
+channel. Open it with <strong>Options &gt; Sound Config</strong>. Changes take effect immediately; changes to the
+driver, device, quality, rate or buffer size restart the audio output.</p>
+
+<h2 id="output">Output</h2>
+<table>
+	<thead>
+		<tr><th>Control</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Enable Sound</strong></td><td>Turns sound emulation and output on or off
+		(<code>SDL.Sound</code>).</td></tr>
+		<tr><td><strong>Mute Speaker Output</strong></td><td>Silences the output without disabling sound emulation
+		(<code>SDL.Sound.Mute</code>).</td></tr>
+		<tr><td><strong>Enable Low Pass Filter</strong></td><td>Attenuates high frequencies in the emulated audio, which softens the
+		sound of the pulse channels
+		(<code>SDL.Sound.LowPass</code>).</td></tr>
+		<tr><td><strong>Driver</strong></td><td>The audio back end: <strong>SDL</strong> (default) or
+		<strong>Qt</strong>. Qt is offered only when FCEUX was built with Qt Multimedia
+		(<code>SDL.AudioDriver</code>).</td></tr>
+		<tr><td><strong>Device</strong></td><td>The output device, or <strong>System Default</strong>. A saved device
+		that is not connected is listed as <em>(not available)</em>. The device is stored separately for each
+		driver in <code>SDL.AudioDevice.SDL</code> and <code>SDL.AudioDevice.Qt</code>.</td></tr>
+		<tr><td><strong>Quality</strong></td><td>Resampling quality used to convert the emulator audio to the
+		output rate: <strong>Low</strong>, <strong>High</strong> (default) or
+		<strong>Very High</strong> (<code>SDL.Sound.Quality</code>). Higher quality uses more CPU.</td></tr>
+		<tr><td><strong>Rate</strong></td><td>Sample rate in Hz: 11025, 22050, 44100 (default), 48000 or 96000
+		(<code>SDL.Sound.Rate</code>).</td></tr>
+		<tr><td><strong>Buffer Size (in ms)</strong></td><td>Output buffer length, 15 to 200 ms, default 128
+		(<code>SDL.Sound.BufSize</code>). Larger values reduce dropouts and increase latency.</td></tr>
+		<tr><td>Buffer usage bar</td><td>Shows how full the sound buffer is, in percent.</td></tr>
+		<tr><td><strong>Use Global Focus</strong></td><td>When on (default), sound plays while another window has
+		focus. When off, sound is muted while the main window is inactive
+		(<code>SDL.Sound.UseGlobalFocus</code>).</td></tr>
+		<tr><td><strong>Swap Duty Cycles</strong></td><td>Swaps the 25% and 50% duty cycles of the square
+		channels, which some games and Famicom clone software expect (<code>SDL.SwapDuty</code>).</td></tr>
+	</tbody>
+</table>
+
+<h2 id="mixer">Mixer</h2>
+<p>The <strong>Mixer</strong> group has a slider for the overall <strong>Volume</strong> (0 to 255) and one for
+each channel: <strong>Triangle</strong>, <strong>Square1</strong>, <strong>Square2</strong>,
+<strong>Noise</strong> and <strong>DMC (PCM)</strong> (0 to 256). The values are stored in
+<code>SDL.Sound.Volume</code>, <code>SDL.Sound.TriangleVolume</code>, <code>SDL.Sound.Square1Volume</code>,
+<code>SDL.Sound.Square2Volume</code>, <code>SDL.Sound.NoiseVolume</code> and
+<code>SDL.Sound.PCMVolume</code>. Lower a channel to isolate the others, for example when ripping music.</p>
+
+<h2 id="status">Status and buttons</h2>
+<table>
+	<thead>
+		<tr><th>Control</th><th>Description</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Sink Starve Count</strong></td><td>Running count of samples the audio output needed but did not
+		get. A rising count can be heard as crackling; a larger buffer may help. Updated once per second.</td></tr>
+		<tr><td><strong>Reset Counter</strong></td><td>Sets the starve count back to zero.</td></tr>
+		<tr><td><strong>What's This</strong></td><td>Enters help mode; click a control to see its description.</td></tr>
+		<tr><td><strong>Close</strong></td><td>Closes the window.</td></tr>
+	</tbody>
+</table>
+<p>WAV recording is in the <a href="menu-movie.html">Movie menu</a>. Sound hotkeys, such as volume and
+mute, can be set in <a href="hotkey-config.html">HotKey Config</a>.</p>

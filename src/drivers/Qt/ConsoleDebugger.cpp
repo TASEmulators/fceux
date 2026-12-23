@@ -24,6 +24,7 @@
 #include <string.h>
 #include <string>
 #include <list>
+#include <algorithm>
 
 #include <SDL.h>
 #include <QMenu>
@@ -51,6 +52,8 @@
 #include <QScreen>
 #include <QMimeData>
 #include <QDrag>
+#include <QStyleOptionFrame>
+#include <cmath>
 
 #include "../../types.h"
 #include "../../fceu.h"
@@ -88,6 +91,60 @@ extern int vblankPixel;
 debuggerBookmarkManager_t dbgBmMgr;
 static ConsoleDebugger* dbgWin = NULL;
 
+DebuggerStatusEdit::DebuggerStatusEdit(int minimumCharacters, int maximumCharacters, QWidget *parent)
+	: QLineEdit(parent), minimumCharacters(minimumCharacters), maximumCharacters(maximumCharacters)
+{
+	updateWidth();
+}
+
+void DebuggerStatusEdit::updateWidth()
+{
+	QStyleOptionFrame option;
+	initStyleOption(&option);
+	const QMargins margins = textMargins();
+	auto widthForCharacters = [&](int characters) {
+		const QSize contents(fontMetrics().horizontalAdvance(QString(characters, QLatin1Char('M')))
+			+ margins.left() + margins.right(), fontMetrics().height());
+		return style()->sizeFromContents(QStyle::CT_LineEdit, &option, contents, this).width();
+	};
+	setMinimumWidth(widthForCharacters(minimumCharacters));
+	setMaximumWidth(widthForCharacters(maximumCharacters));
+}
+
+bool DebuggerStatusEdit::event(QEvent *event)
+{
+	const bool result = QLineEdit::event(event);
+	if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange
+		|| event->type() == QEvent::Polish)
+	{
+		updateWidth();
+	}
+	return result;
+}
+
+static QColor highlightedTextColor(const QColor &foreground, const QColor *background)
+{
+	if (background == nullptr)
+	{
+		return foreground;
+	}
+	auto luminance = [](const QColor &color) {
+		auto channel = [](double value) {
+			return value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);
+		};
+		return 0.2126 * channel(color.redF()) + 0.7152 * channel(color.greenF())
+			+ 0.0722 * channel(color.blueF());
+	};
+	const double bg = luminance(*background);
+	const double fg = luminance(foreground);
+	const double contrast = (std::max(bg, fg) + 0.05) / (std::min(bg, fg) + 0.05);
+	if (contrast >= 4.5)
+	{
+		return foreground;
+	}
+	return (bg + 0.05) / 0.05 >= 1.05 / (bg + 0.05) ? QColor(Qt::black) : QColor(Qt::white);
+}
+
 static void DeleteBreak(int sel);
 static bool waitingAtBp = false;
 static bool bpDebugEnable = true;
@@ -101,7 +158,7 @@ static unsigned long long int  breakOnCycleRelVal = 0;
 static unsigned long long int  breakOnInstrRelVal = 0;
 //----------------------------------------------------------------------------
 ConsoleDebugger::ConsoleDebugger(QWidget *parent)
-	: QDialog( parent, Qt::Window )
+	: QDialog( fceuToolWindowParent(parent), Qt::Window )
 {
 	QMenuBar    *menuBar;
 	QSettings settings;
@@ -170,7 +227,14 @@ ConsoleDebugger::ConsoleDebugger(QWidget *parent)
 
 	setLayout( mainLayoutv );
 
-	loadDisplayViews();
+	WindowLayoutManager *layoutMgr = WindowLayoutManager::instance();
+
+	layoutMgr->registerWindow( this, "Debugger", this );
+
+	if ( !layoutMgr->restorePendingLayout( this ) )
+	{
+		loadDisplayViews();
+	}
 
 	windowUpdateReq   = QAsmView::UPDATE_ALL;
 
@@ -234,6 +298,8 @@ ConsoleDebugger::~ConsoleDebugger(void)
 	periodicTimer->stop();
 
 	saveDisplayViews();
+
+	WindowLayoutManager::instance()->unregisterWindow( this );
 
 	if (startedTraceLogger && FCEUD_TraceLoggerRunning() )
 	{
@@ -509,7 +575,7 @@ QMenuBar *ConsoleDebugger::buildMenuBar(void)
 
 	// Options -> Font Selection -> Assembly View
 	act = new QAction(tr("&Assembly View"), this);
-	//act->setShortcut(QKeySequence( tr("F7") ) );
+	//act->setShortcut(QKeySequence( QStringLiteral("F7") ) );
 	act->setStatusTip(tr("Set Assembly View Font"));
 	connect( act, SIGNAL(triggered(void)), this, SLOT(changeAsmFontCB(void)) );
 
@@ -517,7 +583,7 @@ QMenuBar *ConsoleDebugger::buildMenuBar(void)
 
 	// View -> Font Selection -> Stack View
 	act = new QAction(tr("&Stack View"), this);
-	//act->setShortcut(QKeySequence( tr("F7") ) );
+	//act->setShortcut(QKeySequence( QStringLiteral("F7") ) );
 	act->setStatusTip(tr("Set Stack View Font"));
 	connect( act, SIGNAL(triggered(void)), this, SLOT(changeStackFontCB(void)) );
 
@@ -525,7 +591,7 @@ QMenuBar *ConsoleDebugger::buildMenuBar(void)
 
 	// View -> Font Selection -> CPU Data View
 	act = new QAction(tr("&CPU Data View"), this);
-	//act->setShortcut(QKeySequence( tr("F7") ) );
+	//act->setShortcut(QKeySequence( QStringLiteral("F7") ) );
 	act->setStatusTip(tr("Set CPU View Font"));
 	connect( act, SIGNAL(triggered(void)), this, SLOT(changeCpuFontCB(void)) );
 
@@ -634,7 +700,7 @@ QMenuBar *ConsoleDebugger::buildMenuBar(void)
 	g_config->getOption( "SDL.AsmShowByteCodes", &opt );
 
 	act = new QAction(tr("Show &Byte Codes"), this);
-	//act->setShortcut(QKeySequence( tr("F7") ) );
+	//act->setShortcut(QKeySequence( QStringLiteral("F7") ) );
 	act->setStatusTip(tr("Show &Byte Codes"));
 	act->setCheckable(true);
 	act->setChecked(opt);
@@ -646,7 +712,7 @@ QMenuBar *ConsoleDebugger::buildMenuBar(void)
 	g_config->getOption( "SDL.AsmShowTraceData", &opt );
 
 	act = new QAction(tr("Show &Trace Data"), this);
-	//act->setShortcut(QKeySequence( tr("F7") ) );
+	//act->setShortcut(QKeySequence( QStringLiteral("F7") ) );
 	act->setStatusTip(tr("Show &Trace Data"));
 	act->setCheckable(true);
 	act->setChecked(opt);
@@ -658,7 +724,7 @@ QMenuBar *ConsoleDebugger::buildMenuBar(void)
 	g_config->getOption( "SDL.AsmShowRomOffsets", &opt );
 
 	act = new QAction(tr("Show ROM &Offsets"), this);
-	//act->setShortcut(QKeySequence( tr("F7") ) );
+	//act->setShortcut(QKeySequence( QStringLiteral("F7") ) );
 	act->setStatusTip(tr("Show ROM &Offsets"));
 	act->setCheckable(true);
 	act->setChecked(opt);
@@ -671,7 +737,7 @@ QMenuBar *ConsoleDebugger::buildMenuBar(void)
 
 	// Debug -> Run
 	dbgRunAct[0] = act = new QAction(tr("&Run"), this);
-	act->setShortcut(QKeySequence( tr("F5") ) );
+	act->setShortcut(QKeySequence( QStringLiteral("F5") ) );
 	act->setStatusTip(tr("Run"));
 	//act->setIcon( style()->standardIcon( QStyle::SP_MediaPlay ) );
 	act->setIcon( QIcon(":icons/debug-run.png") );
@@ -681,7 +747,7 @@ QMenuBar *ConsoleDebugger::buildMenuBar(void)
 
 	// Debug -> Pause
 	dbgPauseAct[0] = act = new QAction(tr("&Pause"), this);
-	act->setShortcut(QKeySequence( tr("F6") ) );
+	act->setShortcut(QKeySequence( QStringLiteral("F6") ) );
 	act->setStatusTip(tr("Pause"));
 	//act->setIcon( style()->standardIcon( QStyle::SP_MediaPause ) );
 	act->setIcon( QIcon(":icons/debug-pause.png") );
@@ -691,7 +757,7 @@ QMenuBar *ConsoleDebugger::buildMenuBar(void)
 
 	// Debug -> Step Into
 	act = new QAction(tr("Step &Into"), this);
-	act->setShortcut(QKeySequence( tr("F11") ) );
+	act->setShortcut(QKeySequence( QStringLiteral("F11") ) );
 	act->setStatusTip(tr("Step Into"));
 	act->setIcon( QIcon(":icons/StepInto.png") );
 	connect( act, SIGNAL(triggered()), this, SLOT(debugStepIntoCB(void)) );
@@ -709,7 +775,7 @@ QMenuBar *ConsoleDebugger::buildMenuBar(void)
 
 	// Debug -> Step Over
 	act = new QAction(tr("Step &Over"), this);
-	act->setShortcut(QKeySequence( tr("F10") ) );
+	act->setShortcut(QKeySequence( QStringLiteral("F10") ) );
 	act->setStatusTip(tr("Step Over"));
 	act->setIcon( QIcon(":icons/StepOver.png") );
 	connect( act, SIGNAL(triggered()), this, SLOT(debugStepOverCB(void)) );
@@ -718,7 +784,7 @@ QMenuBar *ConsoleDebugger::buildMenuBar(void)
 
 	// Debug -> Step Back
 	stepBackMenuAct = act = new QAction(tr("Step &Back"), this);
-	act->setShortcut(QKeySequence( tr("F9") ) );
+	act->setShortcut(QKeySequence( QStringLiteral("F9") ) );
 	act->setStatusTip(tr("Step Back"));
 	act->setIcon( QIcon(":icons/StepBack.png") );
 	act->setEnabled(false);
@@ -728,7 +794,7 @@ QMenuBar *ConsoleDebugger::buildMenuBar(void)
 
 	// Debug -> Run to Selected Line
 	act = new QAction(tr("Run to S&elected Line"), this);
-	act->setShortcut(QKeySequence( tr("F1") ) );
+	act->setShortcut(QKeySequence( QStringLiteral("F1") ) );
 	act->setStatusTip(tr("Run to Selected Line"));
 	act->setIcon( QIcon(":icons/arrow-cursor.png") );
 	connect( act, SIGNAL(triggered()), this, SLOT(debugRunToCursorCB(void)) );
@@ -737,7 +803,7 @@ QMenuBar *ConsoleDebugger::buildMenuBar(void)
 
 	// Debug -> Run Line
 	act = new QAction(tr("Run &Line"), this);
-	act->setShortcut(QKeySequence( tr("F7") ) );
+	act->setShortcut(QKeySequence( QStringLiteral("F7") ) );
 	act->setStatusTip(tr("Run Line"));
 	act->setIcon( QIcon(":icons/RunPpuScanline.png") );
 	connect( act, SIGNAL(triggered()), this, SLOT(debugRunLineCB(void)) );
@@ -746,7 +812,7 @@ QMenuBar *ConsoleDebugger::buildMenuBar(void)
 
 	// Debug -> Run 128 Lines
 	act = new QAction(tr("Run &128 Lines"), this);
-	act->setShortcut(QKeySequence( tr("F8") ) );
+	act->setShortcut(QKeySequence( QStringLiteral("F8") ) );
 	act->setStatusTip(tr("Run 128 Lines"));
 	act->setIcon( QIcon(":icons/RunPpuHalfFrame.png") );
 	connect( act, SIGNAL(triggered()), this, SLOT(debugRunLine128CB(void)) );
@@ -761,7 +827,7 @@ QMenuBar *ConsoleDebugger::buildMenuBar(void)
 	g_config->getOption("SDL.DebuggerBreakOnBadOpcodes", &FCEUI_Debugger().badopbreak );
 
 	act = new QAction(tr("Bad &Opcodes"), this);
-	//act->setShortcut(QKeySequence( tr("F7") ) );
+	//act->setShortcut(QKeySequence( QStringLiteral("F7") ) );
 	act->setStatusTip(tr("Bad Opcodes"));
 	act->setCheckable(true);
 	act->setChecked( FCEUI_Debugger().badopbreak );
@@ -773,7 +839,7 @@ QMenuBar *ConsoleDebugger::buildMenuBar(void)
 	g_config->getOption("SDL.DebuggerBreakOnUnloggedCode", &break_on_unlogged_code );
 
 	act = new QAction(tr("Unlogged &Code"), this);
-	//act->setShortcut(QKeySequence( tr("F7") ) );
+	//act->setShortcut(QKeySequence( QStringLiteral("F7") ) );
 	act->setStatusTip(tr("Unlogged Code"));
 	act->setCheckable(true);
 	act->setChecked( break_on_unlogged_code );
@@ -785,7 +851,7 @@ QMenuBar *ConsoleDebugger::buildMenuBar(void)
 	g_config->getOption("SDL.DebuggerBreakOnUnloggedData", &break_on_unlogged_data );
 
 	act = new QAction(tr("Unlogged &Data"), this);
-	//act->setShortcut(QKeySequence( tr("F7") ) );
+	//act->setShortcut(QKeySequence( QStringLiteral("F7") ) );
 	act->setStatusTip(tr("Unlogged Data"));
 	act->setCheckable(true);
 	act->setChecked( break_on_unlogged_data );
@@ -795,7 +861,7 @@ QMenuBar *ConsoleDebugger::buildMenuBar(void)
 
 	// Debug -> Break on -> Cycle Count Exceeded
 	brkOnCycleExcAct = act = new QAction(tr("C&ycle Count Exceeded"), this);
-	//act->setShortcut(QKeySequence( tr("F7") ) );
+	//act->setShortcut(QKeySequence( QStringLiteral("F7") ) );
 	act->setStatusTip(tr("CPU Cycle Count Exceeded"));
 	act->setCheckable(true);
 	act->setChecked( break_on_cycles );
@@ -805,7 +871,7 @@ QMenuBar *ConsoleDebugger::buildMenuBar(void)
 
 	// Debug -> Break on -> Instruction Count Exceeded
 	brkOnInstrExcAct = act = new QAction(tr("&Instruction Count Exceeded"), this);
-	//act->setShortcut(QKeySequence( tr("F7") ) );
+	//act->setShortcut(QKeySequence( QStringLiteral("F7") ) );
 	act->setStatusTip(tr("CPU Instruction Count Exceeded"));
 	act->setCheckable(true);
 	act->setChecked( break_on_instructions );
@@ -817,7 +883,7 @@ QMenuBar *ConsoleDebugger::buildMenuBar(void)
 
 	// Debug -> Reset Counters
 	act = new QAction(tr("Reset &Counters"), this);
-	//act->setShortcut(QKeySequence( tr("F7") ) );
+	//act->setShortcut(QKeySequence( QStringLiteral("F7") ) );
 	act->setStatusTip(tr("Reset Counters"));
 	act->setCheckable(false);
 	act->setIcon( style()->standardIcon( QStyle::SP_BrowserReload ) );
@@ -832,7 +898,7 @@ QMenuBar *ConsoleDebugger::buildMenuBar(void)
 	g_config->getOption( "SDL.AutoOpenDebugger", &opt );
 
 	act = new QAction(tr("&Open Debugger on ROM Load"), this);
-	//act->setShortcut(QKeySequence( tr("F7") ) );
+	//act->setShortcut(QKeySequence( QStringLiteral("F7") ) );
 	act->setStatusTip(tr("&Reload"));
 	act->setCheckable(true);
 	act->setChecked( opt ? true : false );
@@ -844,7 +910,7 @@ QMenuBar *ConsoleDebugger::buildMenuBar(void)
 	g_config->getOption( "SDL.AutoLoadDebugFiles", &opt );
 
 	act = new QAction(tr("&Load .FDB on ROM Load"), this);
-	//act->setShortcut(QKeySequence( tr("F7") ) );
+	//act->setShortcut(QKeySequence( QStringLiteral("F7") ) );
 	act->setStatusTip(tr("&Load .FDB on ROM Load"));
 	act->setCheckable(true);
 	act->setChecked( opt ? true : false );
@@ -856,7 +922,7 @@ QMenuBar *ConsoleDebugger::buildMenuBar(void)
 	g_config->getOption( "SDL.DebugAutoStartTraceLogger", &opt );
 
 	act = new QAction(tr("Auto Start &Trace Logger on Debugger Open"), this);
-	//act->setShortcut(QKeySequence( tr("F7") ) );
+	//act->setShortcut(QKeySequence( QStringLiteral("F7") ) );
 	act->setStatusTip(tr("Auto Start &Trace Logger on Debugger Open"));
 	act->setCheckable(true);
 	act->setChecked( opt ? true : false );
@@ -871,7 +937,7 @@ QMenuBar *ConsoleDebugger::buildMenuBar(void)
 
 	// Symbols -> Reload
 	act = new QAction(tr("&Reload"), this);
-	//act->setShortcut(QKeySequence( tr("F7") ) );
+	//act->setShortcut(QKeySequence( QStringLiteral("F7") ) );
 	act->setStatusTip(tr("&Reload"));
 	//act->setCheckable(true);
 	//act->setChecked( break_on_unlogged_data );
@@ -881,7 +947,7 @@ QMenuBar *ConsoleDebugger::buildMenuBar(void)
 
 	// Symbols -> Save
 	act = new QAction(tr("&Save"), this);
-	//act->setShortcut(QKeySequence( tr("F7") ) );
+	//act->setShortcut(QKeySequence( QStringLiteral("F7") ) );
 	act->setStatusTip(tr("&Save"));
 	//act->setCheckable(true);
 	//act->setChecked( break_on_unlogged_data );
@@ -895,7 +961,7 @@ QMenuBar *ConsoleDebugger::buildMenuBar(void)
 	g_config->getOption( "SDL.DebuggerShowSymNames", &opt );
 
 	act = new QAction(tr("&Symbolic Debug"), this);
-	//act->setShortcut(QKeySequence( tr("F7") ) );
+	//act->setShortcut(QKeySequence( QStringLiteral("F7") ) );
 	act->setStatusTip(tr("&Symbolic Debug"));
 	act->setCheckable(true);
 	act->setChecked(opt);
@@ -907,7 +973,7 @@ QMenuBar *ConsoleDebugger::buildMenuBar(void)
 	g_config->getOption( "SDL.DebuggerShowRegNames", &opt );
 
 	act = new QAction(tr("&Register Names"), this);
-	//act->setShortcut(QKeySequence( tr("F7") ) );
+	//act->setShortcut(QKeySequence( QStringLiteral("F7") ) );
 	act->setStatusTip(tr("&Register Names"));
 	act->setCheckable(true);
 	act->setChecked(opt);
@@ -946,7 +1012,7 @@ QToolBar *ConsoleDebugger::buildToolBar(void)
 
 	// Debug -> Run
 	dbgRunAct[1] = act = new QAction(tr("&Run (F5)"), this);
-	//act->setShortcut(QKeySequence( tr("F5") ) );
+	//act->setShortcut(QKeySequence( QStringLiteral("F5") ) );
 	act->setStatusTip(tr("Run"));
 	//act->setIcon( style()->standardIcon( QStyle::SP_MediaPlay ) );
 	act->setIcon( QIcon(":icons/debug-run.png") );
@@ -956,7 +1022,7 @@ QToolBar *ConsoleDebugger::buildToolBar(void)
 
 	// Debug -> Pause
 	dbgPauseAct[1] = act = new QAction(tr("&Pause (F6)"), this);
-	//act->setShortcut(QKeySequence( tr("F6") ) );
+	//act->setShortcut(QKeySequence( QStringLiteral("F6") ) );
 	act->setStatusTip(tr("Pause"));
 	//act->setIcon( style()->standardIcon( QStyle::SP_MediaPause ) );
 	act->setIcon( QIcon(":icons/debug-pause.png") );
@@ -966,7 +1032,7 @@ QToolBar *ConsoleDebugger::buildToolBar(void)
 
 	// Debug -> Step Back
 	stepBackToolAct = act = new QAction(tr("Step &Back (F9)"), this);
-	//act->setShortcut(QKeySequence( tr("F9") ) );
+	//act->setShortcut(QKeySequence( QStringLiteral("F9") ) );
 	act->setStatusTip(tr("Step Back"));
 	act->setIcon( QIcon(":icons/StepBack.png") );
 	act->setEnabled(false);
@@ -976,7 +1042,7 @@ QToolBar *ConsoleDebugger::buildToolBar(void)
 
 	// Debug -> Step Into
 	act = new QAction(tr("Step &Into (F11)"), this);
-	//act->setShortcut(QKeySequence( tr("F11") ) );
+	//act->setShortcut(QKeySequence( QStringLiteral("F11") ) );
 	act->setStatusTip(tr("Step Into"));
 	act->setIcon( QIcon(":icons/StepInto.png") );
 	connect( act, SIGNAL(triggered()), this, SLOT(debugStepIntoCB(void)) );
@@ -994,7 +1060,7 @@ QToolBar *ConsoleDebugger::buildToolBar(void)
 
 	// Debug -> Step Over
 	act = new QAction(tr("Step &Over (F10)"), this);
-	//act->setShortcut(QKeySequence( tr("F10") ) );
+	//act->setShortcut(QKeySequence( QStringLiteral("F10") ) );
 	act->setStatusTip(tr("Step Over"));
 	act->setIcon( QIcon(":icons/StepOver.png") );
 	connect( act, SIGNAL(triggered()), this, SLOT(debugStepOverCB(void)) );
@@ -1005,7 +1071,7 @@ QToolBar *ConsoleDebugger::buildToolBar(void)
 
 	// Debug -> Run Line
 	act = new QAction(tr("Run &Line (F7)"), this);
-	//act->setShortcut(QKeySequence( tr("F7") ) );
+	//act->setShortcut(QKeySequence( QStringLiteral("F7") ) );
 	act->setStatusTip(tr("Run Line"));
 	act->setIcon( QIcon(":icons/RunPpuScanline.png") );
 	connect( act, SIGNAL(triggered()), this, SLOT(debugRunLineCB(void)) );
@@ -1014,7 +1080,7 @@ QToolBar *ConsoleDebugger::buildToolBar(void)
 
 	// Debug -> Run 128 Lines
 	act = new QAction(tr("Run &128 Lines (F8)"), this);
-	//act->setShortcut(QKeySequence( tr("F8") ) );
+	//act->setShortcut(QKeySequence( QStringLiteral("F8") ) );
 	act->setStatusTip(tr("Run 128 Lines"));
 	act->setIcon( QIcon(":icons/RunPpuHalfFrame.png") );
 	connect( act, SIGNAL(triggered()), this, SLOT(debugRunLine128CB(void)) );
@@ -1025,7 +1091,7 @@ QToolBar *ConsoleDebugger::buildToolBar(void)
 
 	// Debug -> Reset Counters
 	act = new QAction(tr("Reset &Counters"), this);
-	//act->setShortcut(QKeySequence( tr("F7") ) );
+	//act->setShortcut(QKeySequence( QStringLiteral("F7") ) );
 	act->setStatusTip(tr("Reset Counters"));
 	act->setIcon( style()->standardIcon( QStyle::SP_BrowserReload ) );
 	connect( act, SIGNAL(triggered(void)), this, SLOT(resetCountersCB(void)) );
@@ -1122,13 +1188,11 @@ void ConsoleDebugger::buildCpuListDisplay(void)
 	hbox = new QHBoxLayout();
 	lbl  = new QLabel( tr("PC:") );
 	lbl->setToolTip( tr("Program Counter Register") );
-	pcEntry = new QLineEdit();
+	pcEntry = new DebuggerStatusEdit(6, 6);
 	pcEntry->setFont( cpuFont );
 	pcEntry->setMaxLength( 4 );
 	pcEntry->setInputMask( ">HHHH;0" );
 	pcEntry->setAlignment(Qt::AlignCenter);
-	pcEntry->setMinimumWidth( 6 * fontCharWidth );
-	pcEntry->setMaximumWidth( 6 * fontCharWidth );
 	pcEntry->setToolTip( tr("Program Counter Register Hex Value") );
 	hbox->addWidget( lbl );
 	hbox->addWidget( pcEntry, 1, Qt::AlignLeft );
@@ -1139,75 +1203,67 @@ void ConsoleDebugger::buildCpuListDisplay(void)
 	//connect( button, SIGNAL(clicked(void)), this, SLOT(seekPCCB(void)) );
 
 	hbox = new QHBoxLayout();
-	lbl  = new QLabel( tr("A:") );
+	lbl  = new QLabel( QStringLiteral("A:") );
 	lbl->setToolTip( tr("Accumulator Register") );
-	regAEntry = new QLineEdit();
+	regAEntry = new DebuggerStatusEdit(4, 4);
 	regAEntry->setFont( cpuFont );
 	regAEntry->setMaxLength( 2 );
 	regAEntry->setInputMask( ">HH;0" );
 	regAEntry->setAlignment(Qt::AlignCenter);
-	regAEntry->setMinimumWidth( 4 * fontCharWidth );
-	regAEntry->setMaximumWidth( 4 * fontCharWidth );
 	regAEntry->setToolTip( tr("Accumulator Register Hex Value") );
 	hbox->addWidget( lbl );
 	hbox->addWidget( regAEntry, 1, Qt::AlignLeft );
 	grid->addLayout( hbox, 0, 1 );
 
 	hbox = new QHBoxLayout();
-	lbl  = new QLabel( tr("X:") );
+	lbl  = new QLabel( QStringLiteral("X:") );
 	lbl->setToolTip( tr("X Index Register") );
-	regXEntry = new QLineEdit();
+	regXEntry = new DebuggerStatusEdit(4, 4);
 	regXEntry->setFont( cpuFont );
 	regXEntry->setMaxLength( 2 );
 	regXEntry->setInputMask( ">HH;0" );
 	regXEntry->setAlignment(Qt::AlignCenter);
-	regXEntry->setMinimumWidth( 4 * fontCharWidth );
-	regXEntry->setMaximumWidth( 4 * fontCharWidth );
 	regXEntry->setToolTip( tr("X Index Register Hex Value") );
 	hbox->addWidget( lbl );
 	hbox->addWidget( regXEntry, 1, Qt::AlignLeft );
 	grid->addLayout( hbox, 0, 2 );
 
 	hbox = new QHBoxLayout();
-	lbl  = new QLabel( tr("Y:") );
+	lbl  = new QLabel( QStringLiteral("Y:") );
 	lbl->setToolTip( tr("Y Index Register") );
-	regYEntry = new QLineEdit();
+	regYEntry = new DebuggerStatusEdit(4, 4);
 	regYEntry->setFont( cpuFont );
 	regYEntry->setMaxLength( 2 );
 	regYEntry->setInputMask( ">HH;0" );
 	regYEntry->setAlignment(Qt::AlignCenter);
-	regYEntry->setMinimumWidth( 4 * fontCharWidth );
-	regYEntry->setMaximumWidth( 4 * fontCharWidth );
 	regYEntry->setToolTip( tr("Y Index Register Hex Value") );
 	hbox->addWidget( lbl );
 	hbox->addWidget( regYEntry, 1, Qt::AlignLeft );
 	grid->addLayout( hbox, 0, 3 );
 
 	QHBoxLayout *regPHbox = new QHBoxLayout();
-	lbl  = new QLabel( tr("P:") );
+	lbl  = new QLabel( QStringLiteral("P:") );
 	lbl->setToolTip( tr("Status Register") );
-	regPEntry = new QLineEdit();
+	regPEntry = new DebuggerStatusEdit(4, 4);
 	regPEntry->setFont( cpuFont );
 	regPEntry->setMaxLength( 2 );
 	regPEntry->setInputMask( ">HH;0" );
 	regPEntry->setAlignment(Qt::AlignCenter);
-	regPEntry->setMinimumWidth( 4 * fontCharWidth );
-	regPEntry->setMaximumWidth( 4 * fontCharWidth );
 	regPEntry->setToolTip( tr("Status Register Hex Value") );
 	regPHbox->addWidget( lbl );
 	regPHbox->addWidget( regPEntry, 1, Qt::AlignLeft );
 	//grid->addLayout( regPHbox, 0, 4 );
 
 	cpuCyclesLbl1 = new QLabel( tr("CPU Cycles:") );
-	//cpuCyclesLbl2 = new QLabel( tr("(+0):") );
-	cpuCyclesVal  = new QLineEdit( tr("(+0):") );
+	//cpuCyclesLbl2 = new QLabel( QStringLiteral("(+0):") );
+	cpuCyclesVal  = new QLineEdit( QStringLiteral("(+0):") );
 	cpuInstrsLbl1 = new QLabel( tr("Instructions:") );
-	//cpuInstrsLbl2 = new QLabel( tr("(+0):") );
-	cpuInstrsVal  = new QLineEdit( tr("(+0):") );
+	//cpuInstrsLbl2 = new QLabel( QStringLiteral("(+0):") );
+	cpuInstrsVal  = new QLineEdit( QStringLiteral("(+0):") );
 	//brkCpuCycExd  = new QCheckBox( tr("Break when Exceed") );
 	//brkInstrsExd  = new QCheckBox( tr("Break when Exceed") );
-	//cpuCycExdVal  = new QLineEdit( tr("0") );
-	//instrExdVal   = new QLineEdit( tr("0") );
+	//cpuCycExdVal  = new QLineEdit( QStringLiteral("0") );
+	//instrExdVal   = new QLineEdit( QStringLiteral("0") );
 
 	cpuCyclesVal->setFont(cpuFont);
 	cpuCyclesVal->setReadOnly(true);
@@ -1249,14 +1305,14 @@ void ConsoleDebugger::buildCpuListDisplay(void)
 	sfFrame->setLayout( grid );
 	sfFrame->setSizePolicy( QSizePolicy::Maximum, QSizePolicy::Maximum );
 
-	N_chkbox = new QCheckBox( tr("N") );
-	V_chkbox = new QCheckBox( tr("V") );
-	U_chkbox = new QCheckBox( tr("U") );
-	B_chkbox = new QCheckBox( tr("B") );
-	D_chkbox = new QCheckBox( tr("D") );
-	I_chkbox = new QCheckBox( tr("I") );
-	Z_chkbox = new QCheckBox( tr("Z") );
-	C_chkbox = new QCheckBox( tr("C") );
+	N_chkbox = new QCheckBox( QStringLiteral("N") );
+	V_chkbox = new QCheckBox( QStringLiteral("V") );
+	U_chkbox = new QCheckBox( QStringLiteral("U") );
+	B_chkbox = new QCheckBox( QStringLiteral("B") );
+	D_chkbox = new QCheckBox( QStringLiteral("D") );
+	I_chkbox = new QCheckBox( QStringLiteral("I") );
+	Z_chkbox = new QCheckBox( QStringLiteral("Z") );
+	C_chkbox = new QCheckBox( QStringLiteral("C") );
 
 	N_chkbox->setToolTip( tr("Negative" ) );
 	V_chkbox->setToolTip( tr("Overflow" ) );
@@ -1320,12 +1376,12 @@ void ConsoleDebugger::buildPpuListDisplay(void)
 	ppuCtrlReg     = new ppuCtrlRegDpy();
 	ppuMaskReg     = new ppuCtrlRegDpy();
 	ppuStatReg     = new ppuCtrlRegDpy();
-	ppuAddrDsp     = new QLineEdit();
-	oamAddrDsp     = new QLineEdit();
-	ppuScanLineDsp = new QLineEdit();
-	ppuPixelDsp    = new QLineEdit();
-	ppuScrollX     = new QLineEdit();
-	ppuScrollY     = new QLineEdit();
+	ppuAddrDsp     = new DebuggerStatusEdit(7, 7);
+	oamAddrDsp     = new DebuggerStatusEdit(4, 4);
+	ppuScanLineDsp = new DebuggerStatusEdit(4, 4);
+	ppuPixelDsp    = new DebuggerStatusEdit(4, 4);
+	ppuScrollX     = new DebuggerStatusEdit(4, 8);
+	ppuScrollY     = new DebuggerStatusEdit(4, 8);
 
 	ppuAddrDsp->setReadOnly(true);
 	oamAddrDsp->setReadOnly(true);
@@ -1344,25 +1400,7 @@ void ConsoleDebugger::buildPpuListDisplay(void)
 	ppuScrollX->setFont( cpuFont );
 	ppuScrollY->setFont( cpuFont );
 
-	ppuCtrlReg->setMinimumWidth( 4 * fontCharWidth );
-	ppuMaskReg->setMinimumWidth( 4 * fontCharWidth );
-	ppuStatReg->setMinimumWidth( 4 * fontCharWidth );
-	ppuAddrDsp->setMinimumWidth( 7 * fontCharWidth );
-	oamAddrDsp->setMinimumWidth( 4 * fontCharWidth );
-	ppuScanLineDsp->setMinimumWidth( 4 * fontCharWidth );
-	ppuPixelDsp->setMinimumWidth( 4 * fontCharWidth );
-	ppuScrollX->setMinimumWidth( 4 * fontCharWidth );
-	ppuScrollY->setMinimumWidth( 4 * fontCharWidth );
 
-	ppuCtrlReg->setMaximumWidth( 4 * fontCharWidth );
-	ppuMaskReg->setMaximumWidth( 4 * fontCharWidth );
-	ppuStatReg->setMaximumWidth( 4 * fontCharWidth );
-	ppuAddrDsp->setMaximumWidth( 7 * fontCharWidth );
-	oamAddrDsp->setMaximumWidth( 4 * fontCharWidth );
-	ppuScanLineDsp->setMaximumWidth( 4 * fontCharWidth );
-	ppuPixelDsp->setMaximumWidth( 4 * fontCharWidth );
-	ppuScrollX->setMaximumWidth( 8 * fontCharWidth );
-	ppuScrollY->setMaximumWidth( 8 * fontCharWidth );
 
 	grid->setColumnMinimumWidth(1, 8 * fontCharWidth);
 	grid->setColumnMinimumWidth(3, 8 * fontCharWidth);
@@ -1537,11 +1575,17 @@ void ConsoleDebugger::buildBmListDisplay(void)
 //----------------------------------------------------------------------------
 void ConsoleDebugger::loadDisplayViews(void)
 {
-	char key[128];
 	QSettings  settings;
+
+	loadDisplayViews( settings, "debugger/", true );
+}
+//----------------------------------------------------------------------------
+void ConsoleDebugger::loadDisplayViews( QSettings &settings, const QString &prefix, bool restoreGeom )
+{
+	char key[128];
 	bool prevStateSaved;
 
-	prevStateSaved = settings.value("debugger/prevStateSaved", false).toBool();
+	prevStateSaved = settings.value(prefix + "prevStateSaved", false).toBool();
 
 	if ( !prevStateSaved )
 	{
@@ -1553,8 +1597,8 @@ void ConsoleDebugger::loadDisplayViews(void)
 		for (int j=0; j<4; j++)
 		{
 			QString tabListVal;
-			snprintf( key, sizeof(key), "debugger/tabView%i%i", i+1, j+1 );
-			tabListVal = settings.value(key).toString();
+			snprintf( key, sizeof(key), "tabView%i%i", i+1, j+1 );
+			tabListVal = settings.value(prefix + key).toString();
 
 			QStringList tabList = tabListVal.split(',');
 			for (int k=0; k<tabList.size(); k++)
@@ -1565,11 +1609,11 @@ void ConsoleDebugger::loadDisplayViews(void)
 
 					if ( tabList[k].compare( cpuFrame->objectName() ) == 0 )
 					{
-						tabView[i][j]->addTab( cpuFrame, tr("CPU") );
+						tabView[i][j]->addTab( cpuFrame, QStringLiteral("CPU") );
 					}
 					else if ( tabList[k].compare( ppuFrame->objectName() ) == 0 )
 					{
-						tabView[i][j]->addTab( ppuFrame, tr("PPU") );
+						tabView[i][j]->addTab( ppuFrame, QStringLiteral("PPU") );
 					}
 					else if ( tabList[k].compare( bpFrame->objectName() ) == 0 )
 					{
@@ -1584,34 +1628,37 @@ void ConsoleDebugger::loadDisplayViews(void)
 		}
 	}
 
-	if ( cpuFrame->parent() == nullptr )
+	if ( !frameInDisplayTabs( cpuFrame ) )
 	{
-		tabView[0][0]->addTab( cpuFrame, tr("CPU") );
+		tabView[0][0]->addTab( cpuFrame, QStringLiteral("CPU") );
 	}
-	if ( ppuFrame->parent() == nullptr )
+	if ( !frameInDisplayTabs( ppuFrame ) )
 	{
-		tabView[0][0]->addTab( ppuFrame, tr("PPU") );
+		tabView[0][0]->addTab( ppuFrame, QStringLiteral("PPU") );
 	}
-	if ( bpFrame->parent() == nullptr )
+	if ( !frameInDisplayTabs( bpFrame ) )
 	{
 		tabView[0][0]->addTab( bpFrame, tr("Breakpoints") );
 	}
-	if ( bmFrame->parent() == nullptr )
+	if ( !frameInDisplayTabs( bmFrame ) )
 	{
 		tabView[0][0]->addTab( bmFrame, tr("Bookmarks") );
 	}
 
 	// Restore Window Geometry
-	restoreGeometry(settings.value("debugger/geometry").toByteArray());
+	if ( restoreGeom )
+	{
+		restoreGeometry(settings.value(prefix + "geometry").toByteArray());
+	}
 
 	// Restore Horizontal Panel State
-	mainLayouth->restoreState( settings.value("debugger/hPanelState").toByteArray() );
+	mainLayouth->restoreState( settings.value(prefix + "hPanelState").toByteArray() );
 
 	// Save Vertical Panel State
 	for (int i=0; i<2; i++)
 	{
-		snprintf( key, sizeof(key), "debugger/vPanelState%i", i+1);
-		vsplitter[i]->restoreState( settings.value(key).toByteArray() );
+		snprintf( key, sizeof(key), "vPanelState%i", i+1);
+		vsplitter[i]->restoreState( settings.value(prefix + key).toByteArray() );
 	}
 
 	updateTabVisibility();
@@ -1619,8 +1666,14 @@ void ConsoleDebugger::loadDisplayViews(void)
 //----------------------------------------------------------------------------
 void ConsoleDebugger::saveDisplayViews(void)
 {
-	char key[128];
 	QSettings  settings;
+
+	saveDisplayViews( settings, "debugger/", true );
+}
+//----------------------------------------------------------------------------
+void ConsoleDebugger::saveDisplayViews( QSettings &settings, const QString &prefix, bool saveGeom )
+{
+	char key[128];
 
 	// Save Tab Placement
 	for (int i=0; i<2; i++)
@@ -1628,7 +1681,7 @@ void ConsoleDebugger::saveDisplayViews(void)
 		for (int j=0; j<4; j++)
 		{
 			QString tabListVal;
-			snprintf( key, sizeof(key), "debugger/tabView%i%i", i+1, j+1 );
+			snprintf( key, sizeof(key), "tabView%i%i", i+1, j+1 );
 
 			for (int k=0; k<tabView[i][j]->count(); k++)
 			{
@@ -1640,25 +1693,70 @@ void ConsoleDebugger::saveDisplayViews(void)
 			}
 
 			//printf("(%i,%i) %s\n", i, j, tabListVal.toLocal8Bit().constData() );
-			settings.setValue( key, tabListVal );
+			settings.setValue( prefix + key, tabListVal );
 		}
 	}
 
 	// Save Horizontal Panel State
-	settings.setValue("debugger/hPanelState", mainLayouth->saveState());
+	settings.setValue(prefix + "hPanelState", mainLayouth->saveState());
 
 	// Save Vertical Panel State
 	for (int i=0; i<2; i++)
 	{
-		snprintf( key, sizeof(key), "debugger/vPanelState%i", i+1);
-		settings.setValue( key, vsplitter[i]->saveState());
+		snprintf( key, sizeof(key), "vPanelState%i", i+1);
+		settings.setValue( prefix + key, vsplitter[i]->saveState());
 	}
 
 	// Save Window Geometry
-	settings.setValue("debugger/geometry", saveGeometry());
+	if ( saveGeom )
+	{
+		settings.setValue(prefix + "geometry", saveGeometry());
+	}
 
 	// Set Window 
-	settings.setValue("debugger/prevStateSaved", true);
+	settings.setValue(prefix + "prevStateSaved", true);
+}
+//----------------------------------------------------------------------------
+void ConsoleDebugger::clearDisplayTabs(void)
+{
+	for (int i=0; i<2; i++)
+	{
+		for (int j=0; j<4; j++)
+		{
+			while ( tabView[i][j]->count() > 0 )
+			{
+				tabView[i][j]->removeTab(0);
+			}
+		}
+	}
+}
+//----------------------------------------------------------------------------
+bool ConsoleDebugger::frameInDisplayTabs( QWidget *frame )
+{
+	for (int i=0; i<2; i++)
+	{
+		for (int j=0; j<4; j++)
+		{
+			if ( tabView[i][j]->indexOf( frame ) >= 0 )
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+//----------------------------------------------------------------------------
+void ConsoleDebugger::saveLayoutState( const QString &profileName, QSettings &settings )
+{
+	// Geometry is handled by the window layout manager.
+	saveDisplayViews( settings, QString(), false );
+}
+//----------------------------------------------------------------------------
+void ConsoleDebugger::loadLayoutState( const QString &profileName, QSettings &settings )
+{
+	clearDisplayTabs();
+
+	loadDisplayViews( settings, QString(), false );
 }
 //----------------------------------------------------------------------------
 void ConsoleDebugger::updateTabVisibility(void)
@@ -1724,24 +1822,14 @@ void ConsoleDebugger::setCpuStatusFont( const QFont &font )
 	fontCharWidth = fm.averageCharWidth();
 
 	pcEntry->setFont( font );
-	pcEntry->setMinimumWidth( 6 * fontCharWidth );
-	pcEntry->setMaximumWidth( 6 * fontCharWidth );
 
 	regAEntry->setFont( font );
-	regAEntry->setMinimumWidth( 4 * fontCharWidth );
-	regAEntry->setMaximumWidth( 4 * fontCharWidth );
 
 	regXEntry->setFont( font );
-	regXEntry->setMinimumWidth( 4 * fontCharWidth );
-	regXEntry->setMaximumWidth( 4 * fontCharWidth );
 
 	regYEntry->setFont( font );
-	regYEntry->setMinimumWidth( 4 * fontCharWidth );
-	regYEntry->setMaximumWidth( 4 * fontCharWidth );
 
 	regPEntry->setFont( font );
-	regPEntry->setMinimumWidth( 4 * fontCharWidth );
-	regPEntry->setMaximumWidth( 4 * fontCharWidth );
 
 	cpuCyclesVal->setFont(font);
 	cpuCyclesVal->setMinimumWidth( 24 * fontCharWidth );
@@ -1766,25 +1854,7 @@ void ConsoleDebugger::setPpuStatusFont( const QFont &font )
 	ppuScrollX->setFont( font );
 	ppuScrollY->setFont( font );
 
-	ppuCtrlReg->setMinimumWidth( 4 * fontCharWidth );
-	ppuMaskReg->setMinimumWidth( 4 * fontCharWidth );
-	ppuStatReg->setMinimumWidth( 4 * fontCharWidth );
-	ppuAddrDsp->setMinimumWidth( 7 * fontCharWidth );
-	oamAddrDsp->setMinimumWidth( 4 * fontCharWidth );
-	ppuScanLineDsp->setMinimumWidth( 4 * fontCharWidth );
-	ppuPixelDsp->setMinimumWidth( 4 * fontCharWidth );
-	ppuScrollX->setMinimumWidth( 4 * fontCharWidth );
-	ppuScrollY->setMinimumWidth( 4 * fontCharWidth );
 
-	ppuCtrlReg->setMaximumWidth( 4 * fontCharWidth );
-	ppuMaskReg->setMaximumWidth( 4 * fontCharWidth );
-	ppuStatReg->setMaximumWidth( 4 * fontCharWidth );
-	ppuAddrDsp->setMaximumWidth( 7 * fontCharWidth );
-	oamAddrDsp->setMaximumWidth( 4 * fontCharWidth );
-	ppuScanLineDsp->setMaximumWidth( 4 * fontCharWidth );
-	ppuPixelDsp->setMaximumWidth( 4 * fontCharWidth );
-	ppuScrollX->setMaximumWidth( 8 * fontCharWidth );
-	ppuScrollY->setMaximumWidth( 8 * fontCharWidth );
 
 	ppuDataGrid->setColumnMinimumWidth(1, 8 * fontCharWidth);
 	ppuDataGrid->setColumnMinimumWidth(3, 8 * fontCharWidth);
@@ -1877,7 +1947,7 @@ DebuggerBreakpointEditor::DebuggerBreakpointEditor(int editIndex, watchpointinfo
 	hbox->addWidget( lbl );
 	hbox->addWidget( addr1 );
 
-	lbl   = new QLabel( tr("-") );
+	lbl   = new QLabel( QStringLiteral("-") );
 	addr2 = new QLineEdit();
 	hbox->addWidget( lbl );
 	hbox->addWidget( addr2 );
@@ -1911,10 +1981,10 @@ DebuggerBreakpointEditor::DebuggerBreakpointEditor(int editIndex, watchpointinfo
 	hbox->addWidget( ebp );
 	
 	hbox         = new QHBoxLayout();
-	cpu_radio    = new QRadioButton( tr("CPU") );
-	ppu_radio    = new QRadioButton( tr("PPU") );
-	oam_radio    = new QRadioButton( tr("OAM") );
-	rom_radio    = new QRadioButton( tr("ROM") );
+	cpu_radio    = new QRadioButton( QStringLiteral("CPU") );
+	ppu_radio    = new QRadioButton( QStringLiteral("PPU") );
+	oam_radio    = new QRadioButton( QStringLiteral("OAM") );
+	rom_radio    = new QRadioButton( QStringLiteral("ROM") );
 	cpu_radio->setChecked(true);
 
 	connect( cpu_radio, SIGNAL(toggled(bool)), this, SLOT(typeChanged(bool)));
@@ -2217,7 +2287,7 @@ void DebuggerBreakpointEditor::loadBreakpoint(void)
 	int  start_addr = -1, end_addr = -1, type = 0, enable = 1, slot;
 	std::string s;
 
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	slot = (editIdx < 0) ? numWPs : editIdx;
 
@@ -2296,7 +2366,6 @@ void DebuggerBreakpointEditor::loadBreakpoint(void)
 			//bpListUpdate( false );
 		}
 	}
-	FCEU_WRAPPER_UNLOCK();
 }
 //----------------------------------------------------------------------------
 	       	//int editIndex, watchpointinfo *wp, bool forceAccept, 
@@ -2349,9 +2418,8 @@ void ConsoleDebugger::openDebugSymbolEditWindow( int addr )
 
 	if ( ret == QDialog::Accepted )
 	{
-		FCEU_WRAPPER_LOCK();
+		FCEU_WRAPPER_SCOPED_LOCK();
 		asmView->updateAssemblyView();
-		FCEU_WRAPPER_UNLOCK();
 	}
 }
 //----------------------------------------------------------------------------
@@ -2627,7 +2695,7 @@ static void DeleteBreak(int sel)
 	if(sel<0) return;
 	if(sel>=numWPs) return;
 
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	if (watchpoint[sel].cond)
 	{
@@ -2661,8 +2729,6 @@ static void DeleteBreak(int sel)
 	watchpoint[numWPs].condText = 0;
 	watchpoint[numWPs].desc = 0;
 	numWPs--;
-
-	FCEU_WRAPPER_UNLOCK();
 }
 //----------------------------------------------------------------------------
 void debuggerClearAllBookmarks(void)
@@ -2674,7 +2740,7 @@ void debuggerClearAllBreakpoints(void)
 {
 	int i;
 
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	for (i=0; i<numWPs; i++)
 	{
@@ -2699,8 +2765,6 @@ void debuggerClearAllBreakpoints(void)
 	   watchpoint[i].desc = 0;
 	}
 	numWPs = 0;
-
-	FCEU_WRAPPER_UNLOCK();
 }
 //----------------------------------------------------------------------------
 void ConsoleDebugger::delete_BP_CB(void)
@@ -2938,18 +3002,16 @@ void ConsoleDebugger::changeCpuFontCB(void)
 //----------------------------------------------------------------------------
 void ConsoleDebugger::reloadSymbolsCB(void)
 {
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	debugSymbolTable.loadGameSymbols();
 
 	asmView->updateAssemblyView();
-	FCEU_WRAPPER_UNLOCK();
 }
 //----------------------------------------------------------------------------
 void ConsoleDebugger::saveSymbolsCB(void)
 {
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	debugSymbolTable.save();
-	FCEU_WRAPPER_UNLOCK();
 }
 //----------------------------------------------------------------------------
 void ConsoleDebugger::pcSetPlaceTop(void)
@@ -3095,13 +3157,12 @@ void ConsoleDebugger::debugStepBackCB(void)
 {
 	if (FCEUI_EmulationPaused()) 
 	{
-		FCEU_WRAPPER_LOCK();
+		FCEU_WRAPPER_SCOPED_LOCK();
 		FCEUD_TraceLoggerBackUpInstruction();
 		updateWindowData(QAsmView::UPDATE_ALL);
 		hexEditorUpdateMemoryValues(true);
 		hexEditorRequestUpdateAll();
 		lastBpIdx = BREAK_TYPE_STEP;
-		FCEU_WRAPPER_UNLOCK();
 	}
 }
 //----------------------------------------------------------------------------
@@ -3193,8 +3254,8 @@ void ConsoleDebugger::setLayoutOption( int opt )
 		default:
 		case 1:
 		{
-			tabView[0][0]->addTab( cpuFrame, tr("CPU") );
-			tabView[0][0]->addTab( ppuFrame, tr("PPU") );
+			tabView[0][0]->addTab( cpuFrame, QStringLiteral("CPU") );
+			tabView[0][0]->addTab( ppuFrame, QStringLiteral("PPU") );
 			tabView[0][0]->addTab(  bpFrame, tr("Breakpoints") );
 			tabView[0][0]->addTab(  bmFrame, tr("BookMarks") );
 			tabView[0][0]->setVisible(true);
@@ -3202,8 +3263,8 @@ void ConsoleDebugger::setLayoutOption( int opt )
 		break;
 		case 2:
 		{
-			tabView[0][0]->addTab( cpuFrame, tr("CPU") );
-			tabView[0][0]->addTab( ppuFrame, tr("PPU") );
+			tabView[0][0]->addTab( cpuFrame, QStringLiteral("CPU") );
+			tabView[0][0]->addTab( ppuFrame, QStringLiteral("PPU") );
 			tabView[0][1]->addTab(  bpFrame, tr("Breakpoints") );
 			tabView[0][1]->addTab(  bmFrame, tr("BookMarks") );
 
@@ -3222,8 +3283,8 @@ void ConsoleDebugger::setLayoutOption( int opt )
 		break;
 		case 3:
 		{
-			tabView[0][0]->addTab( cpuFrame, tr("CPU") );
-			tabView[0][1]->addTab( ppuFrame, tr("PPU") );
+			tabView[0][0]->addTab( cpuFrame, QStringLiteral("CPU") );
+			tabView[0][1]->addTab( ppuFrame, QStringLiteral("PPU") );
 			tabView[1][0]->addTab(  bpFrame, tr("Breakpoints") );
 			tabView[1][0]->addTab(  bmFrame, tr("BookMarks") );
 
@@ -3251,8 +3312,8 @@ void ConsoleDebugger::setLayoutOption( int opt )
 		break;
 		case 4:
 		{
-			tabView[0][0]->addTab( cpuFrame, tr("CPU") );
-			tabView[0][1]->addTab( ppuFrame, tr("PPU") );
+			tabView[0][0]->addTab( cpuFrame, QStringLiteral("CPU") );
+			tabView[0][1]->addTab( ppuFrame, QStringLiteral("PPU") );
 			tabView[1][0]->addTab(  bpFrame, tr("Breakpoints") );
 			tabView[1][1]->addTab(  bmFrame, tr("BookMarks") );
 
@@ -3416,12 +3477,11 @@ void ConsoleDebugger::resetCountersCB (void)
 //----------------------------------------------------------------------------
 void ConsoleDebugger::asmViewCtxMenuRunToCursor(void)
 {
-	FCEU_WRAPPER_LOCK();
+	FCEU_WRAPPER_SCOPED_LOCK();
 	watchpoint[64].address = asmView->getCtxMenuAddr();
 	watchpoint[64].flags   = WP_E|WP_X;
 
 	FCEUI_SetEmulationPaused(0);
-	FCEU_WRAPPER_UNLOCK();
 }
 //----------------------------------------------------------------------------
 void ConsoleDebugger::asmViewCtxMenuGoTo(void)
@@ -3641,12 +3701,11 @@ void QAsmView::setBreakpointAtSelectedLine(void)
 
 	if ( addr >= 0 )
 	{
-		FCEU_WRAPPER_LOCK();
+		FCEU_WRAPPER_SCOPED_LOCK();
 		watchpoint[64].address = addr;
 		watchpoint[64].flags = WP_E|WP_X;
 		
 		FCEUI_SetEmulationPaused(0);
-		FCEU_WRAPPER_UNLOCK();
 	}
 }
 //----------------------------------------------------------------------------
@@ -3827,7 +3886,7 @@ void  QAsmView::updateAssemblyView(void)
 	int instruction_addr, asmFlags = 0;
 	std::string line;
 	char chr[64];
-	uint8 opcode[3];
+	uint8 opcode[4]={0};
 	char asmTxt[256];
 	dbg_asm_entry_t *a, *d;
 	char pc_found = 0;
@@ -4370,17 +4429,17 @@ void ConsoleDebugger::updatePeriodic(void)
 
 	if ( bpNotifyReq )
 	{
-		FCEU_WRAPPER_LOCK();
-		breakPointNotify( lastBpIdx );
-		FCEU_WRAPPER_UNLOCK();
+		{
+			FCEU_WRAPPER_SCOPED_LOCK();
+			breakPointNotify( lastBpIdx );
+		}
 		bpNotifyReq = false;
 	}
 
 	if ( windowUpdateReq != QAsmView::UPDATE_NONE )
 	{
-		FCEU_WRAPPER_LOCK();
+		FCEU_WRAPPER_SCOPED_LOCK();
 		updateWindowData(windowUpdateReq);
-		FCEU_WRAPPER_UNLOCK();
 	}
 	asmView->update();
 
@@ -4623,32 +4682,32 @@ void FCEUD_DebugBreakpoint( int bpNum )
 
 	printf("Breakpoint Hit: %i \n", bpNum );
 
-	FCEU_WRAPPER_UNLOCK();
-
-	while ( nes_shm->runEmulator && bpDebugEnable &&
-			FCEUI_EmulationPaused() && !FCEUI_EmulationFrameStepped())
 	{
-		// HACK: break when Frame Advance is pressed
-		extern bool frameAdvanceRequested;
-		extern int frameAdvance_Delay_count, frameAdvance_Delay;
+		FCEU_WRAPPER_SCOPED_UNLOCK();
 
-		if (frameAdvanceRequested)
+		while ( nes_shm->runEmulator && bpDebugEnable &&
+				FCEUI_EmulationPaused() && !FCEUI_EmulationFrameStepped())
 		{
-			if ( (frameAdvance_Delay_count == 0) || (frameAdvance_Delay_count >= frameAdvance_Delay) )
-			{
-				FCEUI_SetEmulationPaused(EMULATIONPAUSED_FA);
-			}
-			if (frameAdvance_Delay_count < frameAdvance_Delay)
-			{
-				frameAdvance_Delay_count++;
-			}
-		}
-		msleep(16);
-	}
-	// since we unfreezed emulation, reset delta_cycles counter
-	ResetDebugStatisticsDeltaCounters();
+			// HACK: break when Frame Advance is pressed
+			extern bool frameAdvanceRequested;
+			extern int frameAdvance_Delay_count, frameAdvance_Delay;
 
-	FCEU_WRAPPER_LOCK();
+			if (frameAdvanceRequested)
+			{
+				if ( (frameAdvance_Delay_count == 0) || (frameAdvance_Delay_count >= frameAdvance_Delay) )
+				{
+					FCEUI_SetEmulationPaused(EMULATIONPAUSED_FA);
+				}
+				if (frameAdvance_Delay_count < frameAdvance_Delay)
+				{
+					frameAdvance_Delay_count++;
+				}
+			}
+			msleep(16);
+		}
+		// since we unfreezed emulation, reset delta_cycles counter
+		ResetDebugStatisticsDeltaCounters();
+	}
 
 	waitingAtBp = false;
 }
@@ -5402,9 +5461,8 @@ void QAsmView::setDisplayByteCodes( bool value )
 		calcLineOffsets();
 		calcMinimumWidth();
 
-		FCEU_WRAPPER_LOCK();
+		FCEU_WRAPPER_SCOPED_LOCK();
 		updateAssemblyView();
-		FCEU_WRAPPER_UNLOCK();
 	}
 }
 //----------------------------------------------------------------------------
@@ -5414,9 +5472,8 @@ void QAsmView::setDisplayTraceData( bool value )
 	{
 		showTraceData = value;
 
-		FCEU_WRAPPER_LOCK();
+		FCEU_WRAPPER_SCOPED_LOCK();
 		updateAssemblyView();
-		FCEU_WRAPPER_UNLOCK();
 	}
 }
 //----------------------------------------------------------------------------
@@ -5426,9 +5483,8 @@ void QAsmView::setDisplayROMoffsets( bool value )
 	{
 		displayROMoffsets = value;
 
-		FCEU_WRAPPER_LOCK();
+		FCEU_WRAPPER_SCOPED_LOCK();
 		updateAssemblyView();
-		FCEU_WRAPPER_UNLOCK();
 	}
 }
 //----------------------------------------------------------------------------
@@ -5438,9 +5494,8 @@ void QAsmView::setSymbolDebugEnable( bool value )
 	{
 		symbolicDebugEnable = value;
 
-		FCEU_WRAPPER_LOCK();
+		FCEU_WRAPPER_SCOPED_LOCK();
 		updateAssemblyView();
-		FCEU_WRAPPER_UNLOCK();
 	}
 }
 //----------------------------------------------------------------------------
@@ -5450,9 +5505,8 @@ void QAsmView::setRegisterNameEnable( bool value )
 	{
 		registerNameEnable = value;
 
-		FCEU_WRAPPER_LOCK();
+		FCEU_WRAPPER_SCOPED_LOCK();
 		updateAssemblyView();
-		FCEU_WRAPPER_UNLOCK();
 	}
 }
 //----------------------------------------------------------------------------
@@ -5906,8 +5960,11 @@ void QAsmView::mouseMoveEvent(QMouseEvent * event)
 		if (addr >= 0x8000)
 		{
 			int bank, romOfs;
-			bank   = getBank(addr);
-			romOfs = GetNesFileAddress(addr);
+			{
+				FCEU_WRAPPER_SCOPED_LOCK();
+				bank   = getBank(addr);
+				romOfs = GetNesFileAddress(addr);
+			}
 
 			snprintf( txt, sizeof(txt), "CPU Address: %02X:%04X", bank, addr);
 
@@ -6373,7 +6430,7 @@ void QAsmView::contextMenuEvent(QContextMenuEvent *event)
 			act = new QAction(tr("Add &Breakpoint"), &menu);
 		}
 		menu.addAction(act);
-		act->setShortcut( QKeySequence(tr("B")));
+		act->setShortcut( QKeySequence(QStringLiteral("B")));
 		connect( act, SIGNAL(triggered(void)), parent, SLOT(asmViewCtxMenuAddBP(void)) );
 
 		int cpuAddr = getAsmAddrFromLine( getCtxMenuLine() );
@@ -6390,7 +6447,7 @@ void QAsmView::contextMenuEvent(QContextMenuEvent *event)
 			act = new QAction(tr("Add &Symbolic Debug Marker"), &menu);
 		}
 	 	menu.addAction(act);
-		act->setShortcut( QKeySequence(tr("S")));
+		act->setShortcut( QKeySequence(QStringLiteral("S")));
 		connect( act, SIGNAL(triggered(void)), parent, SLOT(asmViewCtxMenuAddSym(void)) );
 
 		if ( dbgBmMgr.getAddr( cpuAddr ) )
@@ -6402,12 +6459,12 @@ void QAsmView::contextMenuEvent(QContextMenuEvent *event)
 			act = new QAction(tr("Add Book&mark"), &menu);
 		}
 	 	menu.addAction(act);
-		act->setShortcut( QKeySequence(tr("M")));
+		act->setShortcut( QKeySequence(QStringLiteral("M")));
 		connect( act, SIGNAL(triggered(void)), parent, SLOT(asmViewCtxMenuAddBM(void)) );
 		
 		act = new QAction(tr("Open &Hex Editor"), &menu);
 	 	menu.addAction(act);
-		act->setShortcut( QKeySequence(tr("H")));
+		act->setShortcut( QKeySequence(QStringLiteral("H")));
 		connect( act, SIGNAL(triggered(void)), parent, SLOT(asmViewCtxMenuOpenHexEdit(void)) );
 		
 		menu.exec(event->globalPos());
@@ -6468,7 +6525,7 @@ void QAsmView::drawText( QPainter *painter, int x, int y, const char *txt )
 	}
 }
 //----------------------------------------------------------------------------
-void QAsmView::drawAsmLine( QPainter *painter, int x, int y, const char *txt )
+void QAsmView::drawAsmLine( QPainter *painter, int x, int y, const char *txt, const QColor *background )
 {
 	int i=0;
 	char c[2];
@@ -6486,7 +6543,7 @@ void QAsmView::drawAsmLine( QPainter *painter, int x, int y, const char *txt )
 	}
 
 	// Address Area
-	painter->setPen( this->palette().color(QPalette::WindowText));
+	painter->setPen( highlightedTextColor(this->palette().color(QPalette::WindowText), background));
 
 	while ( (i<byteCodeLinePos) && (txt[i] != 0) )
 	{
@@ -6496,7 +6553,7 @@ void QAsmView::drawAsmLine( QPainter *painter, int x, int y, const char *txt )
 	}
 
 	// Byte Code Area
-	painter->setPen( this->palette().color(QPalette::WindowText));
+	painter->setPen( highlightedTextColor(this->palette().color(QPalette::WindowText), background));
 
 	while ( (i<opcodeLinePos) && (txt[i] != 0) )
 	{
@@ -6506,7 +6563,7 @@ void QAsmView::drawAsmLine( QPainter *painter, int x, int y, const char *txt )
 	}
 
 	// Opcode Area
-	painter->setPen( opcodeColor );
+	painter->setPen( highlightedTextColor(opcodeColor, background) );
 
 	if ( txt[i] != ' ' ) // Skip over undefined opcodes
 	{
@@ -6519,13 +6576,13 @@ void QAsmView::drawAsmLine( QPainter *painter, int x, int y, const char *txt )
 	}
 
 	// Operand Area
-	painter->setPen( this->palette().color(QPalette::WindowText));
+	painter->setPen( highlightedTextColor(this->palette().color(QPalette::WindowText), background));
 
 	while ( (txt[i] != 0) )
 	{
 		if ( (txt[i] == '$') && isxdigit( txt[i+1] ) )
 		{
-			painter->setPen( addressColor );
+			painter->setPen( highlightedTextColor(addressColor, background) );
 
 			c[0] = txt[i];
 			painter->drawText( x, y, tr(c) );
@@ -6540,7 +6597,7 @@ void QAsmView::drawAsmLine( QPainter *painter, int x, int y, const char *txt )
 		}
 		else if ( (txt[i] == '#') && (txt[i+1] == '$') && isxdigit( txt[i+2] ) )
 		{
-			painter->setPen( immediateColor );
+			painter->setPen( highlightedTextColor(immediateColor, background) );
 
 			c[0] = txt[i];
 			painter->drawText( x, y, tr(c) );
@@ -6559,7 +6616,7 @@ void QAsmView::drawAsmLine( QPainter *painter, int x, int y, const char *txt )
 		}
 		else
 		{
-			painter->setPen( this->palette().color(QPalette::WindowText));
+			painter->setPen( highlightedTextColor(this->palette().color(QPalette::WindowText), background));
 			c[0] = txt[i];
 			painter->drawText( x, y, tr(c) );
 			i++; x += pxCharWidth;
@@ -6567,7 +6624,7 @@ void QAsmView::drawAsmLine( QPainter *painter, int x, int y, const char *txt )
 	}
 }
 //----------------------------------------------------------------------------
-void QAsmView::drawLabelLine( QPainter *painter, int x, int y, const char *txt )
+void QAsmView::drawLabelLine( QPainter *painter, int x, int y, const char *txt, const QColor *background )
 {
 	int i=0;
 	char c[2];
@@ -6575,17 +6632,17 @@ void QAsmView::drawLabelLine( QPainter *painter, int x, int y, const char *txt )
 	c[0] = 0; c[1] = 0;
 
 	// Label Text
-	painter->setPen( this->palette().color(QPalette::WindowText));
+	painter->setPen( highlightedTextColor(this->palette().color(QPalette::WindowText), background));
 
 	while ( (txt[i] != 0) )
 	{
 		if ( isalnum(txt[i]) || (txt[i] == '_') )
 		{
-			painter->setPen( labelColor );
+			painter->setPen( highlightedTextColor(labelColor, background) );
 		}
 		else
 		{
-			painter->setPen( this->palette().color(QPalette::WindowText));
+			painter->setPen( highlightedTextColor(this->palette().color(QPalette::WindowText), background));
 		}
 		c[0] = txt[i];
 		painter->drawText( x, y, tr(c) );
@@ -6593,7 +6650,7 @@ void QAsmView::drawLabelLine( QPainter *painter, int x, int y, const char *txt )
 	}
 }
 //----------------------------------------------------------------------------
-void QAsmView::drawCommentLine( QPainter *painter, int x, int y, const char *txt )
+void QAsmView::drawCommentLine( QPainter *painter, int x, int y, const char *txt, const QColor *background )
 {
 	int i=0;
 	char c[2];
@@ -6601,7 +6658,7 @@ void QAsmView::drawCommentLine( QPainter *painter, int x, int y, const char *txt
 	c[0] = 0; c[1] = 0;
 
 	// Comment Text
-	painter->setPen( commentColor );
+	painter->setPen( highlightedTextColor(commentColor, background) );
 
 	while ( (txt[i] != 0) )
 	{
@@ -6619,7 +6676,6 @@ void QAsmView::paintEvent(QPaintEvent *event)
 	QPainter painter(this);
 	QColor white("white"), black("black"), blue("blue");
 	QColor hlgtFG("white"), hlgtBG("blue");
-	bool forceDarkColor = false;
 	bool txtHlgtSet = false;
 	bool lineIsPC = false;
 	QPen pen;
@@ -6673,7 +6729,7 @@ void QAsmView::paintEvent(QPaintEvent *event)
 	
 	vlineOffset = -pxLineSpacing + (pxLineSpacing - pxCharHeight)/2;
 
-	painter.fillRect( 0, 0, viewWidth, viewHeight, this->palette().color(QPalette::Window) );
+	painter.fillRect( 0, 0, viewWidth, viewHeight, this->palette().color(QPalette::Base) );
 	painter.fillRect( 0, 0, cd_boundary, viewHeight, this->palette().color(QPalette::Mid) );
 
 	if ( showByteCodes )
@@ -6690,14 +6746,11 @@ void QAsmView::paintEvent(QPaintEvent *event)
 		x = -pxLineXScroll;
 		l = lineOffset + row;
 
-		forceDarkColor = false;
-
 		if ( asmPC != NULL )
 		{
 			if ( l == asmPC->line )
 			{
 				painter.fillRect( cd_boundary, y + vlineOffset, viewWidth, pxLineSpacing, pcBgColor );
-				forceDarkColor = true;
 				lineIsPC = true;
 			}
 			else
@@ -6712,31 +6765,18 @@ void QAsmView::paintEvent(QPaintEvent *event)
 
 		if ( static_cast<size_t>(l) < asmEntry.size() )
 		{
-			//if ( asmEntry[l]->type != dbg_asm_entry_t::ASM_TEXT )
-			//{
-			//	painter.fillRect( cd_boundary, y - pxLineSpacing + pxLineLead, viewWidth, pxLineSpacing, QColor("light blue") );
-			//	forceDarkColor = true;
-			//}
-
-			if ( forceDarkColor )
-			{
-				painter.setPen( black );
-			}
-			else
-			{
-				painter.setPen( this->palette().color(QPalette::WindowText));
-			}
+			const QColor *background = lineIsPC ? &pcBgColor : nullptr;
 			if ( asmEntry[l]->type == dbg_asm_entry_t::ASM_TEXT )
 			{
-				drawAsmLine( &painter, x, y, asmEntry[l]->text.c_str() );
+				drawAsmLine( &painter, x, y, asmEntry[l]->text.c_str(), background );
 			}
 			else if ( asmEntry[l]->type == dbg_asm_entry_t::SYMBOL_NAME )
 			{
-				drawLabelLine( &painter, x, y, asmEntry[l]->text.c_str() );
+				drawLabelLine( &painter, x, y, asmEntry[l]->text.c_str(), background );
 			}
 			else
 			{
-				drawCommentLine( &painter, x, y, asmEntry[l]->text.c_str() );
+				drawCommentLine( &painter, x, y, asmEntry[l]->text.c_str(), background );
 			}
 
 			if ( (selAddrLine == l) )
@@ -7225,7 +7265,7 @@ void DebuggerStackDisplay::updateText(void)
 //--  PPU Control Register Widget
 //----------------------------------------------------------------------------
 ppuCtrlRegDpy::ppuCtrlRegDpy( QWidget *parent )
-	: QLineEdit( parent )
+	: DebuggerStatusEdit(4, 4, parent)
 {
 	popup = NULL;
 	setReadOnly(true);
@@ -7254,7 +7294,7 @@ bool ppuCtrlRegDpy::event(QEvent *event)
 		event->ignore();
 		return true;
 	}
-	return QWidget::event(event);
+	return DebuggerStatusEdit::event(event);
 }
 //----------------------------------------------------------------------------
 //--  PPU Register Tool Tip Popup
@@ -7274,144 +7314,145 @@ asmLookAheadPopup::asmLookAheadPopup( int addr, QWidget *parent )
 	QFont        font;
 	char stmp[128];
 
-	FCEU_WRAPPER_LOCK();
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
 
-	vbox    = new QVBoxLayout();
-	vbox1   = new QVBoxLayout();
+		vbox    = new QVBoxLayout();
+		vbox1   = new QVBoxLayout();
 
-	asmFrame   = new QFrame();
-	dataFrame  = new QFrame();
-	asmView    = new QAsmView(this);
-	vbar       = new QScrollBar( Qt::Vertical, this );
-	hbar       = new QScrollBar( Qt::Horizontal, this );
+		asmFrame   = new QFrame();
+		dataFrame  = new QFrame();
+		asmView    = new QAsmView(this);
+		vbar       = new QScrollBar( Qt::Vertical, this );
+		hbar       = new QScrollBar( Qt::Horizontal, this );
 
-	font = asmView->getFont();
-	QFontMetrics fm(font);
+		font = asmView->getFont();
+		QFontMetrics fm(font);
 #if QT_VERSION > QT_VERSION_CHECK(5, 11, 0)
-	pxCharWidth = fm.horizontalAdvance(QLatin1Char('2'));
+		pxCharWidth = fm.horizontalAdvance(QLatin1Char('2'));
 #else
-	pxCharWidth = fm.width(QLatin1Char('2'));
+		pxCharWidth = fm.width(QLatin1Char('2'));
 #endif
-	setHideOnMouseMove(true);
-	asmView->setIsPopUp(true);
+		setHideOnMouseMove(true);
+		asmView->setIsPopUp(true);
 
-	if (addr >= 0x8000)
-	{
-		bank   = getBank(addr);
-		romOfs = GetNesFileAddress(addr);
-	}
-	dataFrame->setLayout( vbox );
-
-	cpuAddr = new QLineEdit();
-	cpuVal  = new QLineEdit();
-	romAddr = NULL;
-
-	if ( bank >= 0 )
-	{
-		romAddr = new QLineEdit();
-		hbox = new QHBoxLayout();
-		vbox->addLayout( hbox );
-
-		snprintf( stmp, sizeof(stmp), "%02X : $%04X", bank, addr );
-		cpuAddr->setText( tr(stmp) );
-		snprintf( stmp, sizeof(stmp), "#$%02X", GetMem(addr) );
-		cpuVal->setText( tr(stmp) );
-		snprintf( stmp, sizeof(stmp), "$%06X", romOfs );
-		romAddr->setText( tr(stmp) );
-
-		lbl = new QLabel( tr("CPU ADDR:") );
-		lbl->setFont(font);
-		hbox->addWidget( lbl, 1 );
-		hbox->addWidget( cpuAddr, 1 );
-
-		lbl = new QLabel( tr(" = ") );
-		lbl->setFont(font);
-		hbox->addWidget( lbl, 1 );
-		hbox->addWidget( cpuVal, 1 );
-		hbox->addStretch(5);
-
-		hbox = new QHBoxLayout();
-		vbox->addLayout( hbox );
-		lbl = new QLabel( tr("ROM ADDR:") );
-		lbl->setFont(font);
-		hbox->addWidget( lbl, 1 );
-		hbox->addWidget( romAddr, 1 );
-		hbox->addStretch(5);
-	}
-	else
-	{
-		hbox = new QHBoxLayout();
-		vbox->addLayout( hbox );
-
-		snprintf( stmp, sizeof(stmp), "$%04X", addr );
-		cpuAddr->setText( tr(stmp) );
-		snprintf( stmp, sizeof(stmp), "#$%02X", GetMem(addr) );
-		cpuVal->setText( tr(stmp) );
-
-		lbl = new QLabel( tr("CPU ADDR:") );
-		lbl->setFont(font);
-		hbox->addWidget( lbl, 1 );
-		hbox->addWidget( cpuAddr, 1 );
-
-		lbl = new QLabel( tr(" = ") );
-		lbl->setFont(font);
-		hbox->addWidget( lbl, 1 );
-		hbox->addWidget( cpuVal, 1 );
-		hbox->addStretch(5);
-	}
-
-	cpuAddr->setFont(font);
-	 cpuVal->setFont(font);
-	cpuAddr->setAlignment( Qt::AlignCenter );
-	 cpuVal->setAlignment( Qt::AlignCenter );
-
-	cpuAddr->setMinimumWidth( pxCharWidth * (cpuAddr->text().size()+2) );
-	 cpuVal->setMinimumWidth( pxCharWidth * ( cpuVal->text().size()+2) );
-
-	cpuAddr->setMaximumWidth( cpuAddr->minimumWidth() );
-	 cpuVal->setMaximumWidth(  cpuVal->minimumWidth() );
-
-	if ( romAddr )
-	{
-		romAddr->setFont(font);
-		romAddr->setAlignment( Qt::AlignCenter );
-		romAddr->setMinimumWidth( pxCharWidth * (romAddr->text().size()+2) );
-		romAddr->setMaximumWidth( romAddr->minimumWidth() );
-
-		if ( romAddr->minimumWidth() < cpuAddr->minimumWidth() )
+		if (addr >= 0x8000)
 		{
-			romAddr->setMinimumWidth( cpuAddr->minimumWidth() );
-			romAddr->setMaximumWidth( cpuAddr->minimumWidth() );
+			bank   = getBank(addr);
+			romOfs = GetNesFileAddress(addr);
 		}
+		dataFrame->setLayout( vbox );
+
+		cpuAddr = new QLineEdit();
+		cpuVal  = new QLineEdit();
+		romAddr = NULL;
+
+		if ( bank >= 0 )
+		{
+			romAddr = new QLineEdit();
+			hbox = new QHBoxLayout();
+			vbox->addLayout( hbox );
+
+			snprintf( stmp, sizeof(stmp), "%02X : $%04X", bank, addr );
+			cpuAddr->setText( tr(stmp) );
+			snprintf( stmp, sizeof(stmp), "#$%02X", GetMem(addr) );
+			cpuVal->setText( tr(stmp) );
+			snprintf( stmp, sizeof(stmp), "$%06X", romOfs );
+			romAddr->setText( tr(stmp) );
+
+			lbl = new QLabel( tr("CPU ADDR:") );
+			lbl->setFont(font);
+			hbox->addWidget( lbl, 1 );
+			hbox->addWidget( cpuAddr, 1 );
+
+			lbl = new QLabel( QStringLiteral(" = ") );
+			lbl->setFont(font);
+			hbox->addWidget( lbl, 1 );
+			hbox->addWidget( cpuVal, 1 );
+			hbox->addStretch(5);
+
+			hbox = new QHBoxLayout();
+			vbox->addLayout( hbox );
+			lbl = new QLabel( tr("ROM ADDR:") );
+			lbl->setFont(font);
+			hbox->addWidget( lbl, 1 );
+			hbox->addWidget( romAddr, 1 );
+			hbox->addStretch(5);
+		}
+		else
+		{
+			hbox = new QHBoxLayout();
+			vbox->addLayout( hbox );
+
+			snprintf( stmp, sizeof(stmp), "$%04X", addr );
+			cpuAddr->setText( tr(stmp) );
+			snprintf( stmp, sizeof(stmp), "#$%02X", GetMem(addr) );
+			cpuVal->setText( tr(stmp) );
+
+			lbl = new QLabel( tr("CPU ADDR:") );
+			lbl->setFont(font);
+			hbox->addWidget( lbl, 1 );
+			hbox->addWidget( cpuAddr, 1 );
+
+			lbl = new QLabel( QStringLiteral(" = ") );
+			lbl->setFont(font);
+			hbox->addWidget( lbl, 1 );
+			hbox->addWidget( cpuVal, 1 );
+			hbox->addStretch(5);
+		}
+
+		cpuAddr->setFont(font);
+		 cpuVal->setFont(font);
+		cpuAddr->setAlignment( Qt::AlignCenter );
+		 cpuVal->setAlignment( Qt::AlignCenter );
+
+		cpuAddr->setMinimumWidth( pxCharWidth * (cpuAddr->text().size()+2) );
+		 cpuVal->setMinimumWidth( pxCharWidth * ( cpuVal->text().size()+2) );
+
+		cpuAddr->setMaximumWidth( cpuAddr->minimumWidth() );
+		 cpuVal->setMaximumWidth(  cpuVal->minimumWidth() );
+
+		if ( romAddr )
+		{
+			romAddr->setFont(font);
+			romAddr->setAlignment( Qt::AlignCenter );
+			romAddr->setMinimumWidth( pxCharWidth * (romAddr->text().size()+2) );
+			romAddr->setMaximumWidth( romAddr->minimumWidth() );
+
+			if ( romAddr->minimumWidth() < cpuAddr->minimumWidth() )
+			{
+				romAddr->setMinimumWidth( cpuAddr->minimumWidth() );
+				romAddr->setMaximumWidth( cpuAddr->minimumWidth() );
+			}
+		}
+
+		vbox    = new QVBoxLayout();
+		asmFrame->setLayout( vbox );
+		vbox1->addWidget( dataFrame, 1 );
+		vbox1->addWidget( asmFrame, 100 );
+		dataFrame->setFrameShape(QFrame::Box);
+		asmFrame->setFrameShape(QFrame::Box);
+
+		hbar->setMinimum(0);
+		hbar->setMaximum(100);
+		vbar->setMinimum(0);
+		vbar->setMaximum( 0x10000 );
+
+		asmView->setScrollBars( hbar, vbar );
+
+		grid = new QGridLayout();
+		grid->addWidget( asmView, 0, 0 );
+		grid->addWidget( vbar   , 0, 1 );
+		grid->addWidget( hbar   , 1, 0 );
+
+		vbox->addLayout( grid );
+
+		setLayout( vbox1 );
+
+		resize(512, 512);
+
+		asmView->updateAssemblyView();
 	}
-
-	vbox    = new QVBoxLayout();
-	asmFrame->setLayout( vbox );
-	vbox1->addWidget( dataFrame, 1 );
-	vbox1->addWidget( asmFrame, 100 );
-	dataFrame->setFrameShape(QFrame::Box);
-	asmFrame->setFrameShape(QFrame::Box);
-
-	hbar->setMinimum(0);
-	hbar->setMaximum(100);
-	vbar->setMinimum(0);
-	vbar->setMaximum( 0x10000 );
-
-	asmView->setScrollBars( hbar, vbar );
-
-	grid = new QGridLayout();
-	grid->addWidget( asmView, 0, 0 );
-	grid->addWidget( vbar   , 0, 1 );
-	grid->addWidget( hbar   , 1, 0 );
-
-	vbox->addLayout( grid );
-
-	setLayout( vbox1 );
-
-	resize(512, 512);
-
-	asmView->updateAssemblyView();
-	FCEU_WRAPPER_UNLOCK();
 
 	hbar->hide();
 	vbar->hide();
@@ -7771,6 +7812,7 @@ void DebuggerTabBar::mouseMoveEvent( QMouseEvent *event)
 			//But he still seems to animate after the mouse is up, to be resolved
 			QMouseEvent *e=new QMouseEvent(QEvent::MouseButtonRelease,
 			                                  this->mapFromGlobal(QCursor::pos()),
+			                                   QCursor::pos(),
 			                                   Qt::LeftButton,
 			                                   Qt::LeftButton,
 			                                   Qt::NoModifier);
@@ -7841,15 +7883,16 @@ DebugBreakOnDialog::DebugBreakOnDialog(int type, QWidget *parent )
 	char stmp[128];
 	QPushButton *btn;
 	
-	FCEU_WRAPPER_LOCK();
-
-	prevPauseState = FCEUI_EmulationPaused();
-
-	if (prevPauseState == 0)
 	{
-		FCEUI_ToggleEmulationPause();
+		FCEU_WRAPPER_SCOPED_LOCK();
+
+		prevPauseState = FCEUI_EmulationPaused();
+
+		if (prevPauseState == 0)
+		{
+			FCEUI_ToggleEmulationPause();
+		}
 	}
-	FCEU_WRAPPER_UNLOCK();
 
 	currLbl = new QLabel();
 
@@ -7994,11 +8037,11 @@ DebugBreakOnDialog::DebugBreakOnDialog(int type, QWidget *parent )
 	grid->addWidget( btn, 3, 4, 1, 2 );
 	connect( btn, SIGNAL(clicked(void)), this, SLOT(syncToCurrent(void)) );
 
-	btn = new QPushButton( tr("-1g") );
+	btn = new QPushButton( QStringLiteral("-1g") );
 	grid->addWidget( btn, 3, 0, 1, 1 );
 	connect( btn, &QPushButton::clicked, [ this ] { incrThreshold( -1e9 ); } );
 
-	btn = new QPushButton( tr("+1g") );
+	btn = new QPushButton( QStringLiteral("+1g") );
 	grid->addWidget( btn, 3, 1, 1, 1 );
 	connect( btn, &QPushButton::clicked, [ this ] { incrThreshold(  1e9 ); } );
 

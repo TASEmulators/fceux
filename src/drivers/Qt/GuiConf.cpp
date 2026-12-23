@@ -30,6 +30,9 @@
 #include <QSpinBox>
 #include <QSlider>
 #include <QDial>
+#include <QSettings>
+#include <QPainter>
+#include <QStyleOption>
 
 #include "Qt/GuiConf.h"
 #include "Qt/main.h"
@@ -44,12 +47,49 @@ static int writeQPaletteToFile( const char *path, QPalette *pal );
 static int readQPaletteFromFile( const char *path, QPalette *pal );
 
 static GuiPaletteEditDialog_t *editDialog = nullptr;
+
+static QString stylePreset()
+{
+	const QString preset = QSettings().value("Application/StylePreset", "custom").toString();
+	if (preset == "default" || preset == "dark2026" || preset == "darkeum"
+		|| preset == "integrid" || preset == "combinear" || preset == "adaptic" || preset == "custom")
+	{
+		return preset;
+	}
+	qWarning("Unknown style preset '%s'; using Custom.", qPrintable(preset));
+	return QStringLiteral("custom");
+}
+
+static QString presetResourceBase(const QString &preset)
+{
+	if (preset == "dark2026")
+	{
+		return QStringLiteral(":/qss/Dark2026");
+	}
+	if (preset == "darkeum")
+	{
+		return QStringLiteral(":/qss/Darkeum");
+	}
+	if (preset == "integrid")
+	{
+		return QStringLiteral(":/qss/Integrid");
+	}
+	if (preset == "combinear")
+	{
+		return QStringLiteral(":/qss/Combinear");
+	}
+	if (preset == "adaptic")
+	{
+		return QStringLiteral(":/qss/Adaptic");
+	}
+	return QString();
+}
 //----------------------------------------------------
 GuiConfDialog_t::GuiConfDialog_t(QWidget *parent)
 	: QDialog(parent)
 {
 	int useNativeFileDialogVal;
-	int useNativeMenuBarVal, pauseOnMenuAccessVal;
+	int useNativeMenuBarVal, pauseOnMenuAccessVal, toolWindowTaskbarVal;
 	int useCustomQssVal, useCustomQPalVal, contextMenuEnable;
 	QVBoxLayout *mainLayout, *vbox1, *vbox2;
 	QHBoxLayout *hbox, *hbox1;
@@ -60,7 +100,7 @@ GuiConfDialog_t::GuiConfDialog_t(QWidget *parent)
 	QLabel      *lbl;
 	QStringList  styleKeys;
 	QString      selStyle;
-	QGroupBox   *frame, *qssFrame;
+	QGroupBox   *frame;
 	QFrame      *hline;
 	std::string  qssFile, qpalFile;
 	QSettings    settings;
@@ -69,6 +109,17 @@ GuiConfDialog_t::GuiConfDialog_t(QWidget *parent)
 	//printf("Style: %s \n", style()->objectName().toLocal8Bit().constData() );
 
 	selStyle = style()->objectName();
+	const QString preset = stylePreset();
+	QString configuredStyle;
+	g_config->getOption("SDL.GuiStyle", &configuredStyle);
+	if (!configuredStyle.isEmpty())
+	{
+		selStyle = configuredStyle;
+	}
+	else if (selStyle.isEmpty())
+	{
+		selStyle = QStringLiteral("fusion");
+	}
 
 	// sync with config
 	g_config->getOption("SDL.UseNativeFileDialog", &useNativeFileDialogVal);
@@ -76,6 +127,7 @@ GuiConfDialog_t::GuiConfDialog_t(QWidget *parent)
 	g_config->getOption("SDL.UseCustomQss", &useCustomQssVal);
 	g_config->getOption("SDL.UseCustomQPal", &useCustomQPalVal);
 	g_config->getOption("SDL.PauseOnMainMenuAccess", &pauseOnMenuAccessVal);
+	g_config->getOption("SDL.ToolWindowTaskbarEntry", &toolWindowTaskbarVal);
 	g_config->getOption("SDL.ContextMenuEnable", &contextMenuEnable);
 
 	setWindowTitle(tr("GUI Config"));
@@ -89,11 +141,12 @@ GuiConfDialog_t::GuiConfDialog_t(QWidget *parent)
 	//-----------------------------------------------------------------------
 	// File
 	fileMenu = menuBar->addMenu(tr("&File"));
+	fileMenu->setToolTipsVisible(true);
 
 	// File -> Test Style
-	act = new QAction(tr("&Test"), this);
+	act = new QAction(tr("&Style Preview..."), this);
 	//act->setShortcut(QKeySequence::Close);
-	act->setStatusTip(tr("Test"));
+	act->setToolTip(tr("Preview widgets using the current interface style."));
 	connect(act, SIGNAL(triggered()), this, SLOT(openTestWindow(void)) );
 	
 	fileMenu->addAction(act);
@@ -101,18 +154,19 @@ GuiConfDialog_t::GuiConfDialog_t(QWidget *parent)
 	// File -> Close
 	act = new QAction(tr("&Close"), this);
 	act->setShortcut(QKeySequence::Close);
-	act->setStatusTip(tr("Close Window"));
+	act->setToolTip(tr("Close GUI Configuration."));
 	connect(act, SIGNAL(triggered()), this, SLOT(closeWindow(void)) );
 	
 	fileMenu->addAction(act);
 
 	// Color
 	colorMenu = menuBar->addMenu(tr("&Color"));
+	colorMenu->setToolTipsVisible(true);
 
 	// Color -> View QPalette
-	act = new QAction(tr("&View QPalette"), this);
+	act = new QAction(tr("&Edit Interface Colors..."), this);
 	//act->setShortcut(QKeySequence::Close);
-	act->setStatusTip(tr("&View QPalette"));
+	act->setToolTip(tr("Edit interface colors; these do not change the NES game palette."));
 	connect(act, SIGNAL(triggered()), this, SLOT(openQPalette(void)) );
 	
 	colorMenu->addAction(act);
@@ -127,23 +181,42 @@ GuiConfDialog_t::GuiConfDialog_t(QWidget *parent)
 
 	useNativeFileDialog = new QCheckBox(tr("Use Native OS File Dialog"));
 	useNativeMenuBar    = new QCheckBox(tr("Use Native OS Menu Bar"));
-	pauseOnMenuAccess   = new QCheckBox(tr("Pause On Main Menu Access"));
-	ctxMenuEnable       = new QCheckBox(tr("Context Menu Enable"));
+	pauseOnMenuAccess   = new QCheckBox(tr("Pause On Menu Access"));
+	toolWindowTaskbar   = new QCheckBox(tr("Separate Taskbar Entry for Tool Windows"));
+	toolWindowTaskbar->setToolTip(tr("Applies to tool windows opened after the change."));
+	ctxMenuEnable       = new QCheckBox(tr("Enable Right-Click Context Menu"));
 	showSplashScreen    = new QCheckBox(tr("Show Splash Screen at Startup"));
+	useNativeFileDialog->setToolTip(tr("Use the operating system's file picker instead of Qt's dialogs."));
+	useNativeMenuBar->setToolTip(tr("Use the desktop's native menu bar when supported by the platform."));
+	pauseOnMenuAccess->setToolTip(tr("Pause emulation while a main-window menu, gamepad menu, state-slot context menu, or ROM file browser is open."));
+	ctxMenuEnable->setToolTip(tr("Show the game-view context menu when you right-click the game."));
+	showSplashScreen->setToolTip(tr("Show the startup splash screen the next time FCEUX launches."));
 
 	useNativeFileDialog->setChecked(useNativeFileDialogVal);
 	useNativeMenuBar->setChecked(useNativeMenuBarVal);
 	pauseOnMenuAccess->setChecked(pauseOnMenuAccessVal);
+	toolWindowTaskbar->setChecked(toolWindowTaskbarVal);
 	ctxMenuEnable->setChecked(contextMenuEnable);
 	showSplashScreen->setChecked( settings.value("mainWindow/showSplashScreen", false).toBool() );
 
-	connect(useNativeFileDialog, SIGNAL(stateChanged(int)), this, SLOT(useNativeFileDialogChanged(int)));
-	connect(useNativeMenuBar   , SIGNAL(stateChanged(int)), this, SLOT(useNativeMenuBarChanged(int)));
-	connect(pauseOnMenuAccess  , SIGNAL(stateChanged(int)), this, SLOT(pauseOnMenuAccessChanged(int)));
-	connect(ctxMenuEnable      , SIGNAL(stateChanged(int)), this, SLOT(contextMenuEnableChanged(int)));
-	connect(showSplashScreen   , SIGNAL(stateChanged(int)), this, SLOT(showSplashScreenChanged(int)));
+	connect(useNativeFileDialog, SIGNAL(toggled(bool)), this, SLOT(useNativeFileDialogChanged(bool)));
+	connect(useNativeMenuBar   , SIGNAL(toggled(bool)), this, SLOT(useNativeMenuBarChanged(bool)));
+	connect(pauseOnMenuAccess  , SIGNAL(toggled(bool)), this, SLOT(pauseOnMenuAccessChanged(bool)));
+	connect(toolWindowTaskbar  , SIGNAL(toggled(bool)), this, SLOT(toolWindowTaskbarChanged(bool)));
+	connect(ctxMenuEnable      , SIGNAL(toggled(bool)), this, SLOT(contextMenuEnableChanged(bool)));
+	connect(showSplashScreen   , SIGNAL(toggled(bool)), this, SLOT(showSplashScreenChanged(bool)));
+
+#if defined(Q_OS_LINUX)
+	waylandPlatformOverride = new QCheckBox(tr("Use X11 (xcb) on Wayland (restart required)"));
+	waylandPlatformOverride->setToolTip(tr("Restart the application for changes to take effect. "
+		"An externally set QT_QPA_PLATFORM takes precedence over this option."));
+	waylandPlatformOverride->setChecked(settings.value("Application/WaylandPlatformOverride", false).toBool());
+	connect(waylandPlatformOverride, SIGNAL(toggled(bool)), this, SLOT(waylandPlatformOverrideChanged(bool)));
+#endif
 
 	styleComboBox = new QComboBox();
+	styleComboBox->setEnabled(presetResourceBase(preset).isEmpty());
+	styleComboBox->setToolTip(tr("Built-in color presets use Fusion. Default and Custom use the selected base style."));
 
 	styleKeys = QStyleFactory::keys();
 
@@ -165,6 +238,25 @@ GuiConfDialog_t::GuiConfDialog_t(QWidget *parent)
 	hbox  = new QHBoxLayout();
 
 	frame->setLayout( vbox1 );
+
+	presetComboBox = new QComboBox();
+	presetComboBox->setObjectName(QStringLiteral("stylePresetComboBox"));
+	presetComboBox->addItem(tr("Default"), QStringLiteral("default"));
+	presetComboBox->addItem(tr("Dark 2026"), QStringLiteral("dark2026"));
+	presetComboBox->addItem(tr("Darkeum"), QStringLiteral("darkeum"));
+	presetComboBox->addItem(tr("Integrid"), QStringLiteral("integrid"));
+	presetComboBox->addItem(tr("Combinear"), QStringLiteral("combinear"));
+	presetComboBox->addItem(tr("Adaptic"), QStringLiteral("adaptic"));
+	presetComboBox->addItem(tr("Custom"), QStringLiteral("custom"));
+	presetComboBox->setCurrentIndex(presetComboBox->findData(preset));
+	presetComboBox->setToolTip(tr("Select a built-in interface theme or Custom to configure the base style, palette, and stylesheet."));
+	presetComboBox->setWhatsThis(tr("Presets change the colors and styles used by FCEUX's Qt interface. They do not affect the palette used to render NES games. Choose Custom to configure a Qt base style, a QPalette file, or a Qt stylesheet."));
+	QHBoxLayout *presetLayout = new QHBoxLayout();
+	presetLayout->addWidget(new QLabel(tr("Preset:")), 1);
+	presetLayout->addWidget(presetComboBox, 10);
+	vbox1->addLayout(presetLayout);
+	connect(presetComboBox, SIGNAL(currentIndexChanged(int)), this, SLOT(presetChanged(int)));
+
 	vbox1->addLayout( hbox );
 
 	lbl  = new QLabel( tr("Base:") );
@@ -172,23 +264,28 @@ GuiConfDialog_t::GuiConfDialog_t(QWidget *parent)
 	hbox->addWidget( lbl, 1 );
 	hbox->addWidget( styleComboBox, 10 );
 
-	qssFrame = new QGroupBox( tr("QSS") );
-	qssFrame->setLayout( vbox2 );
-	vbox1->addWidget( qssFrame );
+	customStyleGroup = new QGroupBox( tr("Custom Palette and Stylesheet") );
+	customStyleGroup->setLayout( vbox2 );
+	customStyleGroup->setEnabled(preset == "custom");
+	vbox1->addWidget( customStyleGroup );
 
-	useCustomPalette = new QCheckBox( tr("Use Custom QPalette") );
+	useCustomPalette = new QCheckBox(tr("Use Custom Interface Colors (QPalette)"));
 	useCustomPalette->setChecked(useCustomQPalVal);
-	connect(useCustomPalette, SIGNAL(stateChanged(int)), this, SLOT(useCustomQPaletteChanged(int)));
+	useCustomPalette->setToolTip(tr("Use colors loaded from the selected .qpal file for the application interface, not for NES games."));
+	useCustomPalette->setWhatsThis(tr("QPalette is Qt's set of interface colors, such as window backgrounds and text. It is separate from the NES color palette selected in Palette Config."));
+	connect(useCustomPalette, SIGNAL(toggled(bool)), this, SLOT(useCustomQPaletteChanged(bool)));
 
 	vbox2->addWidget( useCustomPalette );
 
 	hbox   = new QHBoxLayout();
 	button = new QPushButton(tr("Open"));
+	button->setToolTip(tr("Load a .qpal file containing Qt interface colors."));
 	button->setIcon(style()->standardIcon(QStyle::SP_FileDialogStart));
 	connect(button, SIGNAL(clicked(void)), this, SLOT(openQPal(void)));
 	hbox->addWidget(button);
 
 	button = new QPushButton(tr("Clear"));
+	button->setToolTip(tr("Stop using the selected custom interface palette file."));
 	button->setIcon(style()->standardIcon(QStyle::SP_LineEditClearButton));
 	connect(button, SIGNAL(clicked(void)), this, SLOT(clearQPal(void)));
 	hbox->addWidget(button);
@@ -209,17 +306,21 @@ GuiConfDialog_t::GuiConfDialog_t(QWidget *parent)
 
 	useCustomStyle = new QCheckBox( tr("Use Custom Stylesheet") );
 	useCustomStyle->setChecked(useCustomQssVal);
-	connect(useCustomStyle, SIGNAL(stateChanged(int)), this, SLOT(useCustomStyleChanged(int)));
+	useCustomStyle->setToolTip(tr("Apply the selected Qt stylesheet (.qss) to the application interface."));
+	useCustomStyle->setWhatsThis(tr("Qt stylesheets use a CSS-like syntax to change widget appearance. A stylesheet can override colors and layout details from the selected theme; an invalid stylesheet may make controls difficult to read."));
+	connect(useCustomStyle, SIGNAL(toggled(bool)), this, SLOT(useCustomStyleChanged(bool)));
 
 	vbox2->addWidget( useCustomStyle );
 
 	hbox   = new QHBoxLayout();
 	button = new QPushButton(tr("Open"));
+	button->setToolTip(tr("Load a Qt stylesheet (.qss) for the application interface."));
 	button->setIcon(style()->standardIcon(QStyle::SP_FileDialogStart));
 	connect(button, SIGNAL(clicked(void)), this, SLOT(openQss(void)));
 	hbox->addWidget(button);
 
 	button = new QPushButton(tr("Clear"));
+	button->setToolTip(tr("Stop using the selected custom stylesheet."));
 	button->setIcon(style()->standardIcon(QStyle::SP_LineEditClearButton));
 	connect(button, SIGNAL(clicked(void)), this, SLOT(clearQss(void)));
 	hbox->addWidget(button);
@@ -242,8 +343,12 @@ GuiConfDialog_t::GuiConfDialog_t(QWidget *parent)
 	vbox1->addWidget(useNativeFileDialog, 1);
 	vbox1->addWidget(useNativeMenuBar, 1);
 	vbox1->addWidget(pauseOnMenuAccess, 1);
+	vbox1->addWidget(toolWindowTaskbar, 1);
 	vbox1->addWidget(ctxMenuEnable, 1);
 	vbox1->addWidget(showSplashScreen, 1);
+#if defined(Q_OS_LINUX)
+	vbox1->addWidget(waylandPlatformOverride, 1);
+#endif
 	vbox1->addStretch(10);
 
 	closeButton = new QPushButton( tr("Close") );
@@ -253,6 +358,7 @@ GuiConfDialog_t::GuiConfDialog_t(QWidget *parent)
 
 	hbox = new QHBoxLayout();
 	hbox->addStretch(3);
+	addWhatsThisButton(hbox, this);
 	hbox->addWidget( closeButton, 3 );
 	hbox->addStretch(3);
 	mainLayout->addLayout( hbox );
@@ -281,65 +387,79 @@ void GuiConfDialog_t::closeWindow(void)
 	deleteLater();
 }
 //----------------------------------------------------
-void GuiConfDialog_t::useNativeFileDialogChanged(int state)
+void GuiConfDialog_t::useNativeFileDialogChanged(bool state)
 {
-	int value = (state == Qt::Unchecked) ? 0 : 1;
+	int value = (!state) ? 0 : 1;
 
 	g_config->setOption("SDL.UseNativeFileDialog", value);
 }
 //----------------------------------------------------
-void GuiConfDialog_t::useNativeMenuBarChanged(int state)
+void GuiConfDialog_t::useNativeMenuBarChanged(bool state)
 {
-	int value = (state == Qt::Unchecked) ? 0 : 1;
+	int value = (!state) ? 0 : 1;
 
 	g_config->setOption("SDL.UseNativeMenuBar", value);
 
 	consoleWindow->menuBar()->setNativeMenuBar(value);
 }
 //----------------------------------------------------
-void GuiConfDialog_t::pauseOnMenuAccessChanged(int state)
+void GuiConfDialog_t::pauseOnMenuAccessChanged(bool state)
 {
-	int value = (state == Qt::Unchecked) ? 0 : 1;
+	int value = (!state) ? 0 : 1;
 
 	g_config->setOption("SDL.PauseOnMainMenuAccess", value);
 
 	consoleWindow->setMenuAccessPauseEnable( value );
 }
 //----------------------------------------------------
-void GuiConfDialog_t::contextMenuEnableChanged(int state)
+void GuiConfDialog_t::toolWindowTaskbarChanged(bool state)
 {
-	int value = (state == Qt::Unchecked) ? 0 : 1;
+	g_config->setOption("SDL.ToolWindowTaskbarEntry", state ? 1 : 0);
+}
+//----------------------------------------------------
+void GuiConfDialog_t::contextMenuEnableChanged(bool state)
+{
+	int value = (!state) ? 0 : 1;
 
 	g_config->setOption("SDL.ContextMenuEnable", value);
 
 	consoleWindow->setContextMenuEnable( value );
 }
 //----------------------------------------------------
-void GuiConfDialog_t::showSplashScreenChanged(int state)
+void GuiConfDialog_t::showSplashScreenChanged(bool state)
 {
 	QSettings settings;
-	bool value = (state == Qt::Unchecked) ? 0 : 1;
+	bool value = state;
 
 	settings.setValue("mainWindow/showSplashScreen", value );
 	settings.sync();
 }
+#if defined(Q_OS_LINUX)
 //----------------------------------------------------
-void GuiConfDialog_t::useCustomStyleChanged(int state)
+void GuiConfDialog_t::waylandPlatformOverrideChanged(bool state)
 {
-	int value = (state == Qt::Unchecked) ? 0 : 1;
+	QSettings settings;
+	settings.setValue("Application/WaylandPlatformOverride", state);
+	settings.sync();
+}
+#endif
+//----------------------------------------------------
+void GuiConfDialog_t::useCustomStyleChanged(bool state)
+{
+	int value = (!state) ? 0 : 1;
+
+	QApplication::setStyle( new fceuStyle() );
 
 	g_config->setOption("SDL.UseCustomQss", value);
-
-	QApplication::setStyle( new fceuStyle() );
 }
 //----------------------------------------------------
-void GuiConfDialog_t::useCustomQPaletteChanged(int state)
+void GuiConfDialog_t::useCustomQPaletteChanged(bool state)
 {
-	int value = (state == Qt::Unchecked) ? 0 : 1;
-
-	g_config->setOption("SDL.UseCustomQPal", value);
+	int value = (!state) ? 0 : 1;
 
 	QApplication::setStyle( new fceuStyle() );
+
+	g_config->setOption("SDL.UseCustomQPal", value);
 }
 //----------------------------------------------------
 void GuiConfDialog_t::styleChanged(int index)
@@ -349,9 +469,29 @@ void GuiConfDialog_t::styleChanged(int index)
 	s = styleComboBox->currentText();
 
 	g_config->setOption("SDL.GuiStyle", s.toLocal8Bit().constData() );
-	g_config->save();
 
 	QApplication::setStyle( new fceuStyle() );
+}
+//----------------------------------------------------
+void GuiConfDialog_t::presetChanged(int index)
+{
+	const QString preset = presetComboBox->itemData(index).toString();
+	// End the palette editor's live preview before replacing the theme.
+	if (editDialog != nullptr)
+	{
+		editDialog->closeWindow();
+		editDialog = nullptr;
+	}
+	QSettings settings;
+	settings.setValue("Application/StylePreset", preset);
+	settings.sync();
+	if (settings.status() != QSettings::NoError)
+	{
+		qWarning("Could not save style preset to '%s'.", qPrintable(settings.fileName()));
+	}
+	styleComboBox->setEnabled(presetResourceBase(preset).isEmpty());
+	customStyleGroup->setEnabled(preset == "custom");
+	QApplication::setStyle(new fceuStyle());
 }
 //----------------------------------------------------
 void GuiConfDialog_t::clearQss(void)
@@ -614,6 +754,29 @@ fceuStyle::~fceuStyle(void)
 	}
 }
 
+void fceuStyle::drawPrimitive(PrimitiveElement element, const QStyleOption *option,
+	QPainter *painter, const QWidget *widget) const
+{
+	QProxyStyle::drawPrimitive(element, option, painter, widget);
+
+	if ((element != PE_IndicatorCheckBox && element != PE_IndicatorItemViewItemCheck)
+		|| !(option->state & (State_On | State_NoChange))
+		|| option->palette.color(QPalette::Window).lightness()
+			>= option->palette.color(QPalette::WindowText).lightness())
+	{
+		return;
+	}
+
+	// Preserve the native checkmark while making its outline visible on dark surfaces.
+	const qreal width = option->fontMetrics.height() * 0.08;
+	const qreal inset = width / 2;
+	painter->save();
+	painter->setPen(QPen(option->palette.color(QPalette::Light), width));
+	painter->setBrush(Qt::NoBrush);
+	painter->drawRect(QRectF(option->rect).adjusted(inset, inset, -inset, -inset));
+	painter->restore();
+}
+
 QStyle *fceuStyle::styleBase(QStyle *style) const
 {
 	static QStyle *base = nullptr;
@@ -627,6 +790,10 @@ QStyle *fceuStyle::styleBase(QStyle *style) const
 	if ( g_config != nullptr )
 	{
 		g_config->getOption("SDL.GuiStyle", &styleName );
+	}
+	if (styleName.isEmpty() || !presetResourceBase(stylePreset()).isEmpty())
+	{
+		styleName = QStringLiteral("fusion");
 	}
 
 	{
@@ -680,6 +847,18 @@ void fceuStyle::polish(QPalette &palette)
 
 	palette = standardPalette();
 
+	const QString preset = stylePreset();
+	const QString resourceBase = presetResourceBase(preset);
+	if (!resourceBase.isEmpty())
+	{
+		readQPaletteFromFile(qPrintable(resourceBase + ".qpal"), &palette);
+		return;
+	}
+	if (preset == "default")
+	{
+		return;
+	}
+
 	if ( !useCustom )
 	{
 		return;
@@ -693,30 +872,6 @@ void fceuStyle::polish(QPalette &palette)
 		readQPaletteFromFile( qPalFilePath.c_str(), &palette );
 	}
 
-  // modify palette to dark
-  //palette.setColor(QPalette::Window, QColor(53, 53, 53));
-  //palette.setColor(QPalette::WindowText, Qt::white);
-  //palette.setColor(QPalette::Disabled, QPalette::WindowText,
-  //                 QColor(127, 127, 127));
-  //palette.setColor(QPalette::Base, QColor(42, 42, 42));
-  //palette.setColor(QPalette::AlternateBase, QColor(66, 66, 66));
-  //palette.setColor(QPalette::ToolTipBase, Qt::white);
-  //palette.setColor(QPalette::ToolTipText, QColor(53, 53, 53));
-  //palette.setColor(QPalette::Text, Qt::white);
-  //palette.setColor(QPalette::Disabled, QPalette::Text, QColor(127, 127, 127));
-  //palette.setColor(QPalette::Dark, QColor(35, 35, 35));
-  //palette.setColor(QPalette::Shadow, QColor(20, 20, 20));
-  //palette.setColor(QPalette::Button, QColor(53, 53, 53));
-  //palette.setColor(QPalette::ButtonText, Qt::white);
-  //palette.setColor(QPalette::Disabled, QPalette::ButtonText,
-  //                 QColor(127, 127, 127));
-  //palette.setColor(QPalette::BrightText, Qt::red);
-  //palette.setColor(QPalette::Link, QColor(42, 130, 218));
-  //palette.setColor(QPalette::Highlight, QColor(42, 130, 218));
-  //palette.setColor(QPalette::Disabled, QPalette::Highlight, QColor(80, 80, 80));
-  //palette.setColor(QPalette::HighlightedText, Qt::white);
-  //palette.setColor(QPalette::Disabled, QPalette::HighlightedText,
-  //                 QColor(127, 127, 127));
 }
 
 void fceuStyle::polish(QApplication *app) 
@@ -736,6 +891,17 @@ void fceuStyle::polish(QApplication *app)
 
 	g_config->getOption("SDL.UseCustomQss", &useCustom);
 	g_config->getOption("SDL.QtStyleSheet", &s);
+	const QString preset = stylePreset();
+	const QString resourceBase = presetResourceBase(preset);
+	if (!resourceBase.isEmpty())
+	{
+		useCustom = 1;
+		s = (resourceBase + ".qss").toStdString();
+	}
+	else if (preset == "default")
+	{
+		useCustom = 0;
+	}
 
 	if ( useCustom && (s.size() > 0) )
 	{
@@ -749,8 +915,13 @@ void fceuStyle::polish(QApplication *app)
 			app->setStyleSheet(qsStylesheet);
 			file.close();
 		}
+		else
+		{
+			qWarning("Could not load stylesheet '%s': %s", s.c_str(), qPrintable(file.errorString()));
+			app->setStyleSheet(QString());
+		}
 
-		if ( rccFilePath.size() == 0 )
+		if ( preset == "custom" && rccFilePath.size() == 0 )
 		{
 			std::string dir, rccBase, tmpFile;
 
@@ -915,8 +1086,7 @@ static int writeQPaletteToFile( const char *path, QPalette *pal )
 //----------------------------------------------------
 static int readQPaletteFromFile( const char *path, QPalette *pal )
 {
-	FILE *fp;
-	char line[512];
+	QFile file(QString::fromUtf8(path));
 	char gTxt[128], rTxt[256];
 	char colorTxt[128];
 	const char *rTxtMatch;
@@ -925,15 +1095,20 @@ static int readQPaletteFromFile( const char *path, QPalette *pal )
 	QPalette::ColorGroup g;
 	QPalette::ColorRole  r;
 
-	fp = fopen( path, "r");
-
-	if ( fp == nullptr )
+	if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
 	{
-		printf("Error: Failed to Open File for writing: '%s'\n", path );
+		qWarning("Could not load palette '%s': %s", path, qPrintable(file.errorString()));
 		return -1;
 	}
-	while ( fgets( line, sizeof(line), fp ) != 0 )
+	while (!file.atEnd())
 	{
+		QByteArray data = file.readLine(512);
+		if (data.isEmpty() && file.error() != QFileDevice::NoError)
+		{
+			qWarning("Could not read palette '%s': %s", path, qPrintable(file.errorString()));
+			return -1;
+		}
+		const char *line = data.constData();
 		//printf("%s", line );
 
 		i=0;
@@ -1020,15 +1195,17 @@ static int readQPaletteFromFile( const char *path, QPalette *pal )
 			}
 			colorTxt[j] = 0;
 
+			#if QT_VERSION >= QT_VERSION_CHECK( 6, 4, 0 )
+			color = QColor::fromString( colorTxt );
+			#else
 			color.setNamedColor( colorTxt );
+			#endif
 		}
 
 		//printf("Setting Color %s::%s = %s \n", gTxt, rTxt, colorTxt );
 		pal->setColor( g, r, color );
 	}
 
-
-	fclose(fp);
 
 	return 0;
 }
@@ -1063,11 +1240,12 @@ GuiPaletteEditDialog_t::GuiPaletteEditDialog_t(QWidget *parent)
 	//-----------------------------------------------------------------------
 	// File
 	fileMenu = menuBar->addMenu(tr("&File"));
+	fileMenu->setToolTipsVisible(true);
 
 	// File -> Save As
 	act = new QAction(tr("Save &As"), this);
 	act->setShortcut(QKeySequence::SaveAs);
-	act->setStatusTip(tr("Save As"));
+	act->setToolTip(tr("Save the current interface palette to a file."));
 	connect(act, SIGNAL(triggered()), this, SLOT(paletteSaveAs(void)) );
 	
 	fileMenu->addAction(act);
@@ -1075,7 +1253,7 @@ GuiPaletteEditDialog_t::GuiPaletteEditDialog_t(QWidget *parent)
 	// File -> Close
 	act = new QAction(tr("&Close"), this);
 	act->setShortcut(QKeySequence::Close);
-	act->setStatusTip(tr("Close Window"));
+	act->setToolTip(tr("Close the palette editor."));
 	connect(act, SIGNAL(triggered()), this, SLOT(closeWindow(void)) );
 	
 	fileMenu->addAction(act);
@@ -1222,7 +1400,7 @@ void GuiPaletteEditDialog_t::paletteSaveAs(void)
 	dialog.setViewMode(QFileDialog::List);
 	dialog.setFilter(QDir::AllEntries | QDir::AllDirs | QDir::Hidden);
 	dialog.setLabelText(QFileDialog::Accept, tr("Save"));
-	dialog.setDefaultSuffix( tr(".qpal") );
+	dialog.setDefaultSuffix( QStringLiteral(".qpal") );
 
 	g_config->getOption("SDL.QPaletteFile", &last);
 
@@ -1285,12 +1463,10 @@ GuiPaletteColorSelect::GuiPaletteColorSelect( QPalette::ColorGroup group, QPalet
 	editBox = new QPushButton( tr("Edit") );
 
 	lbl = new QLabel();
-	cb  = new QCheckBox();
 
 	lbl->setAlignment( Qt::AlignCenter );
 
 	hbox->addWidget(editBox, 1);
-	hbox->addWidget( cb,  1);
 	hbox->addWidget(lbl, 10);
 
 	this->group = group;
@@ -1550,11 +1726,12 @@ guiStyleTestDialog::guiStyleTestDialog(QWidget *parent)
 	//-----------------------------------------------------------------------
 	// File
 	fileMenu = menuBar->addMenu(tr("&File"));
+	fileMenu->setToolTipsVisible(true);
 
 	// File -> Close
 	act = new QAction(tr("&Close"), this);
 	act->setShortcut(QKeySequence::Close);
-	act->setStatusTip(tr("Close Window"));
+	act->setToolTip(tr("Close the style preview."));
 	connect(act, SIGNAL(triggered()), this, SLOT(closeWindow(void)) );
 	
 	fileMenu->addAction(act);
@@ -1727,16 +1904,16 @@ guiStyleTestDialog::guiStyleTestDialog(QWidget *parent)
 
 	vbox1->addWidget( gbox );
 	comboBox = new QComboBox();
-	comboBox->addItem( tr("AAA"), 0 );
-	comboBox->addItem( tr("BBB"), 1 );
-	comboBox->addItem( tr("CCC"), 2 );
+	comboBox->addItem( QStringLiteral("AAA"), 0 );
+	comboBox->addItem( QStringLiteral("BBB"), 1 );
+	comboBox->addItem( QStringLiteral("CCC"), 2 );
 	comboBox->setEnabled(true);
 	hbox2->addWidget( comboBox );
 
 	comboBox = new QComboBox();
-	comboBox->addItem( tr("AAA"), 0 );
-	comboBox->addItem( tr("BBB"), 1 );
-	comboBox->addItem( tr("CCC"), 2 );
+	comboBox->addItem( QStringLiteral("AAA"), 0 );
+	comboBox->addItem( QStringLiteral("BBB"), 1 );
+	comboBox->addItem( QStringLiteral("CCC"), 2 );
 	comboBox->setEnabled(false);
 	hbox2->addWidget( comboBox );
 

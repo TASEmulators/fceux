@@ -23,7 +23,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <string>
-#include <unzip.h>
 
 #ifdef _S9XLUA_H
 #include <lua.h>
@@ -58,6 +57,9 @@ extern "C"
 #include <QDesktopServices>
 #include "Qt/sdl.h"
 #include "Qt/AboutWindow.h"
+#ifdef FCEUX_HAS_RETRO_ACHIEVEMENTS
+#include "Qt/RetroAchievements/RetroAchievements.h"
+#endif
 #include "Qt/fceux_git_info.h"
 #include "../../version.h"
 #include "../../fceu.h"
@@ -170,7 +172,7 @@ AboutWindow::AboutWindow(QWidget *parent)
 	mainLayout->addLayout( hbox1 );
 
 	hbox1 = new QHBoxLayout();
-	lbl = new QLabel( tr("© 2020 FceuX Development Team") );
+	lbl = new QLabel( tr("© 2026 FceuX Development Team") );
 
 	hbox1->addWidget( lbl );
 	hbox1->setAlignment( Qt::AlignCenter );
@@ -246,6 +248,11 @@ AboutWindow::AboutWindow(QWidget *parent)
 
 #ifdef _USE_X264
 	snprintf( stmp, sizeof(stmp), "	Compiled with x264 version %s\n", X264_POINTVER );
+	credits->insertPlainText( stmp );
+#endif
+
+#ifdef FCEUX_HAS_RETRO_ACHIEVEMENTS
+	snprintf( stmp, sizeof(stmp), "	Compiled with rcheevos version %s\n", RetroAchievements::libraryVersion() );
 	credits->insertPlainText( stmp );
 #endif
 

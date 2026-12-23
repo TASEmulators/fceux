@@ -51,30 +51,33 @@ extern char FileBase[];
 extern TASEDITOR_LUA taseditor_lua;
 #endif
 
-#ifdef __SDL__
-
 #ifdef __QT_DRIVER__
 #include "drivers/Qt/sdl.h"
 #include "drivers/Qt/main.h"
 #include "drivers/Qt/input.h"
 #include "drivers/Qt/fceuWrapper.h"
+#include "drivers/Qt/LuaUi.h"
 #include "drivers/Qt/TasEditor/selection.h"
 #include "drivers/Qt/TasEditor/laglog.h"
 #include "drivers/Qt/TasEditor/markers.h"
 #include "drivers/Qt/TasEditor/snapshot.h"
 #include "drivers/Qt/TasEditor/taseditor_lua.h"
 extern TASEDITOR_LUA *taseditor_lua;
-#else
-int LoadGame(const char *path, bool silent = false);
-int reloadLastGame(void);
-void fceuWrapperRequestAppExit(void);
-#endif
 
+// Brackets a call that blocks on the GUI thread; defined with the ui library below.
+struct LuaUiGuiCall
+{
+	int lockDepth = 0;
+};
+static void luaUiGuiCallBegin(LuaUiGuiCall &c);
+static void luaUiGuiCallEnd(LuaUiGuiCall &c);
+static void luaUiCheckAbort(lua_State *Ls);
 #endif
 
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cerrno>
 #include <cctype>
 #include <cassert>
 #include <cstdlib>
@@ -86,6 +89,11 @@ void fceuWrapperRequestAppExit(void);
 #include <string>
 #include <algorithm>
 #include <bitset>
+#include <atomic>
+#include <chrono>
+#include <mutex>
+#include <set>
+#include <limits.h>
 
 #include "x6502abbrev.h"
 
@@ -178,24 +186,49 @@ extern int32 fps_scale;
 struct LuaSaveState {
 	std::string filename;
 	EMUFILE_MEMORY *data;
-	bool anonymous, persisted;
+	bool temporary;
 	LuaSaveState()
 		: data(0)
-		, anonymous(false)
-		, persisted(false)
+		, temporary(false)
 	{}
 	~LuaSaveState() {
+		if (temporary)
+			removeTempFile(filename);
 		if(data) delete data;
 	}
-	void persist() {
-		persisted = true;
+	bool persist() {
+		const size_t size = data->size();
+		if (filename.empty())
+		{
+			auto file = FCEU_TempFile::create("snlua");
+			if (!file)
+				return false;
+
+			const bool written = file->overwrite(data->buf(), size);
+			const bool closed = file->close();
+			if (!written || !closed)
+			{
+				removeTempFile(file->path());
+				return false;
+			}
+
+			filename = file->path();
+			temporary = true;
+			return true;
+		}
+
 		FILE* outf = fopen(filename.c_str(),"wb");
-		fwrite(data->buf(),1,data->size(),outf);
-		fclose(outf);
+		if (!outf)
+			return false;
+		const bool written = fwrite(data->buf(), 1, size, outf) == size;
+		return fclose(outf) == 0 && written;
+	}
+	static void removeTempFile(const std::string& path) {
+		if (remove(path.c_str()) != 0 && errno != ENOENT)
+			FCEU_printf("Warning: Could not remove temporary savestate '%s'.\n", path.c_str());
 	}
 	void ensureLoad() {
 		if(data) return;
-		persisted = true;
 		FILE* inf = fopen(filename.c_str(),"rb");
 		fseek(inf,0,SEEK_END);
 		long int len = ftell(inf);
@@ -219,7 +252,6 @@ extern INT_PTR CALLBACK DlgLuaScriptDialog(HWND hDlg, UINT msg, WPARAM wParam, L
 void TaseditorDisableManualFunctionIfNeeded();
 
 #else
-int LuaKillMessageBox(void);
 #ifdef __linux__
 
 #ifndef __THROWNL
@@ -291,13 +323,20 @@ static enum { GUI_USED_SINCE_LAST_DISPLAY, GUI_USED_SINCE_LAST_FRAME, GUI_CLEAR 
 static uint8 *gui_data = NULL;
 static int gui_saw_current_palette = FALSE;
 
-// Protects Lua calls from going nuts.
-// We set this to a big number like 1000 and decrement it
-// over time. The script gets knifed once this reaches zero.
-static int numTries;
+// Keeps the GUI responsive while a script runs a long time without returning
+// to the emulator. Every luaYieldCheckInterval instructions the hook checks
+// whether the script has run for luaYieldSlice, and if so lets the GUI run.
+static constexpr int luaYieldCheckInterval = 10000;
+static constexpr auto luaYieldSlice = std::chrono::milliseconds(16);
+static std::chrono::steady_clock::time_point luaSliceStart;
+static void (*luaYieldHandler)(void) = nullptr;
+static std::atomic<bool> luaYieldingToGui(false); // the GUI is running inside the hook
 
 // number of registered memory functions (1 per hooked byte)
 static unsigned int numMemHooks;
+
+// > 0 while a memory hook callback runs (mid-instruction on the emulator thread).
+static int luaMemHookDepth = 0;
 
 // Look in fceu.h for macros named like JOY_UP to determine the order.
 static const char *button_mappings[] = {
@@ -441,7 +480,8 @@ static int emu_setrenderplanes(lua_State *L) {
 //   turbo renders only a few frames in order to speed up emulation,
 //   maximum renders no frames
 //   TODO: better enforcement, done in the same way as basicbot...
-static int emu_speedmode(lua_State *L) {
+static int emu_speedmode(lua_State *L)
+{
 	const char *mode = luaL_checkstring(L,1);
 
 	if (strcasecmp(mode, "normal")==0) {
@@ -452,20 +492,24 @@ static int emu_speedmode(lua_State *L) {
 		speedmode = SPEED_TURBO;
 	} else if (strcasecmp(mode, "maximum")==0) {
 		speedmode = SPEED_MAXIMUM;
-	} else
+	} else {
 		luaL_error(L, "Invalid mode %s to emu.speedmode",mode);
+	}
 
 	//printf("new speed mode:  %d\n", speedmode);
-		if (speedmode == SPEED_NORMAL)
-		{
-			FCEUD_SetEmulationSpeed(EMUSPEED_NORMAL);
-			FCEUD_TurboOff();
-		}
-		else if (speedmode == SPEED_TURBO)				//adelikat: Making turbo actually use turbo.
-			FCEUD_TurboOn();							//Turbo and max speed are two different results. Turbo employs frame skipping and sound bypassing if mute turbo option is enabled.
-												//This makes it faster but with frame skipping. Therefore, maximum is still a useful feature, in case the user is recording an avi or making screenshots (or something else that needs all frames)
-		else
-			FCEUD_SetEmulationSpeed(EMUSPEED_FASTEST);  //TODO: Make nothrottle turn off throttle, or remove the option
+	if (speedmode == SPEED_NORMAL)
+	{
+		FCEUD_SetEmulationSpeed(EMUSPEED_NORMAL);
+		FCEUD_TurboOff();
+	}
+	else if (speedmode == SPEED_TURBO)				//adelikat: Making turbo actually use turbo.
+	{
+		FCEUD_TurboOn();	//Turbo and max speed are two different results. Turbo employs frame skipping and sound bypassing if mute turbo option is enabled.
+	}						//This makes it faster but with frame skipping. Therefore, maximum is still a useful feature, in case the user is recording an avi or making screenshots (or something else that needs all frames)
+	else
+	{
+		FCEUD_SetEmulationSpeed(EMUSPEED_FASTEST);  //TODO: Make nothrottle turn off throttle, or remove the option
+	}
 	return 0;
 }
 
@@ -511,6 +555,17 @@ static int emu_softreset(lua_State *L) {
 //  when we break out.
 static int emu_frameadvance(lua_State *L) {
 	// We're going to sleep for a frame-advance. Take notes.
+
+	// Callbacks run on the main state through lua_pcall and cannot yield; only
+	// the script's own coroutine can.
+	if (lua_pushthread(L))
+	{
+		lua_pop(L, 1);
+		return luaL_error(L, "emu.frameadvance() cannot be called from a callback "
+			"(ui signal, ui.registerupdate, gui.register, emu.registerbefore/after or a memory hook). "
+			"Record what happened in a variable and act on it from the main script loop.");
+	}
+	lua_pop(L, 1);
 
 	if (frameAdvanceWaiting)
 		return luaL_error(L, "can't call emu.frameadvance() from here");
@@ -1399,7 +1454,7 @@ void LuaSaveData::ClearRecords()
 void CallRegisteredLuaSaveFunctions(int savestateNumber, LuaSaveData& saveData)
 {
 	//lua_State* L = FCEU_GetLuaState();
-	if(L)
+	if(L && !luaYieldingToGui)
 	{
 		lua_settop(L, 0);
 		lua_getfield(L, LUA_REGISTRYINDEX, luaCallIDStrings[LUACALL_BEFORESAVE]);
@@ -1432,7 +1487,7 @@ void CallRegisteredLuaSaveFunctions(int savestateNumber, LuaSaveData& saveData)
 void CallRegisteredLuaLoadFunctions(int savestateNumber, const LuaSaveData& saveData)
 {
 	//lua_State* L = FCEU_GetLuaState();
-	if(L)
+	if(L && !luaYieldingToGui)
 	{
 		lua_settop(L, 0);
 		lua_getfield(L, LUA_REGISTRYINDEX, luaCallIDStrings[LUACALL_AFTERLOAD]);
@@ -1756,21 +1811,25 @@ defcase:default: APPENDPRINT "%s:%p",luaL_typename(L,i),lua_topointer(L,i) END b
 					{
 						bool keyIsString = (lua_type(L, keyIndex) == LUA_TSTRING);
 						bool invalidLuaIdentifier = (!keyIsString || !isalphaorunderscore(*lua_tostring(L, keyIndex)));
-						if(invalidLuaIdentifier)
-							if(keyIsString)
+						if(invalidLuaIdentifier) {
+							if(keyIsString) {
 								APPENDPRINT "['" END
-							else
+							} else {
 								APPENDPRINT "[" END
+							}
+						}
 
 						toCStringConverter(L, keyIndex, ptr, remaining); // key
 
-						if(invalidLuaIdentifier)
-							if(keyIsString)
+						if(invalidLuaIdentifier) {
+							if(keyIsString) {
 								APPENDPRINT "']=" END
-							else
+							} else {
 								APPENDPRINT "]=" END
-						else
+							}
+						} else {
 							APPENDPRINT "=" END
+						}
 					}
 
 					bool valueIsString = (lua_type(L, valueIndex) == LUA_TSTRING);
@@ -2267,7 +2326,7 @@ static void CallRegisteredLuaMemHook_LuaMatch(unsigned int address, int size, un
 		if(/*info.*/ numMemHooks)
 		{
 //			lua_State* L = info.L;
-			if( (L != nullptr) && (luaCallbackErrorCounter == 0) )
+			if( (L != nullptr) && (luaCallbackErrorCounter == 0) && !luaYieldingToGui )
 			{
 #ifdef USE_INFO_STACK
 				infoStack.insert(infoStack.begin(), &info);
@@ -2286,7 +2345,9 @@ static void CallRegisteredLuaMemHook_LuaMatch(unsigned int address, int size, un
 						lua_pushinteger(L, address);
 						lua_pushinteger(L, size);
 						lua_pushinteger(L, value);
+						luaMemHookDepth++;
 						int errorcode = lua_pcall(L, 3, 0, 0);
+						luaMemHookDepth--;
 						luaRunning /*info.running*/ = wasRunning;
 						//RefreshScriptSpeedStatus();
 						if (errorcode)
@@ -2330,7 +2391,7 @@ void CallRegisteredLuaFunctions(LuaCallID calltype)
 	assert((unsigned int)calltype < (unsigned int)LUACALL_COUNT);
 	const char* idstring = luaCallIDStrings[calltype];
 
-	if (!L)
+	if (!L || luaYieldingToGui)
 		return;
 
 	lua_settop(L, 0);
@@ -2775,6 +2836,25 @@ static int input_get(lua_State *L) {
 	lua_pushinteger(L, click);
 	lua_setfield(L, -2, "click");
 
+#ifdef __QT_DRIVER__
+	uint32 mouseButtons = GetMouseButtonMask();
+	if (mouseButtons & 0x01)
+	{
+		lua_pushboolean(L, true);
+		lua_setfield(L, -2, "leftclick");
+	}
+	if (mouseButtons & 0x02)
+	{
+		lua_pushboolean(L, true);
+		lua_setfield(L, -2, "rightclick");
+	}
+	if (mouseButtons & 0x04)
+	{
+		lua_pushboolean(L, true);
+		lua_setfield(L, -2, "middleclick");
+	}
+#endif
+
 	return 1;
 }
 
@@ -3000,8 +3080,6 @@ static const char *savestateobj2filename(lua_State *L, int offset) {
 static int savestate_gc(lua_State *L) {
 
 	LuaSaveState *ss = (LuaSaveState *)lua_touserdata(L, 1);
-	if(ss->persisted && ss->anonymous)
-		remove(ss->filename.c_str());
 	ss->~LuaSaveState();
 
 	//// The object we're collecting is on top of the stack
@@ -3068,27 +3146,11 @@ static int savestate_create_aliased(lua_State *L, bool newnumbering) {
 			ss->ensureLoad();
 
 	}
-	else {
-		//char tempbuf[100] = "snluaXXXXXX";
-		//filename = mktemp(tempbuf);
-		//doesnt work -^
-
-		if(hasArg)
-		{
-			ss->filename = path;
-
-			EMUFILE_FILE inf(path,"rb");
-			if(!inf.fail())
-				ss->data = (EMUFILE_MEMORY*)inf.memwrap();
-		}
-		else
-		{
-			char* tmp = tempnam(NULL, "snlua");
-			ss->filename = tmp;
-			free(tmp);
-			ss->anonymous = true;
-		}
-
+	else if (hasArg) {
+		ss->filename = path;
+		EMUFILE_FILE inf(path,"rb");
+		if(!inf.fail())
+			ss->data = (EMUFILE_MEMORY*)inf.memwrap();
 	}
 
 
@@ -3161,9 +3223,6 @@ static int savestate_save(lua_State *L) {
 
 //	printf("saving %s\n", filename);
 
-	// Save states are very expensive. They take time.
-	numTries--;
-
 	FCEUSS_SaveMS(ss->data,Z_NO_COMPRESSION);
 	ss->data->fseek(0,SEEK_SET);
 	return 0;
@@ -3172,7 +3231,15 @@ static int savestate_save(lua_State *L) {
 static int savestate_persist(lua_State *L) {
 
 	LuaSaveState *ss = (LuaSaveState *)lua_touserdata(L, 1);
-	ss->persist();
+	if (!ss || !ss->data)
+		return luaL_error(L, "savestate.persist requires an object with saved data");
+
+	if (!ss->persist())
+	{
+		if (ss->filename.empty())
+			return luaL_error(L, "Could not persist savestate to a temporary file");
+		return luaL_error(L, "Could not write savestate to '%s'", ss->filename.c_str());
+	}
 	return 0;
 }
 
@@ -3189,8 +3256,6 @@ static int savestate_load(lua_State *L) {
 		luaL_error(L, "Invalid savestate.load object");
 		return 0;
 	}
-
-	numTries--;
 
 	/*if (!ss->data) {
 		luaL_error(L, "Invalid savestate.load data");
@@ -4777,12 +4842,12 @@ static int gui_gdoverlay(lua_State *L) {
 	for(int i = 128; i < 256; i++)
 		opacMap[i] = 0; // what should we do for them, actually?
 
-	int colorsTotal = 0;
+	FCEU_MAYBE_UNUSED int colorsTotal = 0;
 	if (!trueColor) {
 		colorsTotal = *ptr++ << 8;
 		colorsTotal |= *ptr++;
 	}
-	int transparent = *ptr++ << 24;
+	FCEU_MAYBE_UNUSED int transparent = *ptr++ << 24;
 	transparent |= *ptr++ << 16;
 	transparent |= *ptr++ << 8;
 	transparent |= *ptr++;
@@ -5668,6 +5733,23 @@ static int doPopup(lua_State *L, const char* deftype, const char* deficon) {
 
 	lua_pushstring(L, answer);
 	return 1;
+#elif defined(__QT_DRIVER__)
+	{
+		static const char * const typeNames[] = {"ok", "yesno", "yesnocancel", "okcancel", "abortretryignore"};
+		static const char * const iconNames[] = {"message", "question", "warning", "error"};
+		char answer[16];
+		{
+			std::string a;
+			LuaUiGuiCall call;
+			luaUiGuiCallBegin(call);
+			a = LuaUi::messageBox(str, typeNames[itype], iconNames[iicon]);
+			luaUiGuiCallEnd(call);
+			snprintf(answer, sizeof(answer), "%s", a.c_str());
+		}
+		luaUiCheckAbort(L);
+		lua_pushstring(L, answer);
+		return 1;
+	}
 #else
 
 	const char *t;
@@ -5857,6 +5939,23 @@ static int doOpenFilePopup(lua_State *L, bool saveFile) {
 		lua_pushstring(L, filename);
 		lua_rawseti(L, -2, 1);
 	}
+#elif defined(__QT_DRIVER__)
+	char filename[PATH_MAX];
+	{
+		std::string path;
+		LuaUiGuiCall call;
+		luaUiGuiCallBegin(call);
+		path = LuaUi::fileDialog(saveFile, "");
+		luaUiGuiCallEnd(call);
+		snprintf(filename, sizeof(filename), "%s", path.c_str());
+	}
+	luaUiCheckAbort(L);
+	lua_newtable(L);
+	if (filename[0] != 0)
+	{
+		lua_pushstring(L, filename);
+		lua_rawseti(L, -2, 1);
+	}
 #else
 	// TODO: more sophisticated interface
 	char filename[PATH_MAX];
@@ -6014,7 +6113,7 @@ static int bit_tohex(lua_State *L)
   UBits b = barg(L, 1);
   SBits n = lua_isnone(L, 2) ? 8 : (SBits)barg(L, 2);
   const char *hexdigits = "0123456789abcdef";
-  char buf[8];
+  char buf[8] = {0};
   int i;
   if (n < 0) { n = -n; hexdigits = "0123456789ABCDEF"; }
   if (n > 8) n = 8;
@@ -6095,55 +6194,6 @@ static int bitbit(lua_State *L)
 	BRET(rv);
 }
 
-// The function called periodically to ensure Lua doesn't run amok.
-FCEU_MAYBE_UNUSED
-static void FCEU_LuaHookFunction(lua_State *L, lua_Debug *dbg) {
-
-	if (numTries-- == 0) {
-
-		int kill = 0;
-
-#ifdef __WIN_DRIVER__
-		// Uh oh
-				//StopSound(); //mbg merge 7/23/08
-		int ret = MessageBox(hAppWnd, "The Lua script running has been running a long time. It may have gone crazy. Kill it?\n\n(No = don't check anymore either)", "Lua Script Gone Nuts?", MB_YESNO);
-
-		if (ret == IDYES) {
-			kill = 1;
-		}
-
-#else
-		if ( LuaKillMessageBox() )
-		{
-			kill = 1;
-		}
-		//fprintf(stderr, "The Lua script running has been running a long time.\nIt may have gone crazy. Kill it? (I won't ask again if you say No)\n");
-		//char buffer[64];
-		//while (TRUE) {
-		//	fprintf(stderr, "(y/n): ");
-		//	fgets(buffer, sizeof(buffer), stdin);
-		//	if (buffer[0] == 'y' || buffer[0] == 'Y') {
-		//		kill = 1;
-		//		break;
-		//	}
-
-		//	if (buffer[0] == 'n' || buffer[0] == 'N')
-		//		break;
-		//}
-#endif
-
-		if (kill) {
-			luaL_error(L, "Killed by user request.");
-			FCEU_LuaOnStop();
-		}
-
-		// else, kill the debug hook.
-		lua_sethook(L, NULL, 0, 0);
-	}
-
-
-}
-
 static void emu_exec_count_hook(lua_State *L, lua_Debug *dbg) {
 	luaL_error(L, "exec_count timeout");
 }
@@ -6151,9 +6201,13 @@ static void emu_exec_count_hook(lua_State *L, lua_Debug *dbg) {
 static int emu_exec_count(lua_State *L) {
 	int count = (int)luaL_checkinteger(L,1);
 	lua_pushvalue(L, 2);
+	// Restore the GUI yield/debugger hook afterwards instead of clearing it.
+	lua_Hook oldHook = lua_gethook(L);
+	const int oldMask = lua_gethookmask(L);
+	const int oldCount = lua_gethookcount(L);
 	lua_sethook(L, emu_exec_count_hook, LUA_MASKCOUNT, count);
 	int ret = lua_pcall(L, 0, 0, 0);
-	lua_sethook(L, NULL, 0, 0);
+	lua_sethook(L, oldHook, oldMask, oldCount);
 	lua_settop(L,0);
 	lua_pushinteger(L, ret);
 	return 1;
@@ -6490,6 +6544,1744 @@ void CallExitFunction()
 		HandleCallbackError(L, true);
 }
 
+//---------------------------------------------------------------------------
+// Lua source debugger support
+//---------------------------------------------------------------------------
+enum { LUADBG_STEP_NONE = 0, LUADBG_STEP_INTO, LUADBG_STEP_OVER, LUADBG_STEP_OUT };
+
+static LuaDbgCallbacks luaDbgCallbacks = { nullptr };
+static std::atomic<bool> luaDbgAttached(false);
+static std::atomic<bool> luaDbgPaused(false);
+static std::atomic<bool> luaDbgResumeReq(false);
+static std::atomic<bool> luaDbgAbortReq(false);
+static std::atomic<bool> luaDbgPauseReq(false);
+static std::atomic<bool> luaDbgBreakOnStart(false);
+static std::atomic<int>  luaDbgStepMode(LUADBG_STEP_NONE);
+static std::atomic<unsigned int> luaDbgSerial(0);
+static bool luaDbgKillIssued = false;
+
+static lua_State *luaDbgStepState = nullptr;
+static int luaDbgStepDepth = 0;
+static lua_State *luaDbgPausedState = nullptr;
+static std::vector<int> luaDbgRefs;
+
+static std::mutex luaDbgMutex;
+static std::set< std::pair<std::string,int> > luaDbgBreakpoints;
+static std::pair<std::string,int> luaDbgRunToLoc;
+static bool luaDbgRunToValid = false;
+static std::map<std::string,std::string> luaDbgPathCache;
+
+static const int LUADBG_MAX_CHILDREN = 2000;
+
+std::string FCEU_LuaDbgNormalizePath(const std::string &path)
+{
+#ifdef WIN32
+	char buf[_MAX_PATH];
+
+	if (_fullpath(buf, path.c_str(), sizeof(buf)))
+	{
+		std::string res(buf);
+		std::replace(res.begin(), res.end(), '\\', '/');
+		return res;
+	}
+#else
+	char buf[PATH_MAX];
+
+	if (realpath(path.c_str(), buf))
+	{
+		return std::string(buf);
+	}
+#endif
+	return path;
+}
+
+// Converts a chunk name ("@/path/script.lua") to a normalized path. Empty if not a file chunk.
+static std::string luaDbgChunkToPath(const char *source)
+{
+	if (source == nullptr || source[0] != '@')
+	{
+		return std::string();
+	}
+	std::lock_guard<std::mutex> lock(luaDbgMutex);
+
+	auto it = luaDbgPathCache.find(source);
+
+	if (it == luaDbgPathCache.end())
+	{
+		it = luaDbgPathCache.insert(std::make_pair(std::string(source), FCEU_LuaDbgNormalizePath(source + 1))).first;
+	}
+	return it->second;
+}
+
+static int luaDbgStackDepth(lua_State *Ls)
+{
+	lua_Debug ar;
+	int depth = 0;
+
+	while (lua_getstack(Ls, depth, &ar))
+	{
+		depth++;
+	}
+	return depth;
+}
+
+static void luaDbgReleaseRefs(void)
+{
+	if (L != nullptr)
+	{
+		for (int ref : luaDbgRefs)
+		{
+			luaL_unref(L, LUA_REGISTRYINDEX, ref);
+		}
+	}
+	luaDbgRefs.clear();
+}
+
+static void luaHook(lua_State *Ls, lua_Debug *ar);
+
+// Ends the running script. The hook is switched to fire on every instruction,
+// so the error is raised again right after any pcall in the script catches it.
+// The script is torn down at the next frame boundary, also when this happens
+// in a callback rather than the main coroutine.
+static void luaAbortScript(lua_State *Ls, const char *msg)
+{
+	luaDbgKillIssued = true;
+	luaCallbackErrorCounter++;
+	lua_sethook(Ls, luaHook, LUA_MASKCOUNT, 1);
+	luaL_error(Ls, "%s", msg);
+}
+
+static bool luaDbgRefValid(int ref)
+{
+	return std::find(luaDbgRefs.begin(), luaDbgRefs.end(), ref) != luaDbgRefs.end();
+}
+
+static void luaDbgPauseHere(lua_State *Ls)
+{
+	luaDbgPausedState = Ls;
+	luaDbgStepMode = LUADBG_STEP_NONE;
+	luaDbgPauseReq = false;
+	{
+		std::lock_guard<std::mutex> lock(luaDbgMutex);
+		luaDbgRunToValid = false;
+	}
+	luaDbgResumeReq = false;
+	luaDbgPaused = true;
+	luaDbgSerial++;
+
+	if (luaDbgCallbacks.waitForResume)
+	{
+		luaDbgCallbacks.waitForResume();
+	}
+
+	luaDbgReleaseRefs();
+	luaDbgPausedState = nullptr;
+	luaDbgPaused = false;
+
+	if (luaDbgAbortReq)
+	{
+		luaAbortScript(Ls, "script stopped by debugger");
+	}
+}
+
+static void luaDbgHook(lua_State *Ls, lua_Debug *ar)
+{
+	if (!luaDbgAttached)
+	{
+		return;
+	}
+
+	if (luaDbgAbortReq)
+	{
+		luaAbortScript(Ls, "script stopped by debugger");
+		return;
+	}
+
+	bool brk = luaDbgPauseReq;
+	const int mode = luaDbgStepMode;
+
+	if (!brk)
+	{
+		if (mode == LUADBG_STEP_INTO)
+		{
+			brk = true;
+		}
+		else if ((mode == LUADBG_STEP_OVER || mode == LUADBG_STEP_OUT) && (Ls == luaDbgStepState))
+		{
+			const int depth = luaDbgStackDepth(Ls);
+
+			brk = (mode == LUADBG_STEP_OVER) ? (depth <= luaDbgStepDepth) : (depth < luaDbgStepDepth);
+		}
+	}
+
+	if (!brk)
+	{
+		bool haveBp;
+		{
+			std::lock_guard<std::mutex> lock(luaDbgMutex);
+			haveBp = !luaDbgBreakpoints.empty() || luaDbgRunToValid;
+		}
+		if (haveBp && lua_getinfo(Ls, "Sl", ar))
+		{
+			const std::string path = luaDbgChunkToPath(ar->source);
+
+			if (!path.empty())
+			{
+				std::lock_guard<std::mutex> lock(luaDbgMutex);
+				const std::pair<std::string,int> loc(path, ar->currentline);
+
+				brk = luaDbgBreakpoints.count(loc) || (luaDbgRunToValid && (luaDbgRunToLoc == loc));
+			}
+		}
+	}
+
+	if (brk)
+	{
+		luaDbgPauseHere(Ls);
+	}
+}
+
+static void luaYieldToGui(lua_State *Ls)
+{
+	luaYieldingToGui = true;
+	luaYieldHandler();
+	luaYieldingToGui = false;
+	luaSliceStart = std::chrono::steady_clock::now();
+
+	if (luaDbgAbortReq)
+	{
+		luaAbortScript(Ls, "script stopped");
+	}
+}
+
+static void luaHook(lua_State *Ls, lua_Debug *ar)
+{
+	if (luaDbgPaused || luaYieldingToGui)
+	{
+		return;
+	}
+
+	if (luaDbgKillIssued)
+	{
+		// Keep failing so a pcall in the script cannot swallow the stop.
+		luaL_error(Ls, "script stopped");
+	}
+
+	if (ar->event == LUA_HOOKCOUNT)
+	{
+		if (std::chrono::steady_clock::now() - luaSliceStart >= luaYieldSlice)
+		{
+			luaYieldToGui(Ls);
+		}
+	}
+	else if (ar->event == LUA_HOOKLINE)
+	{
+		luaDbgHook(Ls, ar);
+	}
+}
+
+// Installs the GUI yield hook (when the driver provides a yield handler), plus
+// the debugger's line hook while it is attached, on the main state and the
+// script's thread. Lua allows one hook per state.
+static void luaSetHooks(void)
+{
+	if (L == nullptr)
+	{
+		return;
+	}
+	int mask = luaDbgAttached ? LUA_MASKLINE : 0;
+
+	if (luaYieldHandler != nullptr)
+	{
+		mask |= LUA_MASKCOUNT;
+	}
+	lua_Hook hook = mask ? luaHook : nullptr;
+
+	lua_sethook(L, hook, mask, luaYieldCheckInterval);
+
+	lua_getfield(L, LUA_REGISTRYINDEX, frameAdvanceThread);
+	lua_State *thread = lua_tothread(L, -1);
+
+	if (thread != nullptr)
+	{
+		lua_sethook(thread, hook, mask, luaYieldCheckInterval);
+	}
+	lua_pop(L, 1);
+}
+
+void FCEU_LuaSetYieldHandler(void (*handler)(void))
+{
+	luaYieldHandler = handler;
+	luaSetHooks();
+}
+
+void FCEU_LuaDbgAttach(const LuaDbgCallbacks *cb)
+{
+	if (cb == nullptr)
+	{
+		return;
+	}
+	luaDbgCallbacks = *cb;
+	luaDbgAbortReq = false;
+	luaDbgAttached = true;
+	luaSetHooks();
+}
+
+void FCEU_LuaDbgDetach(void)
+{
+	luaDbgAttached = false;
+	luaDbgResumeReq = true;
+	luaSetHooks();
+
+	std::lock_guard<std::mutex> lock(luaDbgMutex);
+	luaDbgBreakpoints.clear();
+	luaDbgRunToValid = false;
+	luaDbgPauseReq = false;
+	luaDbgStepMode = LUADBG_STEP_NONE;
+}
+
+bool FCEU_LuaDbgIsAttached(void)
+{
+	return luaDbgAttached;
+}
+
+std::string FCEU_LuaDbgGetScriptName(void)
+{
+	return luaScriptName ? FCEU_LuaDbgNormalizePath(luaScriptName) : std::string();
+}
+
+void FCEU_LuaDbgSetBreakpoint(const std::string &file, int line, bool enable)
+{
+	std::lock_guard<std::mutex> lock(luaDbgMutex);
+	const std::pair<std::string,int> loc(FCEU_LuaDbgNormalizePath(file), line);
+
+	if (enable)
+	{
+		luaDbgBreakpoints.insert(loc);
+	}
+	else
+	{
+		luaDbgBreakpoints.erase(loc);
+	}
+}
+
+void FCEU_LuaDbgClearBreakpoints(void)
+{
+	std::lock_guard<std::mutex> lock(luaDbgMutex);
+	luaDbgBreakpoints.clear();
+}
+
+void FCEU_LuaDbgSetBreakOnStart(bool enable)
+{
+	luaDbgBreakOnStart = enable;
+}
+
+bool FCEU_LuaDbgIsPaused(void)
+{
+	return luaDbgPaused;
+}
+
+unsigned int FCEU_LuaDbgPauseSerial(void)
+{
+	return luaDbgSerial;
+}
+
+bool FCEU_LuaDbgResumeRequested(void)
+{
+	return luaDbgResumeReq;
+}
+
+void FCEU_LuaDbgRequestPause(void)
+{
+	if (luaDbgAttached)
+	{
+		luaDbgPauseReq = true;
+	}
+}
+
+static void luaDbgResume(int mode)
+{
+	if (!luaDbgPaused || luaDbgResumeReq)
+	{
+		return;
+	}
+	if (mode == LUADBG_STEP_OVER || mode == LUADBG_STEP_OUT)
+	{
+		luaDbgStepState = luaDbgPausedState;
+		luaDbgStepDepth = luaDbgStackDepth(luaDbgPausedState);
+	}
+	luaDbgStepMode = mode;
+	luaDbgResumeReq = true;
+}
+
+void FCEU_LuaDbgContinue(void)
+{
+	luaDbgResume(LUADBG_STEP_NONE);
+}
+
+void FCEU_LuaDbgStepInto(void)
+{
+	luaDbgResume(LUADBG_STEP_INTO);
+}
+
+void FCEU_LuaDbgStepOver(void)
+{
+	luaDbgResume(LUADBG_STEP_OVER);
+}
+
+void FCEU_LuaDbgStepOut(void)
+{
+	luaDbgResume(LUADBG_STEP_OUT);
+}
+
+void FCEU_LuaDbgRunToLine(const std::string &file, int line)
+{
+	if (!luaDbgPaused || luaDbgResumeReq)
+	{
+		return;
+	}
+	{
+		std::lock_guard<std::mutex> lock(luaDbgMutex);
+		luaDbgRunToLoc = std::make_pair(FCEU_LuaDbgNormalizePath(file), line);
+		luaDbgRunToValid = true;
+	}
+	luaDbgResume(LUADBG_STEP_NONE);
+}
+
+// Called when the paused script must be torn down.
+static void luaDbgRequestAbort(void)
+{
+	luaDbgAbortReq = true;
+	luaDbgResumeReq = true;
+}
+
+static std::string luaDbgFormatValue(lua_State *Ls, int idx, std::string &typeName)
+{
+	char buf[64];
+	const int type = lua_type(Ls, idx);
+
+	typeName = lua_typename(Ls, type);
+
+	switch (type)
+	{
+		case LUA_TNIL:
+			return "nil";
+		case LUA_TBOOLEAN:
+			return lua_toboolean(Ls, idx) ? "true" : "false";
+		case LUA_TNUMBER:
+			snprintf(buf, sizeof(buf), "%.14g", (double)lua_tonumber(Ls, idx));
+			return buf;
+		case LUA_TSTRING:
+		{
+			size_t len = 0;
+			const char *s = lua_tolstring(Ls, idx, &len);
+			std::string res = "\"";
+
+			for (size_t i = 0; i < len && i < 256; i++)
+			{
+				const unsigned char c = (unsigned char)s[i];
+
+				if (c == '\n') res += "\\n";
+				else if (c == '\r') res += "\\r";
+				else if (c == '\t') res += "\\t";
+				else if (c == '"' || c == '\\') { res += '\\'; res += (char)c; }
+				else if (c < 0x20) { snprintf(buf, sizeof(buf), "\\%03d", c); res += buf; }
+				else res += (char)c;
+			}
+			if (len > 256) res += "...";
+			res += "\"";
+			return res;
+		}
+		default:
+			snprintf(buf, sizeof(buf), "%s: %p", typeName.c_str(), lua_topointer(Ls, idx));
+			return buf;
+	}
+}
+
+// Fills 'var' from the value at stack index 'idx' (absolute or negative).
+static void luaDbgMakeVar(lua_State *Ls, int idx, LuaDbgVar &var)
+{
+	idx = (idx < 0) ? lua_gettop(Ls) + idx + 1 : idx;
+
+	var.value = luaDbgFormatValue(Ls, idx, var.type);
+	var.ref = 0;
+
+	if (lua_istable(Ls, idx))
+	{
+		lua_pushvalue(Ls, idx);
+		var.ref = luaL_ref(Ls, LUA_REGISTRYINDEX);
+		luaDbgRefs.push_back(var.ref);
+	}
+}
+
+static int luaDbgNewRef(lua_State *Ls, int idx)
+{
+	idx = (idx < 0) ? lua_gettop(Ls) + idx + 1 : idx;
+	lua_pushvalue(Ls, idx);
+	const int ref = luaL_ref(Ls, LUA_REGISTRYINDEX);
+	luaDbgRefs.push_back(ref);
+	return ref;
+}
+
+bool FCEU_LuaDbgGetStack(std::vector<LuaDbgFrame> &frames)
+{
+	frames.clear();
+
+	if (!luaDbgPaused || luaDbgPausedState == nullptr)
+	{
+		return false;
+	}
+	lua_State *Ls = luaDbgPausedState;
+	lua_Debug ar;
+
+	for (int level = 0; lua_getstack(Ls, level, &ar); level++)
+	{
+		if (!lua_getinfo(Ls, "nSl", &ar))
+		{
+			break;
+		}
+		LuaDbgFrame f;
+
+		f.level = level;
+		f.what = ar.what ? ar.what : "";
+		f.source = luaDbgChunkToPath(ar.source);
+		f.shortSource = ar.short_src;
+		f.currentLine = ar.currentline;
+		f.lineDefined = ar.linedefined;
+
+		if (ar.name)
+		{
+			f.name = ar.name;
+		}
+		else if (f.what == "main")
+		{
+			f.name = "<main chunk>";
+		}
+		else if (f.what == "C")
+		{
+			f.name = "<C function>";
+		}
+		else
+		{
+			f.name = "<anonymous>";
+		}
+		frames.push_back(f);
+	}
+	return true;
+}
+
+bool FCEU_LuaDbgGetChildren(int ref, std::vector<LuaDbgVar> &vars)
+{
+	vars.clear();
+
+	if (!luaDbgPaused || luaDbgPausedState == nullptr || !luaDbgRefValid(ref))
+	{
+		return false;
+	}
+	lua_State *Ls = luaDbgPausedState;
+	const int base = lua_gettop(Ls);
+
+	if (!lua_checkstack(Ls, 16))
+	{
+		return false;
+	}
+	lua_rawgeti(Ls, LUA_REGISTRYINDEX, ref);
+
+	if (!lua_istable(Ls, -1))
+	{
+		lua_settop(Ls, base);
+		return false;
+	}
+	const int tbl = lua_gettop(Ls);
+
+	lua_pushnil(Ls);
+
+	while (lua_next(Ls, tbl) != 0)
+	{
+		LuaDbgVar var;
+		std::string keyType;
+
+		if (lua_type(Ls, -2) == LUA_TSTRING)
+		{
+			var.name = lua_tostring(Ls, -2);
+		}
+		else
+		{
+			var.name = "[" + luaDbgFormatValue(Ls, -2, keyType) + "]";
+		}
+		luaDbgMakeVar(Ls, -1, var);
+		var.keyRef = luaDbgNewRef(Ls, -2);
+		var.parentRef = ref;
+		var.scope = LUADBG_SCOPE_FIELD;
+		vars.push_back(var);
+
+		lua_pop(Ls, 1);
+
+		if ((int)vars.size() >= LUADBG_MAX_CHILDREN)
+		{
+			lua_pop(Ls, 1);
+			break;
+		}
+	}
+	lua_settop(Ls, base);
+	return true;
+}
+
+bool FCEU_LuaDbgGetScope(int level, int scope, std::vector<LuaDbgVar> &vars)
+{
+	vars.clear();
+
+	if (!luaDbgPaused || luaDbgPausedState == nullptr)
+	{
+		return false;
+	}
+	lua_State *Ls = luaDbgPausedState;
+	const int base = lua_gettop(Ls);
+
+	if (!lua_checkstack(Ls, 16))
+	{
+		return false;
+	}
+
+	if (scope == LUADBG_SCOPE_GLOBAL)
+	{
+		lua_pushvalue(Ls, LUA_GLOBALSINDEX);
+		const int ref = luaDbgNewRef(Ls, -1);
+		lua_settop(Ls, base);
+		return FCEU_LuaDbgGetChildren(ref, vars);
+	}
+
+	lua_Debug ar;
+
+	if (!lua_getstack(Ls, level, &ar))
+	{
+		return false;
+	}
+
+	if (scope == LUADBG_SCOPE_LOCAL)
+	{
+		const char *name;
+
+		for (int i = 1; (name = lua_getlocal(Ls, &ar, i)) != nullptr; i++)
+		{
+			if (name[0] != '(')
+			{
+				LuaDbgVar var;
+
+				var.name = name;
+				var.scope = LUADBG_SCOPE_LOCAL;
+				var.level = level;
+				var.index = i;
+				luaDbgMakeVar(Ls, -1, var);
+				vars.push_back(var);
+			}
+			lua_pop(Ls, 1);
+		}
+	}
+	else if (scope == LUADBG_SCOPE_UPVALUE)
+	{
+		if (lua_getinfo(Ls, "f", &ar))
+		{
+			const int fidx = lua_gettop(Ls);
+			const char *name;
+
+			for (int i = 1; (name = lua_getupvalue(Ls, fidx, i)) != nullptr; i++)
+			{
+				LuaDbgVar var;
+
+				var.name = name;
+				var.scope = LUADBG_SCOPE_UPVALUE;
+				var.level = level;
+				var.index = i;
+				luaDbgMakeVar(Ls, -1, var);
+				vars.push_back(var);
+				lua_pop(Ls, 1);
+			}
+		}
+	}
+	lua_settop(Ls, base);
+	return true;
+}
+
+bool FCEU_LuaDbgEvaluate(int level, const std::string &expr, LuaDbgVar &result)
+{
+	result = LuaDbgVar();
+	result.name = expr;
+	result.scope = LUADBG_SCOPE_WATCH;
+	result.level = level;
+
+	if (!luaDbgPaused || luaDbgPausedState == nullptr)
+	{
+		return false;
+	}
+	lua_State *Ls = luaDbgPausedState;
+	const int base = lua_gettop(Ls);
+
+	if (!lua_checkstack(Ls, 16))
+	{
+		return false;
+	}
+
+	// Environment exposing the frame's upvalues and locals, falling back to globals.
+	lua_newtable(Ls);
+	const int env = lua_gettop(Ls);
+	lua_Debug ar;
+
+	if (lua_getstack(Ls, level, &ar))
+	{
+		if (lua_getinfo(Ls, "f", &ar))
+		{
+			const int fidx = lua_gettop(Ls);
+			const char *name;
+
+			for (int i = 1; (name = lua_getupvalue(Ls, fidx, i)) != nullptr; i++)
+			{
+				lua_setfield(Ls, env, name);
+			}
+			lua_pop(Ls, 1);
+		}
+		const char *name;
+
+		for (int i = 1; (name = lua_getlocal(Ls, &ar, i)) != nullptr; i++)
+		{
+			if (name[0] != '(')
+			{
+				lua_setfield(Ls, env, name);
+			}
+			else
+			{
+				lua_pop(Ls, 1);
+			}
+		}
+	}
+	lua_newtable(Ls);
+	lua_pushvalue(Ls, LUA_GLOBALSINDEX);
+	lua_setfield(Ls, -2, "__index");
+	lua_setmetatable(Ls, env);
+
+	const std::string code = "return " + expr;
+	bool ok = false;
+
+	if (luaL_loadstring(Ls, code.c_str()) == 0)
+	{
+		lua_pushvalue(Ls, env);
+		lua_setfenv(Ls, -2);
+
+		if (lua_pcall(Ls, 0, 1, 0) == 0)
+		{
+			luaDbgMakeVar(Ls, -1, result);
+			ok = true;
+		}
+	}
+	if (!ok)
+	{
+		const char *msg = lua_tostring(Ls, -1);
+		result.type = "error";
+		result.value = msg ? msg : "error";
+	}
+	lua_settop(Ls, base);
+	return ok;
+}
+
+bool FCEU_LuaDbgSetValue(const LuaDbgVar &var, const std::string &expr, std::string &errMsg)
+{
+	errMsg.clear();
+
+	if (!luaDbgPaused || luaDbgPausedState == nullptr)
+	{
+		errMsg = "Script is not paused";
+		return false;
+	}
+	lua_State *Ls = luaDbgPausedState;
+	const int base = lua_gettop(Ls);
+
+	if (!lua_checkstack(Ls, 16))
+	{
+		errMsg = "Lua stack overflow";
+		return false;
+	}
+
+	// Evaluate the expression in an empty environment so only literals are accepted.
+	const std::string code = "return " + expr;
+
+	if (luaL_loadstring(Ls, code.c_str()) != 0)
+	{
+		errMsg = lua_tostring(Ls, -1);
+		lua_settop(Ls, base);
+		return false;
+	}
+	lua_newtable(Ls);
+	lua_setfenv(Ls, -2);
+
+	if (lua_pcall(Ls, 0, 1, 0) != 0)
+	{
+		errMsg = lua_tostring(Ls, -1);
+		lua_settop(Ls, base);
+		return false;
+	}
+	const int valIdx = lua_gettop(Ls);
+	bool ok = false;
+
+	if (var.scope == LUADBG_SCOPE_LOCAL)
+	{
+		lua_Debug ar;
+
+		if (lua_getstack(Ls, var.level, &ar))
+		{
+			lua_pushvalue(Ls, valIdx);
+			ok = (lua_setlocal(Ls, &ar, var.index) != nullptr);
+		}
+	}
+	else if (var.scope == LUADBG_SCOPE_UPVALUE)
+	{
+		lua_Debug ar;
+
+		if (lua_getstack(Ls, var.level, &ar) && lua_getinfo(Ls, "f", &ar))
+		{
+			const int fidx = lua_gettop(Ls);
+
+			lua_pushvalue(Ls, valIdx);
+			ok = (lua_setupvalue(Ls, fidx, var.index) != nullptr);
+		}
+	}
+	else if (var.scope == LUADBG_SCOPE_FIELD)
+	{
+		if (luaDbgRefValid(var.parentRef) && luaDbgRefValid(var.keyRef))
+		{
+			lua_rawgeti(Ls, LUA_REGISTRYINDEX, var.parentRef);
+
+			if (lua_istable(Ls, -1))
+			{
+				lua_rawgeti(Ls, LUA_REGISTRYINDEX, var.keyRef);
+				lua_pushvalue(Ls, valIdx);
+				lua_rawset(Ls, -3);
+				ok = true;
+			}
+		}
+	}
+	if (!ok)
+	{
+		errMsg = "Unable to assign value";
+	}
+	lua_settop(Ls, base);
+	return ok;
+}
+
+//---------------------------------------------------------------------------
+// ui library: Qt dialogs built from Lua tables or Qt Designer .ui files.
+// Widgets live on the GUI thread (see drivers/Qt/LuaUi.h). Each call below
+// blocks until the GUI thread has handled it; widget signals are queued and
+// delivered to Lua callbacks at the frame boundary or from a GUI timer while
+// emulation is paused.
+//---------------------------------------------------------------------------
+#ifdef __QT_DRIVER__
+static const char *luaUiHandleMeta = "FCEU.UiHandle";
+static const char *luaUiMethodsKey = "FCEU.UiMethods";
+static const char *luaUiUpdateKey = "FCEU.UiUpdate";
+
+// Marks the script busy so a Stop request is deferred (FCEU_LuaStop asks the
+// script to unwind itself instead) and, off the GUI thread, releases the
+// emulator lock so GUI slots can take it while this thread waits.
+static void luaUiGuiCallBegin(LuaUiGuiCall &c)
+{
+	luaYieldingToGui = true;
+	if (!LuaUi::onGuiThread())
+	{
+		c.lockDepth = fceuWrapperReleaseLock();
+	}
+}
+
+static void luaUiGuiCallEnd(LuaUiGuiCall &c)
+{
+	if (c.lockDepth > 0)
+	{
+		fceuWrapperReacquireLock(c.lockDepth);
+		c.lockDepth = 0;
+	}
+	luaYieldingToGui = false;
+	luaSliceStart = std::chrono::steady_clock::now();
+}
+
+// Raises if a stop was requested during the GUI call. Only call when no C++
+// objects with destructors are live in the calling frame.
+static void luaUiCheckAbort(lua_State *Ls)
+{
+	if (luaDbgAbortReq)
+	{
+		luaAbortScript(Ls, "script stopped");
+	}
+}
+
+static void luaUiPushValue(lua_State *Ls, const LuaUi::Value &v)
+{
+	switch (v.type)
+	{
+		case LuaUi::Value::Nil:
+			lua_pushnil(Ls);
+			break;
+		case LuaUi::Value::Bool:
+			lua_pushboolean(Ls, v.boolean);
+			break;
+		case LuaUi::Value::Number:
+			lua_pushnumber(Ls, v.number);
+			break;
+		case LuaUi::Value::String:
+			lua_pushlstring(Ls, v.string.data(), v.string.size());
+			break;
+		case LuaUi::Value::List:
+		case LuaUi::Value::Map:
+			lua_newtable(Ls);
+			for (size_t i = 0; i < v.list.size(); i++)
+			{
+				luaUiPushValue(Ls, v.list[i]);
+				lua_rawseti(Ls, -2, static_cast<int>(i + 1));
+			}
+			for (const auto &kv : v.map)
+			{
+				lua_pushlstring(Ls, kv.first.data(), kv.first.size());
+				luaUiPushValue(Ls, kv.second);
+				lua_rawset(Ls, -3);
+			}
+			break;
+	}
+}
+
+static void luaUiToValue(lua_State *Ls, int idx, LuaUi::Value &out, int depth = 0)
+{
+	idx = idx < 0 ? lua_gettop(Ls) + idx + 1 : idx;
+
+	switch (lua_type(Ls, idx))
+	{
+		case LUA_TBOOLEAN:
+			out = LuaUi::Value(lua_toboolean(Ls, idx) != 0);
+			return;
+		case LUA_TNUMBER:
+			out = LuaUi::Value(static_cast<double>(lua_tonumber(Ls, idx)));
+			return;
+		case LUA_TSTRING:
+		{
+			size_t len = 0;
+			const char *s = lua_tolstring(Ls, idx, &len);
+			out = LuaUi::Value(std::string(s, len));
+			return;
+		}
+		case LUA_TTABLE:
+		{
+			if (depth > 16)
+			{
+				out = LuaUi::Value();
+				return;
+			}
+			const size_t n = lua_objlen(Ls, idx);
+			LuaUi::Value map = LuaUi::Value::newMap();
+			map.list.resize(n);
+			bool hasKeys = false;
+
+			lua_pushnil(Ls);
+			while (lua_next(Ls, idx) != 0)
+			{
+				if (lua_type(Ls, -2) == LUA_TNUMBER)
+				{
+					const double k = lua_tonumber(Ls, -2);
+					if (k >= 1 && k <= static_cast<double>(n) && std::floor(k) == k)
+					{
+						luaUiToValue(Ls, -1, map.list[static_cast<size_t>(k) - 1], depth + 1);
+					}
+				}
+				else if (lua_type(Ls, -2) == LUA_TSTRING)
+				{
+					LuaUi::Value item;
+					luaUiToValue(Ls, -1, item, depth + 1);
+					map.map.emplace_back(lua_tostring(Ls, -2), item);
+					hasKeys = true;
+				}
+				lua_pop(Ls, 1);
+			}
+			if (!hasKeys)
+			{
+				map.type = LuaUi::Value::List;
+			}
+			out = map;
+			return;
+		}
+		default:
+			out = LuaUi::Value();
+			return;
+	}
+}
+
+static void luaUiPushHandle(lua_State *Ls, int id)
+{
+	lua_newtable(Ls);
+	lua_pushinteger(Ls, id);
+	lua_setfield(Ls, -2, "_id");
+	luaL_getmetatable(Ls, luaUiHandleMeta);
+	lua_setmetatable(Ls, -2);
+}
+
+static int luaUiHandleId(lua_State *Ls, int idx)
+{
+	if (!lua_istable(Ls, idx))
+	{
+		return 0;
+	}
+	lua_pushstring(Ls, "_id");
+	lua_rawget(Ls, idx);
+	const int id = static_cast<int>(lua_tointeger(Ls, -1));
+	lua_pop(Ls, 1);
+	return id;
+}
+
+// A ui call releases the emulator lock while it waits for the GUI thread,
+// which must not happen in the middle of a CPU instruction.
+static void luaUiCheckContext(lua_State *Ls)
+{
+	if (luaMemHookDepth > 0)
+	{
+		luaL_error(Ls, "ui functions cannot be called from a memory hook callback "
+			"(memory.registerread/write/exec); record the value and touch widgets from the main loop, "
+			"a ui signal callback or ui.registerupdate");
+	}
+}
+
+static int luaUiCheckHandle(lua_State *Ls, int idx)
+{
+	const int id = luaUiHandleId(Ls, idx);
+	if (id <= 0)
+	{
+		luaL_typerror(Ls, idx, "ui widget");
+	}
+	luaUiCheckContext(Ls);
+	return id;
+}
+
+static int luaUiRequireAvailable(lua_State *Ls)
+{
+	if (!LuaUi::available())
+	{
+		return luaL_error(Ls, "FCEUX was built without the Qt UiTools module; the ui library is unavailable");
+	}
+	return 0;
+}
+
+struct LuaUiPendingConnection
+{
+	std::string widgetName;
+	std::string signal;
+	int callbackRef;
+	bool root;
+};
+
+// Converts a dialog spec, pulling out "on = { signal = fn }" tables into
+// pending connections since functions cannot travel through LuaUi::Value.
+static void luaUiSpecToValue(lua_State *Ls, int idx, LuaUi::Value &out,
+	std::vector<LuaUiPendingConnection> &pending, int &autoName, bool root, int depth = 0)
+{
+	idx = idx < 0 ? lua_gettop(Ls) + idx + 1 : idx;
+	luaL_checktype(Ls, idx, LUA_TTABLE);
+
+	luaUiToValue(Ls, idx, out, depth);
+	if (out.type == LuaUi::Value::List)
+	{
+		out.type = LuaUi::Value::Map;
+	}
+	for (auto it = out.map.begin(); it != out.map.end(); ++it)
+	{
+		if (it->first == "on")
+		{
+			out.map.erase(it);
+			break;
+		}
+	}
+
+	lua_getfield(Ls, idx, "on");
+	if (lua_istable(Ls, -1))
+	{
+		std::string name;
+		const LuaUi::Value *nameVal = out.find("name");
+		if (nameVal != nullptr && nameVal->isString())
+		{
+			name = nameVal->string;
+		}
+		else if (!root)
+		{
+			name = "luaui_" + std::to_string(++autoName);
+			out.set("name", LuaUi::Value(name));
+		}
+		lua_pushnil(Ls);
+		while (lua_next(Ls, -2) != 0)
+		{
+			if (lua_type(Ls, -2) == LUA_TSTRING && lua_isfunction(Ls, -1))
+			{
+				lua_pushvalue(Ls, -1);
+				LuaUiPendingConnection pc;
+				pc.widgetName = name;
+				pc.signal = lua_tostring(Ls, -3);
+				pc.callbackRef = luaL_ref(Ls, LUA_REGISTRYINDEX);
+				pc.root = root;
+				pending.push_back(pc);
+			}
+			lua_pop(Ls, 1);
+		}
+	}
+	lua_pop(Ls, 1);
+
+	// Children were converted generically; redo them so nested "on" tables work.
+	const size_t n = lua_objlen(Ls, idx);
+	for (size_t i = 0; i < n && i < out.list.size(); i++)
+	{
+		lua_rawgeti(Ls, idx, static_cast<int>(i + 1));
+		if (lua_istable(Ls, -1))
+		{
+			luaUiSpecToValue(Ls, -1, out.list[i], pending, autoName, false, depth + 1);
+		}
+		lua_pop(Ls, 1);
+	}
+}
+
+static void luaUiUnrefPending(lua_State *Ls, std::vector<LuaUiPendingConnection> &pending)
+{
+	for (const auto &pc : pending)
+	{
+		luaL_unref(Ls, LUA_REGISTRYINDEX, pc.callbackRef);
+	}
+	pending.clear();
+}
+
+// Connects "on" callbacks collected from the spec. Returns an error message or empty.
+static std::string luaUiConnectPending(int rootId, std::vector<LuaUiPendingConnection> &pending)
+{
+	std::string err;
+	for (const auto &pc : pending)
+	{
+		const int id = pc.root ? rootId : LuaUi::findChild(rootId, pc.widgetName);
+		if (id == 0)
+		{
+			err = "widget '" + pc.widgetName + "' not found for signal '" + pc.signal + "'";
+			break;
+		}
+		if (!LuaUi::connectSignal(id, pc.signal, pc.callbackRef, err))
+		{
+			break;
+		}
+	}
+	pending.clear();
+	return err;
+}
+
+// ui.dialog(spec) -> widget
+static int ui_dialog(lua_State *Ls)
+{
+	luaUiRequireAvailable(Ls);
+	luaUiCheckContext(Ls);
+	luaL_checktype(Ls, 1, LUA_TTABLE);
+
+	int rootId = 0;
+	int autoName = 0;
+	char errBuf[1024];
+	errBuf[0] = 0;
+	{
+		LuaUi::Value spec;
+		std::vector<LuaUiPendingConnection> pending;
+		std::string err;
+
+		luaUiSpecToValue(Ls, 1, spec, pending, autoName, true);
+
+		LuaUiGuiCall call;
+		luaUiGuiCallBegin(call);
+		rootId = LuaUi::createDialog(spec, err);
+		if (rootId > 0)
+		{
+			err = luaUiConnectPending(rootId, pending);
+			if (!err.empty())
+			{
+				std::string ignored;
+				LuaUi::widgetAction(rootId, "destroy", ignored);
+				rootId = 0;
+			}
+		}
+		luaUiGuiCallEnd(call);
+
+		if (rootId == 0)
+		{
+			luaUiUnrefPending(Ls, pending);
+			snprintf(errBuf, sizeof(errBuf), "ui.dialog: %s", err.c_str());
+		}
+	}
+	luaUiCheckAbort(Ls);
+	if (rootId == 0)
+	{
+		return luaL_error(Ls, "%s", errBuf);
+	}
+	luaUiPushHandle(Ls, rootId);
+	return 1;
+}
+
+// ui.load(path) -> widget
+static int ui_load(lua_State *Ls)
+{
+	luaUiRequireAvailable(Ls);
+	luaUiCheckContext(Ls);
+	const char *path = luaL_checkstring(Ls, 1);
+
+	int rootId = 0;
+	char errBuf[1024];
+	errBuf[0] = 0;
+	{
+		std::string err;
+		LuaUiGuiCall call;
+		luaUiGuiCallBegin(call);
+		rootId = LuaUi::loadUiFile(path, err);
+		luaUiGuiCallEnd(call);
+		if (rootId == 0)
+		{
+			snprintf(errBuf, sizeof(errBuf), "ui.load: %s", err.c_str());
+		}
+	}
+	luaUiCheckAbort(Ls);
+	if (rootId == 0)
+	{
+		return luaL_error(Ls, "%s", errBuf);
+	}
+	luaUiPushHandle(Ls, rootId);
+	return 1;
+}
+
+// ui.available() -> boolean
+static int ui_available(lua_State *Ls)
+{
+	lua_pushboolean(Ls, LuaUi::available());
+	return 1;
+}
+
+// ui.closeall()
+static int ui_closeall(lua_State *Ls)
+{
+	LuaUi::destroyAll();
+	return 0;
+}
+
+// ui.onguithread() -> boolean
+static int ui_onguithread(lua_State *Ls)
+{
+	lua_pushboolean(Ls, LuaUi::onGuiThread());
+	return 1;
+}
+
+// ui.registerupdate(fn) -> previous fn
+//
+// fn runs periodically on the GUI thread with the emulator lock held, so widget
+// access inside it is direct. Pass nil to clear.
+static int ui_registerupdate(lua_State *Ls)
+{
+	if (!lua_isnil(Ls, 1))
+	{
+		luaL_checktype(Ls, 1, LUA_TFUNCTION);
+	}
+	const bool enable = lua_isfunction(Ls, 1);
+	lua_settop(Ls, 1);
+	lua_getfield(Ls, LUA_REGISTRYINDEX, luaUiUpdateKey); // previous
+	lua_insert(Ls, 1);                                    // previous, new
+	lua_setfield(Ls, LUA_REGISTRYINDEX, luaUiUpdateKey);  // previous
+	LuaUi::setUpdateRegistered(enable);
+	return 1;
+}
+
+// widget:get(property) -> value
+static int ui_widget_get(lua_State *Ls)
+{
+	const int id = luaUiCheckHandle(Ls, 1);
+	const char *prop = luaL_checkstring(Ls, 2);
+	bool ok = false;
+	char errBuf[512];
+	errBuf[0] = 0;
+	{
+		LuaUi::Value out;
+		std::string err;
+		LuaUiGuiCall call;
+		luaUiGuiCallBegin(call);
+		ok = LuaUi::getProperty(id, prop, out, err);
+		luaUiGuiCallEnd(call);
+		if (ok)
+		{
+			luaUiPushValue(Ls, out);
+		}
+		else
+		{
+			snprintf(errBuf, sizeof(errBuf), "%s", err.c_str());
+		}
+	}
+	luaUiCheckAbort(Ls);
+	if (!ok)
+	{
+		return luaL_error(Ls, "%s", errBuf);
+	}
+	return 1;
+}
+
+// widget:set(property, value) -> widget
+static int ui_widget_set(lua_State *Ls)
+{
+	const int id = luaUiCheckHandle(Ls, 1);
+	const char *prop = luaL_checkstring(Ls, 2);
+	luaL_checkany(Ls, 3);
+	bool ok = false;
+	char errBuf[512];
+	errBuf[0] = 0;
+	{
+		LuaUi::Value val;
+		std::string err;
+		luaUiToValue(Ls, 3, val);
+		LuaUiGuiCall call;
+		luaUiGuiCallBegin(call);
+		ok = LuaUi::setProperty(id, prop, val, err);
+		luaUiGuiCallEnd(call);
+		if (!ok)
+		{
+			snprintf(errBuf, sizeof(errBuf), "%s", err.c_str());
+		}
+	}
+	luaUiCheckAbort(Ls);
+	if (!ok)
+	{
+		return luaL_error(Ls, "%s", errBuf);
+	}
+	lua_settop(Ls, 1);
+	return 1;
+}
+
+// widget:call(method, ...) -> value
+static int ui_widget_call(lua_State *Ls)
+{
+	const int id = luaUiCheckHandle(Ls, 1);
+	const char *method = luaL_checkstring(Ls, 2);
+	const int nargs = lua_gettop(Ls) - 2;
+	bool ok = false;
+	int nret = 0;
+	char errBuf[512];
+	errBuf[0] = 0;
+	{
+		std::vector<LuaUi::Value> args(nargs > 0 ? nargs : 0);
+		LuaUi::Value ret;
+		std::string err;
+		for (int i = 0; i < nargs; i++)
+		{
+			luaUiToValue(Ls, 3 + i, args[i]);
+		}
+		LuaUiGuiCall call;
+		luaUiGuiCallBegin(call);
+		ok = LuaUi::callMethod(id, method, args, ret, err);
+		luaUiGuiCallEnd(call);
+		if (ok)
+		{
+			if (!ret.isNil())
+			{
+				luaUiPushValue(Ls, ret);
+				nret = 1;
+			}
+		}
+		else
+		{
+			snprintf(errBuf, sizeof(errBuf), "%s", err.c_str());
+		}
+	}
+	luaUiCheckAbort(Ls);
+	if (!ok)
+	{
+		return luaL_error(Ls, "%s", errBuf);
+	}
+	return nret;
+}
+
+// widget:on(signal, fn) -> widget
+static int ui_widget_on(lua_State *Ls)
+{
+	const int id = luaUiCheckHandle(Ls, 1);
+	const char *signal = luaL_checkstring(Ls, 2);
+	luaL_checktype(Ls, 3, LUA_TFUNCTION);
+
+	lua_pushvalue(Ls, 3);
+	const int ref = luaL_ref(Ls, LUA_REGISTRYINDEX);
+	bool ok = false;
+	char errBuf[512];
+	errBuf[0] = 0;
+	{
+		std::string err;
+		LuaUiGuiCall call;
+		luaUiGuiCallBegin(call);
+		ok = LuaUi::connectSignal(id, signal, ref, err);
+		luaUiGuiCallEnd(call);
+		if (!ok)
+		{
+			snprintf(errBuf, sizeof(errBuf), "%s", err.c_str());
+		}
+	}
+	if (!ok)
+	{
+		luaL_unref(Ls, LUA_REGISTRYINDEX, ref);
+	}
+	luaUiCheckAbort(Ls);
+	if (!ok)
+	{
+		return luaL_error(Ls, "%s", errBuf);
+	}
+	lua_settop(Ls, 1);
+	return 1;
+}
+
+// widget:widget(name) -> widget or nil
+static int ui_widget_child(lua_State *Ls)
+{
+	const int id = luaUiCheckHandle(Ls, 1);
+	const char *name = luaL_checkstring(Ls, 2);
+	int childId = 0;
+	{
+		LuaUiGuiCall call;
+		luaUiGuiCallBegin(call);
+		childId = LuaUi::findChild(id, name);
+		luaUiGuiCallEnd(call);
+	}
+	luaUiCheckAbort(Ls);
+	if (childId == 0)
+	{
+		lua_pushnil(Ls);
+	}
+	else
+	{
+		luaUiPushHandle(Ls, childId);
+	}
+	return 1;
+}
+
+static int luaUiWidgetAction(lua_State *Ls, const char *action)
+{
+	const int id = luaUiCheckHandle(Ls, 1);
+	bool ok = false;
+	char errBuf[512];
+	errBuf[0] = 0;
+	{
+		std::string err;
+		LuaUiGuiCall call;
+		luaUiGuiCallBegin(call);
+		ok = LuaUi::widgetAction(id, action, err);
+		luaUiGuiCallEnd(call);
+		if (!ok)
+		{
+			snprintf(errBuf, sizeof(errBuf), "%s", err.c_str());
+		}
+	}
+	luaUiCheckAbort(Ls);
+	if (!ok)
+	{
+		return luaL_error(Ls, "%s", errBuf);
+	}
+	lua_settop(Ls, 1);
+	return 1;
+}
+
+static int ui_widget_show(lua_State *Ls) { return luaUiWidgetAction(Ls, "show"); }
+static int ui_widget_hide(lua_State *Ls) { return luaUiWidgetAction(Ls, "hide"); }
+static int ui_widget_close(lua_State *Ls) { return luaUiWidgetAction(Ls, "close"); }
+static int ui_widget_raise(lua_State *Ls) { return luaUiWidgetAction(Ls, "raise"); }
+static int ui_widget_destroy(lua_State *Ls) { return luaUiWidgetAction(Ls, "destroy"); }
+static int ui_widget_adjustsize(lua_State *Ls) { return luaUiWidgetAction(Ls, "adjustSize"); }
+
+// dialog:exec() -> integer result code (blocks until the dialog closes)
+static int ui_widget_exec(lua_State *Ls)
+{
+	const int id = luaUiCheckHandle(Ls, 1);
+	int result = -1;
+	char errBuf[512];
+	errBuf[0] = 0;
+	{
+		std::string err;
+		LuaUiGuiCall call;
+		luaUiGuiCallBegin(call);
+		result = LuaUi::execDialog(id, err);
+		luaUiGuiCallEnd(call);
+		if (result < 0)
+		{
+			snprintf(errBuf, sizeof(errBuf), "%s", err.c_str());
+		}
+	}
+	luaUiCheckAbort(Ls);
+	if (result < 0)
+	{
+		return luaL_error(Ls, "%s", errBuf);
+	}
+	lua_pushinteger(Ls, result);
+	return 1;
+}
+
+// widget:valid() -> boolean
+static int ui_widget_valid(lua_State *Ls)
+{
+	const int id = luaUiHandleId(Ls, 1);
+	bool valid = false;
+	if (id > 0)
+	{
+		luaUiCheckContext(Ls);
+		LuaUiGuiCall call;
+		luaUiGuiCallBegin(call);
+		valid = LuaUi::isValid(id);
+		luaUiGuiCallEnd(call);
+	}
+	luaUiCheckAbort(Ls);
+	lua_pushboolean(Ls, valid);
+	return 1;
+}
+
+// widget:name() -> string, widget:class() -> string
+static int luaUiWidgetInfo(lua_State *Ls, bool className)
+{
+	const int id = luaUiCheckHandle(Ls, 1);
+	{
+		std::string s;
+		LuaUiGuiCall call;
+		luaUiGuiCallBegin(call);
+		s = className ? LuaUi::className(id) : LuaUi::objectName(id);
+		luaUiGuiCallEnd(call);
+		lua_pushlstring(Ls, s.data(), s.size());
+	}
+	luaUiCheckAbort(Ls);
+	return 1;
+}
+
+static int ui_widget_name(lua_State *Ls) { return luaUiWidgetInfo(Ls, false); }
+static int ui_widget_class(lua_State *Ls) { return luaUiWidgetInfo(Ls, true); }
+
+static int ui_widget_tostring(lua_State *Ls)
+{
+	const int id = luaUiHandleId(Ls, 1);
+	lua_pushfstring(Ls, "ui widget %d", id);
+	return 1;
+}
+
+// handle.key: method, then child widget by objectName (cached), then property.
+static int ui_widget_index(lua_State *Ls)
+{
+	lua_getfield(Ls, LUA_REGISTRYINDEX, luaUiMethodsKey);
+	lua_pushvalue(Ls, 2);
+	lua_rawget(Ls, -2);
+	if (!lua_isnil(Ls, -1))
+	{
+		return 1;
+	}
+	lua_pop(Ls, 2);
+
+	if (lua_type(Ls, 2) != LUA_TSTRING)
+	{
+		lua_pushnil(Ls);
+		return 1;
+	}
+	const int id = luaUiHandleId(Ls, 1);
+	const char *key = lua_tostring(Ls, 2);
+	if (id <= 0)
+	{
+		lua_pushnil(Ls);
+		return 1;
+	}
+	luaUiCheckContext(Ls);
+
+	int childId = 0;
+	bool haveProp = false;
+	{
+		LuaUi::Value out;
+		std::string err;
+		LuaUiGuiCall call;
+		luaUiGuiCallBegin(call);
+		childId = LuaUi::findChild(id, key);
+		if (childId == 0)
+		{
+			haveProp = LuaUi::getProperty(id, key, out, err);
+		}
+		luaUiGuiCallEnd(call);
+		if (childId != 0)
+		{
+			luaUiPushHandle(Ls, childId);
+			lua_pushvalue(Ls, 2);
+			lua_pushvalue(Ls, -2);
+			lua_rawset(Ls, 1);
+		}
+		else if (haveProp)
+		{
+			luaUiPushValue(Ls, out);
+		}
+		else
+		{
+			lua_pushnil(Ls);
+		}
+	}
+	luaUiCheckAbort(Ls);
+	return 1;
+}
+
+// handle.key = value sets a property.
+static int ui_widget_newindex(lua_State *Ls)
+{
+	luaL_checktype(Ls, 2, LUA_TSTRING);
+	lua_settop(Ls, 3);
+	return ui_widget_set(Ls);
+}
+
+static const struct luaL_reg uilib[] = {
+	{"dialog", ui_dialog},
+	{"load", ui_load},
+	{"available", ui_available},
+	{"closeall", ui_closeall},
+	{"onguithread", ui_onguithread},
+	{"registerupdate", ui_registerupdate},
+	{NULL, NULL}
+};
+
+static const struct luaL_reg uiWidgetMethods[] = {
+	{"get", ui_widget_get},
+	{"set", ui_widget_set},
+	{"call", ui_widget_call},
+	{"on", ui_widget_on},
+	{"onsignal", ui_widget_on},
+	{"widget", ui_widget_child},
+	{"child", ui_widget_child},
+	{"show", ui_widget_show},
+	{"hide", ui_widget_hide},
+	{"close", ui_widget_close},
+	{"raise", ui_widget_raise},
+	{"destroy", ui_widget_destroy},
+	{"adjustsize", ui_widget_adjustsize},
+	{"exec", ui_widget_exec},
+	{"valid", ui_widget_valid},
+	{"name", ui_widget_name},
+	{"class", ui_widget_class},
+	{NULL, NULL}
+};
+
+static void luaUiRegister(lua_State *Ls)
+{
+	luaL_register(Ls, "ui", uilib);
+	lua_pop(Ls, 1);
+
+	lua_newtable(Ls);
+	luaL_register(Ls, NULL, uiWidgetMethods);
+	lua_setfield(Ls, LUA_REGISTRYINDEX, luaUiMethodsKey);
+
+	luaL_newmetatable(Ls, luaUiHandleMeta);
+	lua_pushcfunction(Ls, ui_widget_index);
+	lua_setfield(Ls, -2, "__index");
+	lua_pushcfunction(Ls, ui_widget_newindex);
+	lua_setfield(Ls, -2, "__newindex");
+	lua_pushcfunction(Ls, ui_widget_tostring);
+	lua_setfield(Ls, -2, "__tostring");
+	lua_pop(Ls, 1);
+}
+
+// True while a ui callback or ui.registerupdate function runs, so a signal it
+// raises is queued rather than dispatched inside it.
+static bool luaUiDispatching = false;
+
+// Runs queued widget signal callbacks: fn(widget, signalArgs...). Callbacks
+// that raise further signals get those delivered in the same pass, up to a
+// bounded number of rounds.
+static void luaUiDispatchEvents(void)
+{
+	if (L == nullptr || luaUiDispatching)
+	{
+		return;
+	}
+	luaUiDispatching = true;
+
+	for (int round = 0; round < 8 && L != nullptr && LuaUi::hasPendingEvents(); round++)
+	{
+		std::vector<LuaUi::Event> events = LuaUi::takeEvents();
+
+		for (const LuaUi::Event &ev : events)
+		{
+			if (L == nullptr)
+			{
+				break;
+			}
+			lua_settop(L, 0);
+			lua_rawgeti(L, LUA_REGISTRYINDEX, ev.callbackRef);
+			if (!lua_isfunction(L, -1))
+			{
+				lua_pop(L, 1);
+				continue;
+			}
+			luaUiPushHandle(L, ev.widgetId);
+			for (const LuaUi::Value &arg : ev.args)
+			{
+				luaUiPushValue(L, arg);
+			}
+			luaSliceStart = std::chrono::steady_clock::now();
+			const int rc = lua_pcall(L, 1 + static_cast<int>(ev.args.size()), 0, 0);
+			if (rc != 0)
+			{
+				HandleCallbackError(L, true);
+				break;
+			}
+		}
+	}
+	if (L != nullptr)
+	{
+		lua_settop(L, 0);
+	}
+	luaUiDispatching = false;
+}
+
+static bool luaUiCanRunCallbacks(void)
+{
+	return L != nullptr && !luaYieldingToGui && !luaDbgPaused && luaCallbackErrorCounter == 0 && !luaUiDispatching;
+}
+
+// Runs the ui.registerupdate function. GUI thread, emulator lock held.
+static void luaUiRunUpdate(void)
+{
+	lua_settop(L, 0);
+	lua_getfield(L, LUA_REGISTRYINDEX, luaUiUpdateKey);
+	if (!lua_isfunction(L, -1))
+	{
+		lua_pop(L, 1);
+		return;
+	}
+	luaUiDispatching = true;
+	luaSliceStart = std::chrono::steady_clock::now();
+	const int rc = lua_pcall(L, 0, 0, 0);
+	luaUiDispatching = false;
+	if (rc != 0)
+	{
+		HandleCallbackError(L, true);
+	}
+	if (L != nullptr)
+	{
+		lua_settop(L, 0);
+	}
+}
+#endif // __QT_DRIVER__
+
+void FCEU_LuaUiDispatchEvents(void)
+{
+#ifdef __QT_DRIVER__
+	if (luaUiCanRunCallbacks())
+	{
+		luaUiDispatchEvents();
+	}
+#endif
+}
+
+void FCEU_LuaUiGuiTick(void)
+{
+#ifdef __QT_DRIVER__
+	if (!LuaUi::onGuiThread() || !luaUiCanRunCallbacks())
+	{
+		return;
+	}
+	luaUiDispatchEvents();
+	if (luaUiCanRunCallbacks())
+	{
+		luaUiRunUpdate();
+	}
+#endif
+}
+
 void FCEU_LuaFrameBoundary()
 {
 	//printf("Lua Frame\n");
@@ -6499,11 +8291,27 @@ void FCEU_LuaFrameBoundary()
 	{
 		return;
 	}
+	if (luaYieldingToGui)
+	{
+		return;
+	}
+	luaSliceStart = std::chrono::steady_clock::now();
+
 	if (luaCallbackErrorCounter > 0)
 	{
+		luaDbgKillIssued = false;
+		luaDbgAbortReq = false;
 		FCEU_LuaStop();
 		return;
 	}
+#ifdef __QT_DRIVER__
+	// Widget signal callbacks run before the script's coroutine resumes.
+	luaUiDispatchEvents();
+	if (L == nullptr)
+	{
+		return;
+	}
+#endif
 	if (!luaRunning)
 	{
 		return;
@@ -6518,7 +8326,6 @@ void FCEU_LuaFrameBoundary()
 	frameBoundary = TRUE;
 	frameAdvanceWaiting = FALSE;
 
-	numTries = 1000;
 	int result = lua_resume(thread, 0);
 
 	if (result == LUA_YIELD) {
@@ -6558,6 +8365,13 @@ void FCEU_LuaFrameBoundary()
 		FCEU_LuaOnStop();
 	}
 
+	if (luaDbgKillIssued)
+	{
+		luaDbgKillIssued = false;
+		luaDbgAbortReq = false;
+		FCEU_LuaStop();
+	}
+
 #ifndef __WIN_DRIVER__
 	if (exitScheduled)
 	{  // This function does not exit immediately, 
@@ -6581,8 +8395,20 @@ void FCEU_LuaFrameBoundary()
  */
 int FCEU_LoadLuaCode(const char *filename, const char *arg) 
 {
+	if (FCEU_HardcoreActive())
+	{
+		FCEU_printf("Lua scripts are disabled in Hardcore mode.\n");
+		return 0;
+	}
+
 	if (!DemandLua())
 	{
+		return 0;
+	}
+
+	if (luaDbgPaused || luaYieldingToGui)
+	{
+		FCEU_printf("Lua script is busy or paused; stop it first.\n");
 		return 0;
 	}
 
@@ -6647,6 +8473,9 @@ int FCEU_LoadLuaCode(const char *filename, const char *arg)
 		luaL_register(L, "taseditor", taseditorlib);
 		luaL_register(L, "bit", bit_funcs); // LuaBitOp library
 		lua_settop(L, 0);
+#ifdef __QT_DRIVER__
+		luaUiRegister(L);
+#endif
 
 		// register a few utility functions outside of libraries (in the global namespace)
 		lua_register(L, "print", print);
@@ -6720,6 +8549,13 @@ int FCEU_LoadLuaCode(const char *filename, const char *arg)
 	lua_setfield(L, LUA_REGISTRYINDEX, frameAdvanceThread);
 
 
+	luaDbgAbortReq = false;
+	luaDbgKillIssued = false;
+	luaDbgStepMode = LUADBG_STEP_NONE;
+	luaDbgPauseReq = luaDbgAttached && luaDbgBreakOnStart;
+	luaSliceStart = std::chrono::steady_clock::now();
+	luaSetHooks();
+
 	// Initialize settings
 	luaRunning = TRUE;
 	skipRerecords = FALSE;
@@ -6729,9 +8565,6 @@ int FCEU_LoadLuaCode(const char *filename, const char *arg)
 	//wasPaused = FCEUI_EmulationPaused();
 	//if (wasPaused) FCEUI_ToggleEmulationPause();
 
-
-	// Set up our protection hook to be executed once every 10,000 bytecode instructions.
-	//lua_sethook(thread, FCEU_LuaHookFunction, LUA_MASKCOUNT, 10000);
 
 #ifdef __WIN_DRIVER__
 	info_print = PrintToWindowConsole;
@@ -6796,6 +8629,14 @@ void FCEU_LuaStop() {
 
 	if (!CheckLua())
 		return;
+
+	// The script is blocked inside the debugger or GUI yield hook, so it cannot
+	// be torn down from here. Ask it to unwind itself instead.
+	if (luaDbgPaused || luaYieldingToGui)
+	{
+		luaDbgRequestAbort();
+		return;
+	}
 
 	//already killed
 	if (!L) return;
@@ -6908,7 +8749,7 @@ bool FCEU_LuaRerecordCountSkip() {
  */
 void FCEU_LuaGui(uint8 *XBuf)
 {
-	if (!L/* || !luaRunning*/)
+	if (!L/* || !luaRunning*/ || luaYieldingToGui)
 		return;
 
 	// First, check if we're being called by anybody
@@ -6916,7 +8757,7 @@ void FCEU_LuaGui(uint8 *XBuf)
 
 	if (lua_isfunction(L, -1)) {
 		// We call it now
-		numTries = 1000;
+		luaSliceStart = std::chrono::steady_clock::now();
 		int ret = lua_pcall(L, 0, 0, 0);
 		if (ret != 0) {
 #ifdef __WIN_DRIVER__
