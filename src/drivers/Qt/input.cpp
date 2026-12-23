@@ -59,6 +59,7 @@
 #include <cstring>
 #include <cstdio>
 #include <atomic>
+#include <memory>
 
 /** GLOBALS **/
 int NoWaiting = 0;
@@ -155,6 +156,22 @@ static void UpdateTopRider(void);
 
 static std::atomic<uint32_t> JSreturnGui = 0;
 static uint32_t JSreturnEmu = 0;
+
+// Per-port state for the gamepad hotkey modifier options
+struct GamePadModifierFilter_t
+{
+	bool  blockInput = false;
+	bool  pauseEmu = false;
+	bool  modHeld = false;
+	bool  latched = false;
+	uint8 latchOut = 0;
+	uint8 latchHeld = 0;
+	uint8 blocked = 0;
+	uint8 prevOut = 0;
+	uint8 prevHeld = 0;
+};
+static GamePadModifierFilter_t gpModFilter[GAMEPAD_NUM_DEVICES];
+static std::unique_ptr<fceuScopedPause> gpModifierPause;
 
 #include "keyscan.h"
 static uint8_t g_keyState[SDL_NUM_SCANCODES];
@@ -1628,6 +1645,130 @@ static uint32 UpdateLCDCompatibleZapperData(int port)
 //};
 
 /**
+ * Returns true when the gamepad modifier button of any two-button hotkey
+ * binding on the given port is held. Keyboard modifiers are ignored. The
+ * binding's own button state is not modified so that its edge detection in
+ * updateStatus is unaffected.
+ */
+static bool gamePadModifierHeld(int port)
+{
+	for (gamepad_function_key_t *fk : GamePad[port].gpKeySeqList)
+	{
+		if ((fk->bmap[0].ButtType == BUTTC_JOYSTICK) &&
+		    (fk->bmap[0].ButtonNum >= 0) && (fk->bmap[1].ButtonNum >= 0))
+		{
+			ButtConfig bc = fk->bmap[0];
+
+			if (DTestButton(&bc))
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+static void resetGamePadModifierFilter(int port)
+{
+	GamePadModifierFilter_t &f = gpModFilter[port];
+
+	f.latched = false;
+	f.latchOut = 0;
+	f.latchHeld = 0;
+	f.blocked = 0;
+	f.prevOut = 0;
+	f.prevHeld = 0;
+}
+
+/**
+ * While a hotkey modifier is held, the game sees the button state from before
+ * the modifier went down. After release, buttons that were pressed during the
+ * hold are ignored until they are released and pressed again.
+ */
+static uint8 filterGamePadModifierInput(int port, uint8 bits, uint8 held)
+{
+	GamePadModifierFilter_t &f = gpModFilter[port];
+	uint8 out = bits;
+
+	if (!f.blockInput)
+	{
+		f.latched = false;
+		f.blocked = 0;
+	}
+	else if (f.modHeld)
+	{
+		if (!f.latched)
+		{
+			f.latched = true;
+			f.latchOut = f.prevOut;
+			f.latchHeld = f.prevHeld;
+		}
+		out = f.latchOut;
+	}
+	else
+	{
+		if (f.latched)
+		{
+			f.latched = false;
+			f.blocked = held & ~f.latchHeld;
+		}
+		f.blocked &= held;
+		out = bits & ~f.blocked;
+	}
+	f.prevOut = out;
+	f.prevHeld = held;
+
+	return out;
+}
+
+void loadGamePadModifierOptions(void)
+{
+	for (int i = 0; i < GAMEPAD_NUM_DEVICES; i++)
+	{
+		char buf[64];
+		int blockInput = 0, pauseEmu = 0;
+
+		snprintf(buf, sizeof(buf), "SDL.Input.GamePad.%i.", i);
+		std::string prefix = buf;
+
+		g_config->getOption(prefix + "ModifierBlocksInput", &blockInput);
+		g_config->getOption(prefix + "ModifierPausesEmu", &pauseEmu);
+
+		gpModFilter[i].blockInput = (blockInput != 0);
+		gpModFilter[i].pauseEmu = (pauseEmu != 0);
+	}
+}
+
+static void updateGamePadModifierState(void)
+{
+	bool pauseRequested = false;
+
+	for (int i = 0; i < GAMEPAD_NUM_DEVICES; i++)
+	{
+		GamePadModifierFilter_t &f = gpModFilter[i];
+
+		f.modHeld = (f.blockInput || f.pauseEmu) && gamePadModifierHeld(i);
+
+		if (f.pauseEmu && f.modHeld)
+		{
+			pauseRequested = true;
+		}
+	}
+
+	if (pauseRequested)
+	{
+		if (!gpModifierPause && isloaded)
+		{
+			gpModifierPause = std::make_unique<fceuScopedPause>();
+		}
+	}
+	else if (gpModifierPause)
+	{
+		gpModifierPause.reset();
+	}
+}
+
+/**
  * Update the status of the gamepad input devices.
  */
 static void
@@ -1636,12 +1777,20 @@ UpdateGamepad(void)
 	// don't update during movie playback
 	if (FCEUMOV_Mode(MOVIEMODE_PLAY))
 	{
+		for (int i = 0; i < GAMEPAD_NUM_DEVICES; i++)
+		{
+			resetGamePadModifierFilter(i);
+		}
 		return;
 	}
 
 	// The pad is operating a menu or dialog, not the game
 	if (GamePadNavigator::isActive())
 	{
+		for (int i = 0; i < GAMEPAD_NUM_DEVICES; i++)
+		{
+			resetGamePadModifierFilter(i);
+		}
 		JSreturnGui.store(0, std::memory_order_relaxed);
 		return;
 	}
@@ -1726,6 +1875,28 @@ UpdateGamepad(void)
 		{
 			GamePad[wg].bmapState[x] = btns[x];
 		}
+
+		uint8 held = 0;
+		for (x = 0; x < 8; x++)
+		{
+			if (btns[x])
+			{
+				held |= (1 << x);
+			}
+		}
+		// rapid-fire a and b count as held a and b
+		if (btns[8])
+		{
+			held |= 0x01;
+		}
+		if (btns[9])
+		{
+			held |= 0x02;
+		}
+
+		const int shift = wg << 3;
+		uint8 bits = filterGamePadModifierInput(wg, (JS >> shift) & 0xFF, held);
+		JS = (JS & ~(0xFFu << shift)) | ((uint32)bits << shift);
 	}
 
 	//  for(x=0;x<32;x+=8)      /* Now, test to see if anything weird(up+down at same time)
@@ -1827,6 +1998,10 @@ void FCEUD_UpdateInput(void)
 	pollEventsSDL();
 	KeyboardCommands();
 
+	if (!GamePadNavigator::isActive())
+	{
+		updateGamePadModifierState();
+	}
 	for (x = 0; x < 2; x++)
 	{
 		switch (CurInputType[x])
@@ -2978,6 +3153,8 @@ void UpdateInput(Config *config)
 	}
 
 	// update each of the devices' configuration structure
+	loadGamePadModifierOptions();
+
 	// XXX soules - this is temporary until this file is cleaned up to
 	//              simplify the interface between configuration and
 	//              structure data.  This will likely include the

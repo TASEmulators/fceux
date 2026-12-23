@@ -447,7 +447,7 @@ GamePadConfDialog_t::GamePadConfDialog_t(QWidget *parent)
 	advOptLayout->setWhatsThis(tr("Hotkey bindings let a gamepad trigger emulator hotkey commands, such as save state or frame advance, in addition to its normal NES button mapping.\n\n"
 		"Each binding has a Primary Button and an optional Modifier Button. With a modifier, the command runs only while both buttons are held. "
 		"The On Press command runs when the button or combination becomes active; the On Release command runs when it is released.\n\n"
-		"The buttons still send their normal NES input. Bindings belong to the selected port and are stored in its mapping profile; press Save to keep them."));
+		"The buttons still send their normal NES input unless the freeze option below is enabled. Bindings belong to the selected port and are stored in its mapping profile; press Save to keep them."));
 
 	confStack->addWidget(frame2);
 	confStack->addWidget(advOptLayout);
@@ -510,6 +510,27 @@ GamePadConfDialog_t::GamePadConfDialog_t(QWidget *parent)
 
 	vbox1->addWidget(keyBindTree);
 	vbox1->addLayout(hbox);
+
+	modBlockInputChkBox = new QCheckBox( tr("Freeze game input while a modifier is held") );
+	modPauseEmuChkBox   = new QCheckBox( tr("Pause emulation while a modifier is held") );
+	modBlockInputChkBox->setToolTip(tr("While a binding's Modifier Button is held, this port's NES buttons keep the state they had before the modifier was pressed."));
+	modBlockInputChkBox->setWhatsThis(tr("Applies to the selected port. While the Modifier Button of any binding on this port is held, "
+		"the game sees this port's NES buttons as they were just before the modifier was pressed; the modifier itself is never sent. "
+		"After the modifier is released, buttons that were pressed during the hold are ignored until they are released and pressed again. "
+		"This lets modifier combinations reuse game buttons without the game seeing them. "
+		"Only Modifier Buttons bound to a gamepad button are used; keyboard keys are ignored."));
+	modPauseEmuChkBox->setToolTip(tr("Pause emulation while a binding's Modifier Button on this port is held."));
+	modPauseEmuChkBox->setWhatsThis(tr("Applies to the selected port. Emulation pauses while the Modifier Button of any binding on this port is held, "
+		"and resumes on release unless emulation was already paused or the pause state was changed during the hold. "
+		"Only Modifier Buttons bound to a gamepad button are used; keyboard keys are ignored."));
+
+	vbox1->addWidget(modBlockInputChkBox);
+	vbox1->addWidget(modPauseEmuChkBox);
+
+	updateModifierOptionDpy();
+
+	connect(modBlockInputChkBox, SIGNAL(toggled(bool)), this, SLOT(modBlockInputChanged(bool)));
+	connect(modPauseEmuChkBox  , SIGNAL(toggled(bool)), this, SLOT(modPauseEmuChanged(bool)));
 
 	connect( newKeyBindBtn, SIGNAL(clicked()), this, SLOT(newKeyBindingCallback(void)));
 	connect(editKeyBindBtn, SIGNAL(clicked()), this, SLOT(editKeyBindingCallback(void)));
@@ -784,6 +805,46 @@ void GamePadConfDialog_t::portSelect(int index)
 	loadMapList();
 
 	refreshKeyBindTree(true);
+
+	updateModifierOptionDpy();
+}
+//----------------------------------------------------
+void GamePadConfDialog_t::updateModifierOptionDpy(void)
+{
+	char stmp[64];
+	int blockInput = 0, pauseEmu = 0;
+
+	snprintf(stmp, sizeof(stmp), "SDL.Input.GamePad.%i.", portNum);
+	std::string prefix = stmp;
+
+	g_config->getOption(prefix + "ModifierBlocksInput", &blockInput);
+	g_config->getOption(prefix + "ModifierPausesEmu", &pauseEmu);
+
+	const QSignalBlocker blockSig1(modBlockInputChkBox);
+	const QSignalBlocker blockSig2(modPauseEmuChkBox);
+
+	modBlockInputChkBox->setChecked(blockInput != 0);
+	modPauseEmuChkBox->setChecked(pauseEmu != 0);
+}
+//----------------------------------------------------
+void GamePadConfDialog_t::modBlockInputChanged(bool state)
+{
+	char stmp[64];
+
+	snprintf(stmp, sizeof(stmp), "SDL.Input.GamePad.%i.ModifierBlocksInput", portNum);
+	g_config->setOption(stmp, state ? 1 : 0);
+	g_config->save();
+	loadGamePadModifierOptions();
+}
+//----------------------------------------------------
+void GamePadConfDialog_t::modPauseEmuChanged(bool state)
+{
+	char stmp[64];
+
+	snprintf(stmp, sizeof(stmp), "SDL.Input.GamePad.%i.ModifierPausesEmu", portNum);
+	g_config->setOption(stmp, state ? 1 : 0);
+	g_config->save();
+	loadGamePadModifierOptions();
 }
 //----------------------------------------------------
 void GamePadConfDialog_t::deviceSelect(int index)

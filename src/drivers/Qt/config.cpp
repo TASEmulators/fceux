@@ -1152,6 +1152,8 @@ InitConfig()
 		config->addOption(prefix + "DeviceType", DefaultGamePadDevice[i]);
 		config->addOption(prefix + "DeviceGUID", "");
 		config->addOption(prefix + "Profile"   , "");
+		config->addOption(prefix + "ModifierBlocksInput", 0);
+		config->addOption(prefix + "ModifierPausesEmu", 0);
 	}
     
 	// PowerPad 0 - 1

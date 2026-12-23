@@ -187,6 +187,8 @@ protected:
 	QPushButton *editKeyBindBtn;
 	QPushButton *delKeyBindBtn;
 	QTreeWidget *keyBindTree;
+	QCheckBox *modBlockInputChkBox;
+	QCheckBox *modPauseEmuChkBox;
 
 	int portNum;
 	int configIndex;
@@ -207,6 +209,7 @@ protected:
 
 private:
 	void updateCntrlrDpy(void);
+	void updateModifierOptionDpy(void);
 	void createNewProfile(const char *name);
 	void loadMapList(void);
 	void saveConfig(void);
@@ -240,6 +243,8 @@ private slots:
 	void btnConfigChanged(int index);
 	void ena4score(bool state);
 	void oppDirEna(bool state);
+	void modBlockInputChanged(bool state);
+	void modPauseEmuChanged(bool state);
 	void portSelect(int index);
 	void deviceSelect(int index);
 	void newProfileCallback(void);

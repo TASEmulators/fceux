@@ -146,6 +146,9 @@ void FCEUD_UpdateInput(void);
 // Releases all NES controller buttons held through the host gamepads
 void clearGamePadInput(void);
 
+// Reloads the per-port gamepad hotkey modifier options from the config
+void loadGamePadModifierOptions(void);
+
 void UpdateInput(Config *config);
 
 const char* ButtonName(const ButtConfig* bc);

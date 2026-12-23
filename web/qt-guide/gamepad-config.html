@@ -196,8 +196,22 @@ functions can be used without a keyboard. The list has the columns <strong>Gamep
 	which lists every command with its keyboard shortcut; <strong>Clear</strong> removes it.</li>
 	<li><strong>OK</strong> and <strong>Cancel</strong>.</li>
 </ul>
-<p>Buttons used in a hotkey binding still send their normal NES input. Bindings without a primary button are not
+<p>Buttons used in a hotkey binding still send their normal NES input unless
+<strong>Freeze game input while a modifier is held</strong> is enabled. Bindings without a primary button are not
 saved. The hotkey commands are the same as in <a href="hotkey-config.html">HotKey Config</a>.</p>
+<p>Two options below the list apply to the selected port and are saved immediately:</p>
+<ul>
+	<li><strong>Freeze game input while a modifier is held:</strong> while the Modifier Button of any binding on
+	the port is held, the game sees that port's NES buttons as they were just before the modifier was pressed. The
+	modifier itself never reaches the game. After the modifier is released, buttons that were pressed during the hold
+	are ignored until they are released and pressed again, so the primary button of a combination does not leak into
+	the game. This allows game buttons to be reused as hotkey combinations.</li>
+	<li><strong>Pause emulation while a modifier is held:</strong> emulation pauses while the Modifier Button of any
+	binding on the port is held and resumes on release. Emulation stays paused if it was already paused, or if the
+	pause state was changed during the hold.</li>
+</ul>
+<p>Both options respond only to a Modifier Button bound to a gamepad button. A Modifier Button bound to a keyboard
+key, and bindings without a Modifier Button, do not trigger them.</p>
 
 <h2 id="gamepad-navigation">Navigating menus with a gamepad</h2>
 <p>The <strong>Open Gamepad Menu</strong> hotkey has no default key and is meant to be bound on the Hotkey
