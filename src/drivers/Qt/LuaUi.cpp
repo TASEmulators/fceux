@@ -32,9 +32,11 @@
 #include <QApplication>
 #include <QBoxLayout>
 #include <QColor>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDateTime>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
 #include <QFile>
@@ -46,6 +48,8 @@
 #include <QHeaderView>
 #include <QIcon>
 #include <QKeySequence>
+#include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QMainWindow>
 #include <QMessageBox>
@@ -56,10 +60,16 @@
 #include <QModelIndex>
 #include <QPixmap>
 #include <QPointer>
+#include <QPushButton>
+#include <QScopedPointer>
 #include <QScrollArea>
+#include <QSignalBlocker>
 #include <QSpacerItem>
 #include <QSpinBox>
 #include <QSplitter>
+#include <QTextBrowser>
+#include <QTextBlock>
+#include <QTextLayout>
 #include <QStackedWidget>
 #include <QTableWidget>
 #include <QTabWidget>
@@ -79,6 +89,7 @@
 #include "../../fceulua.h"
 
 #include "Qt/LuaUi.h"
+#include "Qt/LuaSourceDebugger.h"
 #include "Qt/ConsoleWindow.h"
 #include "Qt/ConsoleUtilities.h"
 #include "Qt/fceuWrapper.h"
@@ -1013,7 +1024,7 @@ void SignalRelay::deliver(const Conn &c, void **args)
 //----------------------------------------------------
 // Widget class aliases
 //----------------------------------------------------
-static QString widgetClassFor(const std::string &name)
+static const std::map<std::string, const char *> &widgetAliases()
 {
 	static const std::map<std::string, const char *> aliases = {
 		{"button", "QPushButton"}, {"pushbutton", "QPushButton"},
@@ -1041,6 +1052,12 @@ static QString widgetClassFor(const std::string &name)
 		{"calendar", "QCalendarWidget"}, {"keysequenceedit", "QKeySequenceEdit"},
 		{"line", "QFrame"},
 	};
+	return aliases;
+}
+
+static QString widgetClassFor(const std::string &name)
+{
+	const auto &aliases = widgetAliases();
 	std::string lower = name;
 	std::transform(lower.begin(), lower.end(), lower.begin(), ::tolower);
 	auto it = aliases.find(lower);
@@ -1051,7 +1068,7 @@ static QString widgetClassFor(const std::string &name)
 	return QString::fromStdString(name);
 }
 
-static QString layoutClassFor(const std::string &name, bool &ok)
+static const std::map<std::string, const char *> &layoutAliases()
 {
 	static const std::map<std::string, const char *> aliases = {
 		{"vbox", "QVBoxLayout"}, {"vertical", "QVBoxLayout"}, {"v", "QVBoxLayout"},
@@ -1060,6 +1077,12 @@ static QString layoutClassFor(const std::string &name, bool &ok)
 		{"qvboxlayout", "QVBoxLayout"}, {"qhboxlayout", "QHBoxLayout"},
 		{"qgridlayout", "QGridLayout"}, {"qformlayout", "QFormLayout"},
 	};
+	return aliases;
+}
+
+static QString layoutClassFor(const std::string &name, bool &ok)
+{
+	const auto &aliases = layoutAliases();
 	std::string lower = name;
 	std::transform(lower.begin(), lower.end(), lower.begin(), ::tolower);
 	auto it = aliases.find(lower);
@@ -1467,6 +1490,514 @@ static QMetaMethod findSignal(QObject *obj, const std::string &name)
 		}
 	}
 	return QMetaMethod();
+}
+
+//----------------------------------------------------
+// Lua UI reference
+//----------------------------------------------------
+namespace
+{
+	class ReferenceDialog : public QDialog
+	{
+		Q_DECLARE_TR_FUNCTIONS(LuaUiReference)
+
+	public:
+		explicit ReferenceDialog(QWidget *parent);
+
+	private:
+		struct Member
+		{
+			QString name, details;
+		};
+		struct Group
+		{
+			QString title;
+			QList<Member> members;
+		};
+		struct Widget
+		{
+			QString className, example;
+			QStringList aliases;
+			QList<Group> groups;
+			bool inspected = false;
+
+			bool matchesName(const QString &query) const
+			{
+				return className.contains(query, Qt::CaseInsensitive) ||
+					aliases.join(' ').contains(query, Qt::CaseInsensitive);
+			}
+		};
+
+		static QString code(const QString &text)
+		{
+			return "<code>" + text.toHtmlEscaped() + "</code>";
+		}
+
+		static QString highlightedCode(const QString &text, const QTextBrowser *browser)
+		{
+			const bool dark = browser->palette().color(QPalette::Base).lightness() < 128;
+			QTextDocument document(text);
+			LuaSyntaxHighlighter highlighter(&document);
+			highlighter.setTheme(dark ? LuaSyntaxTheme::dark() : LuaSyntaxTheme::light());
+
+			QString html = "<pre>";
+			for (auto block = document.begin(); block.isValid(); block = block.next())
+			{
+				const QString line = block.text();
+				int end = 0;
+				const auto formats = block.layout()->formats();
+				for (const auto &range : formats)
+				{
+					html += line.mid(end, range.start - end).toHtmlEscaped();
+					html += "<span style=\"color:" + range.format.foreground().color().name();
+					if (range.format.fontWeight() == QFont::Bold) html += ";font-weight:bold";
+					if (range.format.fontItalic()) html += ";font-style:italic";
+					html += "\">" + line.mid(range.start, range.length).toHtmlEscaped() + "</span>";
+					end = range.start + range.length;
+				}
+				html += line.mid(end).toHtmlEscaped();
+				if (block.next().isValid()) html += '\n';
+			}
+			return html + "</pre>";
+		}
+
+		static QTextBrowser *page(QTabWidget *tabs, const QString &title, const QString &html)
+		{
+			auto *browser = new QTextBrowser(tabs);
+			browser->setHtml(html);
+			tabs->addTab(browser, title);
+			return browser;
+		}
+
+		static QString script(const QString &body)
+		{
+			return "local dlg = ui.dialog{\n  title = \"Lua UI example\", layout = \"vbox\",\n" +
+				body + "\n}\ndlg:show()\n\nwhile true do\n  emu.frameadvance()\nend\n";
+		}
+
+#ifdef __QT_UI_TOOLS__
+		void inspect(Widget &entry);
+		void filter();
+		void showWidget(int index);
+
+		QUiLoader loader;
+		QList<Widget> catalog;
+		QComboBox *scope = nullptr;
+		QLineEdit *search = nullptr;
+		QListWidget *results = nullptr;
+		QTextBrowser *details = nullptr;
+		QPushButton *copy = nullptr;
+		QString currentExample;
+#endif
+	};
+
+	ReferenceDialog::ReferenceDialog(QWidget *parent) : QDialog(parent)
+	{
+		setObjectName("luaUiReference");
+		setWindowTitle(tr("Lua UI Reference"));
+		resize(850, 640);
+
+		auto *layout = new QVBoxLayout(this);
+		auto *tabs = new QTabWidget(this);
+		layout->addWidget(tabs);
+
+		const QString quickStart = script(
+			"  { class = \"button\", name = \"button\", text = \"Click me\",\n"
+			"    on = { [\"clicked(bool)\"] = function(w, checked)\n"
+			"      print(w.text)\n"
+			"      w.text = \"Clicked\"\n"
+			"    end } },");
+		auto *quickStartPage = page(tabs, tr("Quick Start"), QString());
+		quickStartPage->setHtml(
+			tr("<h2>Build your first window</h2>"
+				"<p>Save this as a Lua script and run it in FCEUX. <code>ui.dialog</code> builds a hidden window; "
+				"<code>dlg:show()</code> displays it. The frame loop keeps the script and its window alive. "
+				"Stop the script to close the window.</p>"
+				"<p>Clicking the button runs the callback. Its first argument is the widget handle; "
+				"the remaining arguments come from the signal. Read and write properties through the handle, "
+				"as with <code>w.text</code> below.</p>") +
+			highlightedCode(quickStart, quickStartPage) +
+			tr("<p>Use the Widgets tab to find other classes, properties and signals. "
+				"The bundled <code>UiDialogExample.lua</code> demonstrates tabs, grids, lists and tables.</p>"));
+
+		auto *widgetPage = new QWidget(tabs);
+		auto *widgetLayout = new QVBoxLayout(widgetPage);
+		tabs->addTab(widgetPage, tr("Widgets"));
+
+#ifdef __QT_UI_TOOLS__
+		const std::map<QString, QString> examples = {
+			{"QCheckBox", "  { class = \"checkbox\", text = \"Freeze\", checked = false,\n"
+				"    on = { [\"toggled(bool)\"] = function(w, checked) print(checked) end } },"},
+			{"QComboBox", "  { class = \"combobox\", items = { \"Easy\", \"Hard\" }, currentIndex = 0,\n"
+				"    on = { [\"currentIndexChanged(int)\"] = function(w, i) print(i, w.currentText) end } },"},
+			{"QLabel", "  { class = \"label\", text = \"Ready\", alignment = \"AlignCenter\" },"},
+			{"QLineEdit", "  { class = \"lineedit\", placeholderText = \"Enter a name\",\n"
+				"    on = { [\"editingFinished()\"] = function(w) print(w.text) end } },"},
+			{"QListWidget", "  { class = \"listwidget\", items = { \"Mario\", \"Luigi\" },\n"
+				"    on = { [\"currentTextChanged(QString)\"] = function(w, text) print(text) end } },"},
+			{"QProgressBar", "  { class = \"progressbar\", minimum = 0, maximum = 100, value = 40 },"},
+			{"QPushButton", "  { class = \"button\", text = \"Click me\",\n"
+				"    on = { [\"clicked(bool)\"] = function(w, checked) print(w.text) end } },"},
+			{"QSlider", "  { class = \"slider\", orientation = \"Horizontal\", minimum = 0, maximum = 100,\n"
+				"    on = { [\"valueChanged(int)\"] = function(w, value) print(value) end } },"},
+			{"QSpinBox", "  { class = \"spinbox\", minimum = 0, maximum = 255, value = 32,\n"
+				"    on = { [\"valueChanged(int)\"] = function(w, value) print(value) end } },"},
+			{"QTabWidget", "  { class = \"tabs\",\n"
+				"    { class = \"page\", tab = \"Status\", { class = \"label\", text = \"Ready\" } },\n"
+				"    { class = \"page\", tab = \"Options\", { class = \"checkbox\", text = \"Enabled\" } },\n"
+				"  },"},
+		};
+
+		QStringList classes;
+		for (const auto &name : loader.availableWidgets())
+		{
+			classes.append(widgetClassFor(name.toStdString()));
+		}
+		classes.removeDuplicates();
+		classes.sort(Qt::CaseInsensitive);
+		for (const auto &name : classes)
+		{
+			Widget entry;
+			entry.className = name;
+			for (const auto &alias : widgetAliases())
+			{
+				if (name == QLatin1String(alias.second))
+				{
+					entry.aliases.append(QString::fromStdString(alias.first));
+				}
+			}
+			const auto example = examples.find(name);
+			if (example != examples.end())
+			{
+				entry.example = script(example->second);
+			}
+			catalog.append(std::move(entry));
+		}
+
+		auto *filters = new QHBoxLayout();
+		scope = new QComboBox(widgetPage);
+		scope->addItem(tr("Common Widgets"));
+		scope->addItem(tr("All Widgets"));
+		scope->setAccessibleName(tr("Widget scope"));
+		filters->addWidget(scope);
+		search = new QLineEdit(widgetPage);
+		search->setPlaceholderText(tr("Search by alias, class, property, or signal"));
+		search->setAccessibleName(tr("Search widgets"));
+		search->setClearButtonEnabled(true);
+		filters->addWidget(search, 1);
+		widgetLayout->addLayout(filters);
+
+		auto *splitter = new QSplitter(widgetPage);
+		results = new QListWidget(splitter);
+		results->setAccessibleName(tr("Matching widgets"));
+		details = new QTextBrowser(splitter);
+		details->setAccessibleName(tr("Widget reference"));
+		splitter->setStretchFactor(1, 1);
+		splitter->setSizes({240, 570});
+		widgetLayout->addWidget(splitter);
+		copy = new QPushButton(tr("Copy Lua Example"), widgetPage);
+		widgetLayout->addWidget(copy, 0, Qt::AlignRight);
+
+		connect(scope, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this]() { filter(); });
+		connect(search, &QLineEdit::textChanged, this, [this]() { filter(); });
+		connect(results, &QListWidget::currentItemChanged, this, [this](QListWidgetItem *item)
+		{
+			showWidget(item ? item->data(Qt::UserRole).toInt() : -1);
+		});
+		connect(copy, &QPushButton::clicked, this, [this]()
+		{
+			QApplication::clipboard()->setText(currentExample);
+		});
+		filter();
+#else
+		auto *unavailable = new QLabel(tr("The widget catalog and script-created UI require Qt UiTools. "
+			"This build of FCEUX was compiled without it."), widgetPage);
+		unavailable->setWordWrap(true);
+		widgetLayout->addWidget(unavailable);
+		widgetLayout->addStretch();
+#endif
+
+		QString layouts = tr("<h2>Layouts and spec keys</h2>"
+			"<p>A spec is a Lua table. Array entries are child specs, in order. A widget with children "
+			"usually gets a vertical layout when none is specified. Containers such as <code>tabs</code> "
+			"and <code>scrollarea</code> accept children directly. Use a table with <code>layout</code> "
+			"but no <code>class</code> for a nested layout.</p>"
+			"<ul><li><code>vbox</code> / <code>hbox</code>: stack children vertically / horizontally.</li>"
+			"<li><code>grid</code>: place children with zero-based <code>row</code> and <code>col</code> "
+			"(<code>column</code>), and optional <code>rowspan</code> / <code>colspan</code>. "
+			"Without a position, placement follows array order using <code>columns</code> (default 2).</li>"
+			"<li><code>form</code>: one child per row, with an optional <code>label</code>.</li></ul>"
+			"<h3>Common keys</h3><ul>"
+			"<li><code>class</code>: widget alias or Qt class. The root defaults to <code>QDialog</code>.</li>"
+			"<li><code>name</code>: object name; find the child as <code>dlg.name</code>.</li>"
+			"<li><code>layout</code>: layout to use for this widget's children.</li>"
+			"<li><code>on</code>: map of signal names or signatures to Lua callback functions.</li>"
+			"<li><code>tab</code>: page title in tabs or a toolbox; defaults to <code>title</code>, then <code>name</code>.</li>"
+			"<li><code>stretch</code>: stretch factor in box layouts. <code>align</code>: placement flags such as "
+			"<code>\"AlignRight|AlignTop\"</code>; distinct from a widget's <code>alignment</code> property.</li>"
+			"<li><code>{ stretch = 1 }</code>: add stretch in a box layout. "
+			"<code>{ spacer = \"horizontal\" }</code> or <code>\"vertical\"</code>: expanding grid spacer.</li>"
+			"<li>Other named keys set widget or layout properties. For example, <code>title</code> is an alias "
+			"for <code>windowTitle</code>.</li></ul><h3>Layout names and aliases</h3><ul>");
+		for (const auto &name : { "QVBoxLayout", "QHBoxLayout", "QGridLayout", "QFormLayout" })
+		{
+			QStringList aliases;
+			for (const auto &alias : layoutAliases())
+			{
+				if (std::strcmp(name, alias.second) == 0)
+				{
+					aliases.append(code(QString::fromStdString(alias.first)));
+				}
+			}
+			layouts += "<li>" + code(QLatin1String(name)) + ": " + aliases.join(", ") + "</li>";
+		}
+		page(tabs, tr("Layouts and Specs"), layouts + "</ul>");
+		page(tabs, tr("Widget Handles"),
+			tr("<h2>Widget handles</h2>"
+				"<p><code>ui.dialog(spec)</code> and <code>ui.load(path)</code> return a handle. "
+				"A field lookup checks handle methods, then named children, then widget properties. "
+				"Use <code>:widget(name)</code> or <code>:get(property)</code> to avoid name conflicts.</p>"
+				"<ul><li><code>h:show()</code>, <code>h:hide()</code>, <code>h:close()</code>, "
+				"<code>h:raise()</code>: control visibility and stacking. Closing a script window leaves its handle valid.</li>"
+				"<li><code>h:exec()</code>: run a dialog modally and return its result code.</li>"
+				"<li><code>h:get(property)</code>, <code>h:set(property, value)</code>: read or write a property.</li>"
+				"<li><code>h:widget(name)</code> (alias <code>child</code>): find a named descendant or return <code>nil</code>.</li>"
+				"<li><code>h:on(signal, fn)</code> (alias <code>onsignal</code>): connect a callback. "
+				"Use the full signature, such as <code>\"valueChanged(int)\"</code>, to select an overload. "
+				"Callbacks cannot call <code>emu.frameadvance()</code>.</li>"
+				"<li><code>h:call(method, ...)</code>: invoke a Qt slot or invokable method by name.</li>"
+				"<li><code>h:adjustsize()</code>: resize to the layout's preferred size.</li>"
+				"<li><code>h:valid()</code>, <code>h:name()</code>, <code>h:class()</code>: check whether the "
+				"widget still exists, or get its object name or class.</li>"
+				"<li><code>h:destroy()</code>: delete the widget and invalidate its handle.</li></ul>"
+				"<h3>Property values</h3>"
+				"<p>Use Lua booleans, numbers and strings for simple Qt types. Enums accept names such as "
+				"<code>\"Horizontal\"</code> or numbers; combine flag names with <code>|</code>. "
+				"Lists use tables, and sizes, points and rectangles use named fields such as "
+				"<code>width</code>, <code>height</code>, <code>x</code> and <code>y</code>. "
+				"Not every Qt type can be converted to or from Lua.</p>"));
+
+		auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
+		auto *copyQuickStart = buttons->addButton(tr("Copy Quick Start"), QDialogButtonBox::ActionRole);
+		connect(copyQuickStart, &QPushButton::clicked, this, [quickStart]()
+		{
+			QApplication::clipboard()->setText(quickStart);
+		});
+		connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::close);
+		layout->addWidget(buttons);
+	}
+
+#ifdef __QT_UI_TOOLS__
+	void ReferenceDialog::inspect(Widget &entry)
+	{
+		if (entry.inspected) return;
+		entry.inspected = true;
+
+		QScopedPointer<QWidget> widget(loader.createWidget(entry.className));
+		if (!widget) return;
+
+		const QMetaObject *meta = widget->metaObject();
+		// Qt Designer can return an internal subclass of the requested widget.
+		for (const QMetaObject *base = meta; base; base = base->superClass())
+		{
+			if (entry.className == QLatin1String(base->className()))
+			{
+				meta = base;
+				break;
+			}
+		}
+
+		Group extras{tr("Lua property shortcuts"), {}};
+		const auto addExtra = [&extras](const char *name, const QString &description)
+		{
+			extras.members.append(Member{QLatin1String(name), description.toHtmlEscaped()});
+		};
+		if (meta->indexOfProperty("title") < 0)
+			addExtra("title", tr("Alias for windowTitle."));
+		if (meta->indexOfProperty("tooltip") < 0)
+			addExtra("tooltip", tr("Alias for toolTip."));
+		if (qobject_cast<QComboBox *>(widget.data()) || qobject_cast<QListWidget *>(widget.data()))
+			addExtra("items", tr("Read/write Lua array of strings. Setting it replaces the items."));
+		if (qobject_cast<QListWidget *>(widget.data()))
+		{
+			addExtra("currentText", tr("Read-only string, or nil if there is no current item."));
+			addExtra("selectedItems", tr("Read-only Lua array of selected item texts."));
+		}
+		if (qobject_cast<QTableWidget *>(widget.data()) || qobject_cast<QTreeWidget *>(widget.data()))
+			addExtra("horizontalHeaderLabels", tr("Write-only Lua array of strings."));
+		if (qobject_cast<QTableWidget *>(widget.data()))
+			addExtra("verticalHeaderLabels", tr("Write-only Lua array of strings."));
+		entry.groups.append(std::move(extras));
+
+		Group properties{tr("Properties"), {}}, inheritedProperties{tr("Inherited properties"), {}};
+		for (int i = 0; i < meta->propertyCount(); ++i)
+		{
+			const auto property = meta->property(i);
+			if (meta->indexOfProperty(property.name()) != i) continue;
+			const int type = property.userType();
+			if (type == QMetaType::UnknownType) continue;
+			const bool isEnum = property.isEnumType() || property.isFlagType() || typeIsEnum(type);
+			const bool isVariant = type == QMetaType::QVariant;
+			const Value decoded = (isEnum || isVariant) ? Value() : fromVariant(variantOfType(type, nullptr));
+			const bool readable = property.isReadable() && (isEnum || isVariant || !decoded.isNil());
+			bool writable = property.isWritable() && (isEnum || isVariant);
+			if (property.isWritable() && !writable)
+			{
+				// Try Lua values through the same converter as a script, without calling the setter.
+				static const Value samples[] = {
+					Value(false), Value(0), Value(0.5), Value(""), Value::newList(), Value::newMap()
+				};
+				QVariant converted;
+				std::string error;
+				const auto canWrite = [&](const Value &value)
+				{
+					return toVariant(value, type, QMetaEnum(), meta, converted, error);
+				};
+				writable = std::any_of(std::begin(samples), std::end(samples), canWrite) ||
+					(!decoded.isNil() && canWrite(decoded));
+			}
+			if (!readable && !writable) continue;
+			const QString access = writable ? (readable ? tr("read/write") : tr("write-only")) : tr("read-only");
+			QString description = code(QString::fromLatin1(property.typeName())) + " &mdash; " + access.toHtmlEscaped();
+			if (property.isEnumType())
+			{
+				QStringList keys;
+				const auto enumeration = property.enumerator();
+				for (int key = 0; key < enumeration.keyCount(); ++key)
+					keys.append(code(QString::fromLatin1(enumeration.key(key))));
+				if (!keys.isEmpty())
+					description += "<br>" + keys.join(", ");
+			}
+			auto &group = i < meta->propertyOffset() ? inheritedProperties : properties;
+			group.members.append(Member{QString::fromLatin1(property.name()), description});
+		}
+
+		Group ownSignals{tr("Signals"), {}}, inheritedSignals{tr("Inherited signals"), {}};
+		for (int i = 0; i < meta->methodCount(); ++i)
+		{
+			const auto method = meta->method(i);
+			if (method.methodType() != QMetaMethod::Signal) continue;
+			const auto signature = method.methodSignature();
+			if (meta->indexOfSignal(signature.constData()) != i) continue;
+			QStringList args{QStringLiteral("widget")};
+			const auto names = method.parameterNames();
+			const auto types = method.parameterTypes();
+			for (int arg = 0; arg < types.size(); ++arg)
+			{
+				const auto &type = types.at(arg);
+				QString label = names.at(arg).isEmpty() ? QString("arg%1").arg(arg + 1) : QString::fromLatin1(names.at(arg));
+				if (type == "QListWidgetItem*" || type == "QTreeWidgetItem*")
+					label += tr(" (text or nil)");
+				else if (type == "QTableWidgetItem*")
+					label += tr(" ({row, column, text} or nil)");
+				else if (method.parameterType(arg) == QMetaType::UnknownType || type.endsWith('*'))
+					label += tr(" (nil)");
+				args.append(label);
+			}
+			auto &group = i < meta->methodOffset() ? inheritedSignals : ownSignals;
+			group.members.append(Member{QString::fromLatin1(signature),
+				tr("Lua arguments: %1").arg(code(args.join(", ")))});
+		}
+
+		const auto appendGroup = [&entry](Group &group)
+		{
+			std::sort(group.members.begin(), group.members.end(), [](const Member &a, const Member &b)
+			{
+				return a.name.compare(b.name, Qt::CaseInsensitive) < 0;
+			});
+			entry.groups.append(std::move(group));
+		};
+		appendGroup(properties);
+		appendGroup(ownSignals);
+		appendGroup(inheritedProperties);
+		appendGroup(inheritedSignals);
+	}
+
+	void ReferenceDialog::filter()
+	{
+		const auto *previous = results->currentItem();
+		const int previousIndex = previous ? previous->data(Qt::UserRole).toInt() : -1;
+		const QSignalBlocker blocker(results);
+		results->clear();
+		const QString query = search->text().trimmed();
+		QListWidgetItem *selection = nullptr;
+		for (int i = 0; i < catalog.size(); ++i)
+		{
+			auto &entry = catalog[i];
+			if (scope->currentIndex() == 0 && entry.example.isEmpty()) continue;
+			if (!entry.matchesName(query))
+			{
+				inspect(entry);
+				const bool matches = std::any_of(entry.groups.cbegin(), entry.groups.cend(), [&query](const Group &group)
+				{
+					return std::any_of(group.members.cbegin(), group.members.cend(), [&query](const Member &member)
+					{
+						return member.name.contains(query, Qt::CaseInsensitive);
+					});
+				});
+				if (!matches) continue;
+			}
+			const auto text = entry.aliases.isEmpty() ? entry.className :
+				QString("%1 (%2)").arg(entry.aliases.first(), entry.className);
+			auto *item = new QListWidgetItem(text, results);
+			item->setData(Qt::UserRole, i);
+			if (i == previousIndex) selection = item;
+		}
+		results->setCurrentItem(selection ? selection : results->item(0));
+		const auto *current = results->currentItem();
+		showWidget(current ? current->data(Qt::UserRole).toInt() : -1);
+	}
+
+	void ReferenceDialog::showWidget(int index)
+	{
+		currentExample.clear();
+		copy->setEnabled(false);
+		if (index < 0)
+		{
+			details->setPlainText(tr("No matching widgets. Try another search or select All Widgets."));
+			return;
+		}
+		auto &entry = catalog[index];
+		inspect(entry);
+		QString html = "<h2>" + entry.className.toHtmlEscaped() + "</h2>";
+		if (!entry.aliases.isEmpty())
+			html += "<p>" + tr("Lua aliases: %1").arg(code(entry.aliases.join(", "))) + "</p>";
+		if (entry.className == "QFrame" && entry.aliases.contains("line"))
+			html += tr("<p><code>line</code> creates a horizontal rule by default.</p>");
+		if (entry.groups.isEmpty())
+		{
+			details->setHtml(html + tr("<p>Qt could not create this widget to inspect it.</p>"));
+			return;
+		}
+
+		const QString query = search->text().trimmed();
+		const bool showAll = entry.matchesName(query);
+		if (showAll && !entry.example.isEmpty())
+			html += "<h3>" + tr("Lua example").toHtmlEscaped() + "</h3>" + highlightedCode(entry.example, details);
+		html += tr("<p>Only properties that Lua can read or write are listed. Access labels describe what Lua supports. "
+			"Pass a signal signature to <code>h:on(signature, fn)</code>. The first callback argument is "
+			"always the widget handle.</p>");
+		for (const auto &group : entry.groups)
+		{
+			QString rows;
+			for (const auto &member : group.members)
+			{
+				if (showAll || member.name.contains(query, Qt::CaseInsensitive))
+					rows += "<tr><td>" + code(member.name) + "</td><td>" + member.details + "</td></tr>";
+			}
+			if (!rows.isEmpty())
+				html += "<h3>" + group.title.toHtmlEscaped() + "</h3><table cellspacing=\"6\">" + rows + "</table>";
+		}
+		details->setHtml(html);
+		currentExample = entry.example;
+		copy->setEnabled(!currentExample.isEmpty());
+	}
+#endif
+}
+
+QDialog *createReferenceDialog(QWidget *parent)
+{
+	return new ReferenceDialog(parent);
 }
 
 //----------------------------------------------------

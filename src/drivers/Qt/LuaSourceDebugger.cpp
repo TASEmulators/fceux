@@ -25,6 +25,7 @@
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QScrollBar>
 #include <QSettings>
@@ -35,6 +36,7 @@
 #include "Qt/LuaSourceDebugger.h"
 #include "Qt/LuaControl.h"
 #include "Qt/LuaConsoleOutput.h"
+#include "Qt/LuaUi.h"
 #include "Qt/ConsoleUtilities.h"
 #include "Qt/fceuWrapper.h"
 #include "Qt/nes_shm.h"
@@ -137,7 +139,7 @@ void LuaSyntaxHighlighter::highlightBlock(const QString &text)
 		"loadfile", "loadstring", "next", "pairs", "pcall", "print", "rawequal", "rawget", "rawset",
 		"require", "select", "setfenv", "setmetatable", "tonumber", "tostring", "type", "unpack",
 		"xpcall", "_G", "_VERSION", "string", "table", "math", "io", "os", "debug", "coroutine",
-		"package", "emu", "memory", "rom", "ppu", "gui", "input", "joypad", "savestate", "movie",
+		"package", "emu", "memory", "rom", "ppu", "gui", "ui", "input", "joypad", "savestate", "movie",
 		"sound", "zapper", "bit", "taseditor", "FCEU", "SNES", "AND", "OR", "XOR", "SHIFT", "BIT" };
 
 	auto fmt = [](const QColor &c, bool italic = false, bool bold = false) {
@@ -1402,6 +1404,19 @@ QMenuBar *LuaSourceDebuggerDialog_t::buildMenuBar(void)
 			layoutMenu->addAction(act);
 		}
 	}
+
+	menu = menuBar->addMenu(tr("&Help"));
+	act = menu->addAction(tr("Lua UI &Reference"));
+	connect(act, &QAction::triggered, this, [this, reference = QPointer<QDialog>()]() mutable
+	{
+		if (!reference)
+		{
+			reference = LuaUi::createReferenceDialog(this);
+		}
+		reference->showNormal();
+		reference->raise();
+		reference->activateWindow();
+	});
 
 	return menuBar;
 }

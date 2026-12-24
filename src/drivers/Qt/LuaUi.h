@@ -24,7 +24,7 @@
 // has performed the request. A caller on the emulator thread must release the
 // emulator lock first, since GUI slots take that lock.
 //
-// Lua and Qt types never cross this interface; values travel as LuaUi::Value.
+// Script values cross the Lua/Qt bridge as LuaUi::Value.
 #pragma once
 
 #include <cstddef>
@@ -32,8 +32,14 @@
 #include <utility>
 #include <vector>
 
+class QDialog;
+class QWidget;
+
 namespace LuaUi
 {
+	// GUI thread only. The caller owns the dialog through its Qt parent.
+	QDialog *createReferenceDialog(QWidget *parent);
+
 	struct Value
 	{
 		enum Type { Nil, Bool, Number, String, List, Map };

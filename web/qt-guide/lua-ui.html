@@ -88,6 +88,9 @@ methods and react to widget signals. Any widget class from the Qt Widgets module
 	<li><a href="#example">Example</a></li>
 </ul>
 
+<p>For an in-app quick start and searchable catalog, open
+<a href="lua-debugger.html#menu-help"><strong>Help &gt; Lua UI Reference</strong></a> in the Lua Source Debugger.</p>
+
 <h2 id="building">Building a dialog from a table: <code>ui.dialog(spec)</code></h2>
 <p><code>ui.dialog</code> creates a hidden top level window from a nested table and returns a
 <a href="#handles">handle</a> for it. Call <code>:show()</code> to display it. Each table describes one
@@ -151,7 +154,9 @@ widget was destroyed returns <code>nil</code>; writing raises an error. <code>ui
 <code>ui.onguithread()</code> and <code>ui.registerupdate(fn)</code> are described below.</p>
 
 <h2 id="properties">Properties and values</h2>
-<p>Any <code>Q_PROPERTY</code> of the widget can be read or written. Values convert as follows:</p>
+<p>Lua can read or write a widget's Qt properties when the property allows that operation and its
+value can be converted by the Lua UI bridge. The in-app reference lists only properties with Lua
+support and labels the supported access. Values convert as follows:</p>
 <table>
 	<thead><tr><th>Qt type</th><th>Lua value</th></tr></thead>
 	<tbody>
