@@ -89,3 +89,90 @@ after resuming the information area briefly shows how many snapshots were discar
 count. When paused or rewound, it shows the current frame, the time and the current snapshot number. It shows
 <code>State recorder is not running</code> when the recorder is off, and <code>State recorder is off
 (hardcore)</code> while hardcore mode is active.</p>
+
+<h2 id="gamepad-control">Controlling the widgets with a gamepad</h2>
+<p>Both widgets follow the save state and State Recorder hotkeys, so they can be operated entirely from a gamepad
+by binding those hotkeys on the <a href="gamepad-config.html#hotkey-bindings">Hotkey Bindings</a> tab of
+<strong>Options &gt; GamePad Config</strong>. The State Slot Viewer moves its highlighted slot when the selected
+slot changes, and the State Recorder Timeline moves its playhead when a recorded snapshot is loaded.</p>
+
+<h3 id="gamepad-commands">Useful hotkey commands</h3>
+<table>
+	<thead>
+		<tr><th>Hotkey command</th><th>Effect on the widgets</th></tr>
+	</thead>
+	<tbody>
+		<tr><td><strong>Select Previous State Slot</strong>, <strong>Select Next State Slot</strong></td><td>Move the
+		selected slot in the State Slot Viewer one cell left or right, in the same order as the mouse wheel.</td></tr>
+		<tr><td><strong>Select Previous State Slot Bank</strong>, <strong>Select Next State Slot Bank</strong></td>
+		<td>Switch to the neighboring state bank.</td></tr>
+		<tr><td><strong>Save State</strong>, <strong>Load State</strong></td><td>Save to or load from the slot
+		selected in the State Slot Viewer. The cell picture updates after a save.</td></tr>
+		<tr><td><strong>Load Previous Recorded State</strong>, <strong>Load Next Recorded State</strong></td><td>Step
+		the State Recorder Timeline playhead back or forward by one snapshot, like the rewind and fast forward
+		buttons.</td></tr>
+		<tr><td><strong>Pause</strong></td><td>Pauses or resumes emulation, like the play/pause button of the
+		timeline.</td></tr>
+	</tbody>
+</table>
+<p>These commands have no default gamepad binding. Except for <strong>Save State</strong>, <strong>Load
+State</strong> and <strong>Pause</strong>, they also have no default keyboard key.</p>
+
+<h3 id="gamepad-binding-steps">Creating the bindings</h3>
+<p>A standard controller has few buttons that the game does not use, so the usual approach is to pick one button
+as a <em>modifier</em> and combine it with the D-pad or other buttons. For example, with L1 as the modifier:</p>
+<table>
+	<thead>
+		<tr><th>Modifier Button</th><th>Primary Button</th><th>On Press</th></tr>
+	</thead>
+	<tbody>
+		<tr><td>L1</td><td>D-pad Left</td><td>Select Previous State Slot</td></tr>
+		<tr><td>L1</td><td>D-pad Right</td><td>Select Next State Slot</td></tr>
+		<tr><td>L1</td><td>D-pad Up</td><td>Load State</td></tr>
+		<tr><td>L1</td><td>D-pad Down</td><td>Save State</td></tr>
+		<tr><td>R1</td><td>D-pad Left</td><td>Load Previous Recorded State</td></tr>
+		<tr><td>R1</td><td>D-pad Right</td><td>Load Next Recorded State</td></tr>
+		<tr><td>R1</td><td>D-pad Up</td><td>Pause</td></tr>
+	</tbody>
+</table>
+<ol>
+	<li>Open <strong>Options &gt; GamePad Config</strong>, choose the port and device, and select the
+	<strong>Hotkey Bindings</strong> tab.</li>
+	<li>Click <strong>New</strong>. In <strong>Add/Edit Gamepad Key Mapping</strong>, click <strong>Change</strong>
+	next to <strong>Modifier Button</strong> and press the modifier button on the gamepad, then do the same for
+	<strong>Primary Button</strong>.</li>
+	<li>Click <strong>Change</strong> next to <strong>On Press</strong>, pick the command in <strong>Select Gamepad
+	Hotkey Command</strong>, and click <strong>OK</strong>. Leave <strong>On Release</strong> empty.</li>
+	<li>Repeat for each binding, then enable the modifier options described below.</li>
+	<li>Click <strong>Save</strong> in the <strong>Mapping Profile</strong> group. The bindings are stored in the
+	port's profile.</li>
+</ol>
+<p>A binding triggers once each time the combination is pressed. Holding it does not repeat the command, so step
+through slots or snapshots by pressing the primary button repeatedly while keeping the modifier held. The modifier
+and primary button can be pressed in either order. When a binding also has an <strong>On Release</strong> command,
+that command runs when either button of the combination is released.</p>
+
+<h3 id="gamepad-modifier-options">Keeping hotkeys out of the game</h3>
+<p>By default, every button of a binding still reaches the game: pressing L1 + D-pad Left would also move the
+player left. Two options below the binding list, set per port, prevent this:</p>
+<ul>
+	<li><strong>Freeze game input while a modifier is held:</strong> while the modifier of any binding on the port is
+	held, the game keeps seeing the buttons as they were just before the modifier went down, and never sees the
+	modifier itself. Buttons pressed during the hold are ignored after the modifier is released, until they are
+	released and pressed again. This allows game buttons such as Select, or the D-pad, to double as hotkey buttons
+	without affecting gameplay. Movie recording and the TAS Editor receive the filtered input.</li>
+	<li><strong>Pause emulation while a modifier is held:</strong> emulation pauses as soon as the modifier is pressed
+	and resumes when it is released. This is useful for the State Recorder Timeline: hold R1, press D-pad Left as
+	often as needed to rewind, D-pad Right to move forward again, and release R1 to continue from the loaded
+	snapshot. Because emulation stays paused during the hold, the first press loads the most recent snapshot, each
+	further press steps one snapshot, and the snapshots ahead of the playhead are kept until the modifier is
+	released. To stay paused after the release, pause
+	emulation before pressing the modifier.</li>
+</ul>
+<p>Both options are off by default and react only to a Modifier Button that is a gamepad button. Keyboard keys and
+bindings without a Modifier Button do not trigger them, and no filtering is applied during movie playback. See
+<a href="gamepad-config.html#hotkey-bindings">GamePad Config</a> for details.</p>
+<div class="note">Bindings for the State Recorder need a running recorder; start it or enable
+<strong>Auto Start Recorder at ROM Load</strong> in <a href="state-recorder-config.html">State Recorder Config</a>.
+The State Recorder is not available in <a href="retroachievements.html">RetroAchievements</a> hardcore
+mode.</div>
