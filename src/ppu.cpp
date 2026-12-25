@@ -72,6 +72,89 @@ static uint32 ppulut2[256];
 static uint32 ppulut3[128];
 
 static bool new_ppu_reset = false;
+// The selected PPU also selects the matching hardware timing model.
+static bool lastAccuracyMode = false;
+static uint8 oamCorruptionPending = 0, oamCorruptionRow = 0;
+static uint64 oamAddressWriteTime = 0;
+
+// The interpreter can cross PPU dot boundaries within one instruction.
+// Schedule vblank transitions in the same fixed-point timebase as X.count
+// so CPU register accesses can observe them before the outer PPU loop resumes.
+static uint64 vblankStartTime = 0, vblankEndTime = 0;
+static uint8 vblankPhase = 0; // 1: before set, 2: before NMI, 3: vblank
+static uint8 vblankSuppressed = 0;
+
+static INLINE uint64 CPUTime() { return (timestampbase + timestamp) * 48; }
+static INLINE unsigned int PPUDotTime() { return PAL ? 15 : 16; }
+// Sprite pattern data is fetched before the visible pixels. Keep pending
+// overlap events separate from the tile-sized host drawing batches.
+static uint64 spriteHitLineTime = 0, spriteHitDue = 0;
+static void SyncOAMBus(uint64 now);
+static void ClockRenderDot(unsigned int dot);
+static void ResetRenderPipeline();
+static void InterruptRenderFetch();
+static bool ScheduleRenderRead();
+static bool UseRenderPipeline();
+static uint8 spriteHitX = 255, spriteHitPattern = 0, spriteHitOverlap = 0;
+static INLINE void SyncSpriteHit(uint64 now)
+{
+	if (!newppu || !spriteHitLineTime) return;
+	if (PPU_status & 0x40) {
+		spriteHitOverlap = 0;
+		spriteHitDue = 0;
+		return;
+	}
+	for (unsigned int i = 0; i < 8 && spriteHitOverlap; ++i) {
+		if (!(spriteHitOverlap & (1 << i))) continue;
+		const unsigned int x = spriteHitX + i;
+		if (now < spriteHitLineTime + (x + 1) * PPUDotTime()) break;
+		spriteHitOverlap &= ~(1 << i);
+		if ((PPU[1] & 0x18) == 0x18 && (x >= 8 || (PPU[1] & 6) == 6)) {
+			const uint64 due = spriteHitLineTime + (x + 3) * PPUDotTime();
+			if (!spriteHitDue || due < spriteHitDue) spriteHitDue = due;
+		}
+	}
+	if (spriteHitDue && now >= spriteHitDue) {
+		PPU_status |= 0x40;
+		spriteHitDue = 0;
+	}
+}
+static void ScheduleVBlank(unsigned int dotsToStart, unsigned int vblankLines)
+{
+	const uint64 target = CPUTime() + X.count;
+	vblankStartTime = target + (dotsToStart + 1) * PPUDotTime();
+	vblankEndTime = vblankStartTime + (vblankLines * 341 + 1) * PPUDotTime();
+	vblankPhase = 1;
+	vblankSuppressed = 0;
+}
+
+static INLINE void SyncVBlank(uint64 now)
+{
+	if (vblankPhase == 1 && now >= vblankStartTime) {
+		if (!vblankSuppressed) PPU_status |= 0x80;
+		vblankPhase = 2;
+	}
+	if (vblankPhase == 2 && now >= vblankStartTime + 2 * PPUDotTime())
+		vblankPhase = 3;
+	if (vblankPhase == 3 && now >= vblankEndTime) {
+		PPU_status &= 0x1F;
+		vblankPhase = 0;
+	}
+}
+
+// Sample the PPU NMI output, not the edge latch in the CPU. In particular a
+// $2002 read or $2000 write can lower this line before the CPU samples it.
+bool FCEUPPU_SampleNMI()
+{
+	SyncSpriteHit(CPUTime());
+	SyncOAMBus(CPUTime());
+	if (!vblankPhase) return false;
+	SyncVBlank(CPUTime());
+	// The NMI output is inhibited at pre-render dot 1, one dot
+	// before the CPU-visible VBlank status bit is cleared.
+	return vblankPhase == 3 && CPUTime() + PPUDotTime() < vblankEndTime &&
+		(PPU_status & 0x80) && VBlankON;
+}
 
 int test = 0;
 
@@ -251,6 +334,7 @@ struct PPUREGS {
 			//else increment_hsc();
 			//do this instead:
 			increment_vs();  //yes, even if we're moving by 32
+            if(UseRenderPipeline()) increment_hsc();
 			return;
 		}
 
@@ -348,6 +432,28 @@ uint8 QTAINTRAM[2048];
 uint8 qtaintramreg;
 
 uint8 VRAMBuffer = 0, PPUGenLatch = 0;
+// The dynamic PPU I/O latch loses its charge when left undriven.
+// Decay varies with silicon and temperature; approximate it deterministically
+// at frame granularity, keeping separate lifetimes for partially driven bits.
+static const uint8 PPU_BUS_DECAY_FRAMES = 20;
+static uint8 ppuBusDecay[8];
+
+static void PPUDriveLatch(uint8 value, uint8 mask = 0xFF) {
+ if(!newppu) { PPUGenLatch=value; return; }
+ PPUGenLatch = (PPUGenLatch & ~mask) | (value & mask);
+ for (unsigned int bit = 0; bit < 8; ++bit)
+  if (mask & (1 << bit))
+   ppuBusDecay[bit] = PPU_BUS_DECAY_FRAMES;
+}
+
+static void PPUAgeLatch() {
+ if(!newppu) return;
+ for (unsigned int bit = 0; bit < 8; ++bit) {
+  if (ppuBusDecay[bit] && !--ppuBusDecay[bit])
+   PPUGenLatch &= ~(1 << bit);
+ }
+}
+
 uint8 *vnapage[4];
 uint8 PPUNTARAM = 0;
 uint8 PPUCHRRAM = 0;
@@ -375,6 +481,157 @@ static uint32 scanlines_per_frame;
 uint8 PPU[4];
 uint8 PPUSPL;
 uint8 NTARAM[0x800], PALRAM[0x20], SPRAM[0x100], SPRBUF[0x100];
+// A dot-clocked secondary OAM port for the New PPU. The host renderer
+// still builds its sprite list in scanline batches; OAMDATA and overflow
+// must instead observe the primary/secondary OAM bus at the CPU read time.
+static uint64 oamBusLineTime=0;
+static uint16 oamBusDot=0, oamBusLine=241;
+static uint8 oamSecondary[32];
+static uint8 oamBusValue=0xFF, oamPrimaryAddress=0, oamSecondaryAddress=0;
+static uint8 oamCopyByte=0, oamPrimaryWrapped=0, oamSecondaryFull=0, oamNinthFound=0;
+static uint8 oamAddressWrapped=0, oamFetchFrozen=0;
+static uint64 oamOverflowTime=0;
+
+// Dot-clocked rendering and external address/data bus state.
+static uint16 bgPattern[2], bgAttribute[2];
+static uint8 bgName, bgAttr, bgLow, bgHigh, bgFetchValid;
+static uint8 renderOAM[8][4], renderLow[8], renderHigh[8];
+static uint8 renderCounter[8], renderCounting[8], renderActive[8];
+static uint8 evalZero, renderZero;
+static uint64 renderHitTime;
+static uint16 renderAddress;
+static uint8 renderLatch;
+static uint64 readBufferTime;
+static bool renderReadOverlap;
+
+
+static void ResetOAMBus()
+{
+ oamBusLineTime=0;
+ oamBusDot=0;
+ oamBusLine=241;
+ memset(oamSecondary,0xFF,sizeof(oamSecondary));
+ oamBusValue=0xFF;
+ oamPrimaryAddress=oamSecondaryAddress=oamCopyByte=0;
+ oamPrimaryWrapped=oamSecondaryFull=oamNinthFound=0;
+ oamAddressWrapped=oamFetchFrozen=0;
+ oamOverflowTime=0;
+ ResetRenderPipeline();
+}
+
+static void SyncOAMBus(uint64 now)
+{
+ if(!newppu) return;
+ if(oamOverflowTime && now>=oamOverflowTime) { PPU_status|=0x20; oamOverflowTime=0; }
+ if(!oamBusLineTime || oamBusLine>=241 || now<oamBusLineTime) return;
+ const unsigned int target=(unsigned int)std::min<uint64>((now-oamBusLineTime)/PPUDotTime(),340);
+ while(oamBusDot<target)
+ {
+  const unsigned int dot=++oamBusDot;
+  // The secondary address wrap latch survives forced blanking. The
+  // sprite engine clears it at three rendering-qualified strobes.
+  if(PPUON && (dot==63 || dot==255 || dot==339))
+  {
+   oamAddressWrapped=oamFetchFrozen=0;
+   if(dot==339) oamSecondaryAddress=0;
+  }
+  if(dot==257)
+  {
+   oamFetchFrozen=oamAddressWrapped;
+   if(!oamAddressWrapped) oamSecondaryAddress=0;
+  }
+  if(dot==1 && PPUON)
+  {
+   oamSecondaryAddress=oamCopyByte=0;
+   oamPrimaryWrapped=oamSecondaryFull=oamNinthFound=0;
+  }
+  if(dot==65)
+  {
+   oamSecondaryAddress=0;
+   oamPrimaryAddress=PPU[3];
+   oamNinthFound=0;
+  }
+  if(UseRenderPipeline()) ClockRenderDot(dot);
+  if(!PPUON) continue;
+  if(dot<=64)
+  {
+   oamBusValue=0xFF;
+   if(!(dot&1))
+   {
+    if(oamBusLine) oamSecondary[oamSecondaryAddress]=0xFF;
+    oamSecondaryAddress=(oamSecondaryAddress+1)&31;
+   }
+   continue;
+  }
+  if(dot<=256)
+  {
+   if(dot&1)
+   {
+    oamBusValue=SPRAM[oamPrimaryAddress];
+    if((oamPrimaryAddress&3)==2) oamBusValue&=0xE3;
+    continue;
+   }
+   const uint8 previous=oamPrimaryAddress;
+   if(oamPrimaryWrapped)
+   {
+    oamPrimaryAddress=(oamPrimaryAddress+4)&0xFC;
+    oamBusValue=oamSecondary[oamSecondaryAddress];
+    continue;
+   }
+   const bool canCopy=oamBusLine && !oamSecondaryFull;
+   if(canCopy) oamSecondary[oamSecondaryAddress]=oamBusValue;
+   const bool inRange=oamBusLine && (unsigned int)(oamBusLine-1-oamBusValue)<(Sprite16?16U:8U);
+   bool advanceSecondary=false;
+   if(!oamCopyByte)
+   {
+    if(inRange && !oamNinthFound)
+    {
+     if(oamSecondaryFull)
+     {
+      oamOverflowTime=oamBusLineTime+(dot+2)*PPUDotTime();
+      oamNinthFound=1;
+     }
+     else advanceSecondary=canCopy;
+     ++oamPrimaryAddress;
+     oamCopyByte=1;
+    }
+    else if(oamSecondaryFull && !oamNinthFound)
+     oamPrimaryAddress+=(oamPrimaryAddress&3)==3?1:5;
+    else oamPrimaryAddress=(oamPrimaryAddress+4)&0xFC;
+   }
+   else
+   {
+    advanceSecondary=canCopy;
+    if(oamCopyByte==3)
+     oamPrimaryAddress=inRange?(uint8)(oamPrimaryAddress+(oamSecondaryFull?4:1)):(uint8)((oamPrimaryAddress+1)&0xFC);
+    else ++oamPrimaryAddress;
+    oamCopyByte=(oamCopyByte+1)&3;
+   }
+   if(oamPrimaryAddress<previous && oamPrimaryAddress<4) oamPrimaryWrapped=1;
+   oamBusValue=oamSecondary[oamSecondaryAddress];
+   if(advanceSecondary)
+   {
+    oamSecondaryAddress=(oamSecondaryAddress+1)&31;
+    if(!oamSecondaryAddress) oamSecondaryFull=oamAddressWrapped=1;
+   }
+   continue;
+  }
+  if(dot<=320)
+  {
+   const unsigned int phase=(dot-257)&7;
+   const unsigned int slot=(dot-257)>>3;
+   oamBusValue=oamSecondary[oamFetchFrozen?oamSecondaryAddress:slot*4+std::min(phase,3U)];
+   if(phase<=3 && !oamAddressWrapped)
+   {
+    oamSecondaryAddress=(oamSecondaryAddress+1)&31;
+    if(!oamSecondaryAddress) oamAddressWrapped=1;
+   }
+  }
+  else oamBusValue=oamSecondary[oamSecondaryAddress];
+ }
+ if(oamOverflowTime && now>=oamOverflowTime) { PPU_status|=0x20; oamOverflowTime=0; }
+}
+
 uint8 UPALRAM[0x03];//for 0x4/0x8/0xC addresses in palette, the ones in
 					//0x20 are 0 to not break fceu rendering.
 
@@ -579,8 +836,29 @@ static DECLFR(A2002) {
 	}
 
 	uint8 ret;
-
+#ifdef FCEUDEF_DEBUGGER
+	if (!fceuindbg)
+#endif
+	{
+		SyncOAMBus(CPUTime());
+		SyncSpriteHit(CPUTime());
+	}
 	FCEUPPU_LineUpdate();
+	const bool timed = newppu && vblankPhase != 0;
+#ifdef FCEUDEF_DEBUGGER
+	if (!fceuindbg)
+#endif
+	if (timed) {
+		// The VBlank bit is latched at the start of M2 high, before
+		// the sprite flags are sampled at the end of the read.
+		const uint64 now = (CPUTime() >= 30 ? CPUTime() - 30 : 0);
+		SyncVBlank(now);
+		if (vblankPhase <= 2 && vblankPhase &&
+			now + PPUDotTime() >= vblankStartTime && now < vblankStartTime + PPUDotTime()) {
+			vblankSuppressed = 1;
+			PPU_status &= 0x7F;
+		}
+	}
 	ret = PPU_status;
 	ret |= PPUGenLatch & 0x1F;
 
@@ -590,140 +868,43 @@ static DECLFR(A2002) {
 	{
 		vtoggle = 0;
 		PPU_status &= 0x7F;
-		PPUGenLatch = ret;
+		if (timed) {
+			SyncVBlank(CPUTime());
+			ret = (ret & ~0x60) | (PPU_status & 0x60);
+		}
+		PPUDriveLatch(ret, 0xE0);
 	}
 
 	return ret;
 }
 
+static DECLFR(A2004Raw) {
+ if(newppu) {
+  if(PPUON && oamBusLine<241 && oamBusLineTime) {
+   // The data bus is sampled before the CPU's closing master-clock
+   // boundary; the following PPU dot cannot change the latched byte.
+   const uint64 sampleTime=CPUTime()-PPUDotTime();
+#ifdef FCEUDEF_DEBUGGER
+   if(!fceuindbg)
+#endif
+    SyncOAMBus(sampleTime);
+   // The CPU may finish a read just after the host scanline boundary.
+   if(sampleTime>=oamBusLineTime+342*PPUDotTime() && oamBusLine<240) return 0xFF;
+   return oamBusValue;
+  }
+  return SPRAM[PPU[3]];
+ }
+ FCEUPPU_LineUpdate();
+ return PPUGenLatch;
+}
+
 static DECLFR(A2004) {
-	if (newppu) {
-		if ((ppur.status.sl < 241) && PPUON) {
-			// from cycles 0 to 63, the
-			// 32 byte OAM buffer gets init
-			// to 0xFF
-			if (ppur.status.cycle < 64)
-				return spr_read.ret = 0xFF;
-			else {
-				for (int i = spr_read.last;
-					 i != ppur.status.cycle; ++i) {
-					if (i < 256) {
-						switch (spr_read.mode) {
-						case 0:
-							if (spr_read.count < 2)
-								spr_read.ret = (PPU[3] & 0xF8) + (spr_read.count << 2);
-							else
-								spr_read.ret = spr_read.count << 2;
-
-							spr_read.found_pos[spr_read.found] = spr_read.ret;
-							spr_read.ret = SPRAM[spr_read.ret];
-
-							if (i & 1) {
-								//odd cycle
-								//see if in range
-								if (!((ppur.status.sl - 1 - spr_read.ret) & ~(Sprite16 ? 0xF : 0x7))) {
-									++spr_read.found;
-									spr_read.fetch = 1;
-									spr_read.mode = 1;
-								} else {
-									if (++spr_read.count == 64) {
-										spr_read.mode = 4;
-										spr_read.count = 0;
-									} else if (spr_read.found == 8) {
-										spr_read.fetch = 0;
-										spr_read.mode = 2;
-									}
-								}
-							}
-							break;
-						case 1:	//sprite is in range fetch next 3 bytes
-							if (i & 1) {
-								++spr_read.fetch;
-								if (spr_read.fetch == 4) {
-									spr_read.fetch = 1;
-									if (++spr_read.count == 64) {
-										spr_read.count = 0;
-										spr_read.mode = 4;
-									} else if (spr_read.found == 8) {
-										spr_read.fetch = 0;
-										spr_read.mode = 2;
-									} else
-										spr_read.mode = 0;
-								}
-							}
-
-							if (spr_read.count < 2)
-								spr_read.ret = (PPU[3] & 0xF8) + (spr_read.count << 2);
-							else
-								spr_read.ret = spr_read.count << 2;
-
-							spr_read.ret = SPRAM[spr_read.ret | spr_read.fetch];
-							break;
-						case 2:	//8th sprite fetched
-							spr_read.ret = SPRAM[(spr_read.count << 2) | spr_read.fetch];
-							if (i & 1) {
-								if (!((ppur.status.sl - 1 - SPRAM[((spr_read.count << 2) | spr_read.fetch)]) & ~((Sprite16) ? 0xF : 0x7))) {
-									spr_read.fetch = 1;
-									spr_read.mode = 3;
-								} else {
-									if (++spr_read.count == 64) {
-										spr_read.count = 0;
-										spr_read.mode = 4;
-									}
-									spr_read.fetch =
-										(spr_read.fetch + 1) & 3;
-								}
-							}
-							spr_read.ret = spr_read.count;
-							break;
-						case 3:	//9th sprite overflow detected
-							spr_read.ret = SPRAM[spr_read.count | spr_read.fetch];
-							if (i & 1) {
-								if (++spr_read.fetch == 4) {
-									spr_read.count = (spr_read.count + 1) & 63;
-									spr_read.mode = 4;
-								}
-							}
-							break;
-						case 4:	//read OAM[n][0] until hblank
-							if (i & 1)
-								spr_read.count = (spr_read.count + 1) & 63;
-							spr_read.fetch = 0;
-							spr_read.ret = SPRAM[spr_read.count << 2];
-							break;
-						}
-					} else if (i < 320) {
-						spr_read.ret = (i & 0x38) >> 3;
-						if (spr_read.found < (spr_read.ret + 1)) {
-							if (spr_read.num) {
-								spr_read.ret = SPRAM[252];
-								spr_read.num = 0;
-							} else
-								spr_read.ret = 0xFF;
-						} else if ((i & 7) < 4) {
-							spr_read.ret =
-								SPRAM[spr_read.found_pos[spr_read.ret] | spr_read.fetch++];
-							if (spr_read.fetch == 4)
-								spr_read.fetch = 0;
-						} else
-							spr_read.ret = SPRAM[spr_read.found_pos [spr_read.ret | 3]];
-					} else {
-						if (!spr_read.found)
-							spr_read.ret = SPRAM[252];
-						else
-							spr_read.ret = SPRAM[spr_read.found_pos[0]];
-						break;
-					}
-				}
-				spr_read.last = ppur.status.cycle;
-				return spr_read.ret;
-			}
-		} else
-			return SPRAM[PPU[3]];
-	} else {
-		FCEUPPU_LineUpdate();
-		return PPUGenLatch;
-	}
+ const uint8 ret = A2004Raw(A);
+#ifdef FCEUDEF_DEBUGGER
+ if (!fceuindbg)
+#endif
+  if (newppu) PPUDriveLatch(ret);
+ return ret;
 }
 
 static DECLFR(A200x) {	/* Not correct for $2004 reads. */
@@ -732,6 +913,7 @@ static DECLFR(A200x) {	/* Not correct for $2004 reads. */
 }
 
 static DECLFR(A2007) {
+	if (!fceuindbg) SyncOAMBus(CPUTime());
 	uint8 ret;
 	uint32 tmp = RefreshAddr & 0x3FFF;
 
@@ -748,7 +930,9 @@ static DECLFR(A2007) {
 
 	if (newppu) {
 		ret = VRAMBuffer;
+        const bool delayed = ScheduleRenderRead();
 		RefreshAddr = ppur.get_2007access() & 0x3FFF;
+		tmp = RefreshAddr;
 		if ((RefreshAddr & 0x3F00) == 0x3F00) {
 			//if it is in the palette range bypass the
 			//delayed read, and what gets filled in the temp
@@ -762,14 +946,19 @@ static DECLFR(A2007) {
 					ret = READUPAL(((tmp & 0xC) >> 2) - 1);
 			} else
 				ret = READPAL(tmp & 0x1F);
-			VRAMBuffer = CALL_PPUREAD(RefreshAddr - 0x1000);
+			ret = (ret & 0x3F) | (PPUGenLatch & 0xC0);
+			if(!delayed) VRAMBuffer = CALL_PPUREAD(RefreshAddr - 0x1000);
 		} else {
 			if (debug_loggingCD && (RefreshAddr < 0x2000))
 				LogAddress = GetCHRAddress(RefreshAddr);
-			VRAMBuffer = CALL_PPUREAD(RefreshAddr);
+			if(!delayed) VRAMBuffer = CALL_PPUREAD(RefreshAddr);
 		}
-		ppur.increment2007(ppur.status.sl >= 0 && ppur.status.sl < 241 && PPUON, INC32 != 0);
+		if(!delayed) ppur.increment2007(ppur.status.sl >= 0 && ppur.status.sl < 241 && PPUON, INC32 != 0);
 		RefreshAddr = ppur.get_2007access();
+#ifdef FCEUDEF_DEBUGGER
+		if (!fceuindbg)
+#endif
+			PPUDriveLatch(ret, tmp >= 0x3F00 ? 0x3F : 0xFF);
 		return ret;
 	} else {
 
@@ -846,10 +1035,20 @@ static DECLFR(A2007) {
 }
 
 static DECLFW(B2000) {
+	SyncOAMBus(CPUTime());
 	FCEUPPU_LineUpdate();
-	PPUGenLatch = V;
+	PPUDriveLatch(V);
 
-	if (!(PPU[0] & 0x80) && (V & 0x80) && (PPU_status & 0x80))
+	const bool timed = newppu && vblankPhase != 0;
+	if (timed) {
+		// The control write can raise NMI during M2 even if the flag is
+		// cleared before the CPU samples the line at the next boundary.
+		SyncVBlank((CPUTime() >= 30 ? CPUTime() - 30 : 0));
+		if (vblankPhase == 3 && (CPUTime() >= 30 ? CPUTime() - 30 : 0) + PPUDotTime() < vblankEndTime &&
+			!(PPU[0] & 0x80) && (V & 0x80) && (PPU_status & 0x80))
+			TriggerNMI();
+	}
+	else if (!(PPU[0] & 0x80) && (V & 0x80) && (PPU_status & 0x80))
 		TriggerNMI2();
 
 	PPU[0] = V;
@@ -861,29 +1060,93 @@ static DECLFW(B2000) {
 	ppur.s = (V >> 4) & 1;
 }
 
+// The new PPU runs CPU instructions in batches. Use elapsed master-clock
+// time to locate CPU register accesses inside the current scanline.
+extern int linestartts;
+static int RenderingDot()
+{
+ if(ppur.status.sl < 0 || ppur.status.sl >= 241) return -1;
+ const int dots = (int(timestamp * 48) - linestartts) / (PAL ? 15 : 16);
+ if(dots < 0 || (ppur.status.sl == 240 && dots >= 341)) return -1;
+ return dots % 341;
+}
+
+static void LatchOAMCorruption(int dot)
+{
+ // Row selection is driven by the secondary OAM address at the point
+ // rendering stops. In the evaluation interval, estimate that address
+ // from the time budget and the primary OAM range comparisons.
+ unsigned int row = 0;
+ if(dot >= 1 && dot <= 64) row = (dot-1)/2;
+ else if(dot >= 65 && dot <= 256)
+ {
+  int cycles = (dot-65)/2;
+  unsigned int addr = PPU[3] & 0xFC;
+  while(cycles > 0 && addr < 256 && row < 32)
+  {
+   if(!((ppur.status.sl-1-SPRAM[addr]) & ~(Sprite16 ? 15 : 7)))
+   {
+    row += 4;
+    cycles -= 4;
+   }
+   else --cycles;
+   addr += 4;
+  }
+ }
+ else if(dot >= 257 && dot <= 320)
+ {
+  unsigned int fetch = dot-257;
+  row = (fetch/8)*4 + std::min(fetch%8, 3U);
+ }
+ oamCorruptionRow = row & 31;
+ oamCorruptionPending = 1;
+}
+
 static DECLFW(B2001) {
+	SyncSpriteHit(CPUTime());
+	SyncOAMBus(CPUTime());
 	FCEUPPU_LineUpdate();
+	if (newppu) PPUDriveLatch(V);
 	if (paldeemphswap)
 		V = (V&0x9F)|((V&0x40)>>1)|((V&0x20)<<1);
-	PPUGenLatch = V;
+	if (!newppu) PPUGenLatch = V;
+	if(newppu && PPUON && !(V & 0x18)) {
+		InterruptRenderFetch();
+		const int dot = RenderingDot();
+		if(dot >= 0) LatchOAMCorruption(dot);
+	}
 	PPU[1] = V;
 	if (V & 0xE0)
 		deemp = V >> 5;
 }
 
 static DECLFW(B2002) {
-	PPUGenLatch = V;
+	PPUDriveLatch(V);
 }
 
 static DECLFW(B2003) {
-	PPUGenLatch = V;
+	SyncOAMBus(CPUTime());
+	PPUDriveLatch(V);
+	if (newppu) {
+		oamPrimaryAddress=V;
+		oamAddressWriteTime = CPUTime();
+	}
+	if(newppu && (!PPUON || RenderingDot() < 0)) oamCorruptionPending = 0;
 	PPU[3] = V;
 	PPUSPL = V & 0x7;
 }
 
 static DECLFW(B2004) {
-	PPUGenLatch = V;
+	SyncOAMBus(CPUTime());
+	PPUDriveLatch(V);
 	if (newppu) {
+		oamAddressWriteTime = CPUTime();
+		// During rendering, OAMDATA writes clock the sprite index without writing OAM.
+		if (PPUON && ppur.status.sl >= 0 && ppur.status.sl < 241) {
+			PPU[3] = (PPU[3] + 4) & 0xFC;
+			oamPrimaryAddress=(oamPrimaryAddress+4)&0xFC;
+			return;
+		}
 		//the attribute upper bits are not connected
 		//so AND them out on write, since reading them
 		//should return 0 in those bits.
@@ -904,9 +1167,10 @@ static DECLFW(B2004) {
 }
 
 static DECLFW(B2005) {
+	SyncOAMBus(CPUTime());
 	uint32 tmp = TempAddr;
 	FCEUPPU_LineUpdate();
-	PPUGenLatch = V;
+	PPUDriveLatch(V);
 	if (!vtoggle) {
 		tmp &= 0xFFE0;
 		tmp |= V >> 3;
@@ -926,9 +1190,10 @@ static DECLFW(B2005) {
 
 
 static DECLFW(B2006) {
+	SyncOAMBus(CPUTime());
 	FCEUPPU_LineUpdate();
 
-	PPUGenLatch = V;
+	PPUDriveLatch(V);
 	if (!vtoggle) {
 		TempAddr &= 0x00FF;
 		TempAddr |= (V & 0x3f) << 8;
@@ -958,6 +1223,7 @@ static DECLFW(B2006) {
 }
 
 static DECLFW(B2007) {
+	SyncOAMBus(CPUTime());
 	uint32 tmp = RefreshAddr & 0x3FFF;
 
 	if (debug_loggingCD) {
@@ -966,13 +1232,13 @@ static DECLFW(B2007) {
 	}
 
 	if (newppu) {
-		PPUGenLatch = V;
+		PPUDriveLatch(V);
 		RefreshAddr = ppur.get_2007access() & 0x3FFF;
 		CALL_PPUWRITE(RefreshAddr, V);
 		ppur.increment2007(ppur.status.sl >= 0 && ppur.status.sl < 241 && PPUON, INC32 != 0);
 		RefreshAddr = ppur.get_2007access();
 	} else {
-		PPUGenLatch = V;
+		PPUDriveLatch(V);
 		if (tmp < 0x2000) {
 			if (PPUCHRRAM & (1 << (tmp >> 10)))
 				VPage[tmp >> 10][tmp] = V;
@@ -1002,12 +1268,16 @@ static DECLFW(B2007) {
 }
 
 static DECLFW(B4014) {
-	uint32 t = V << 8;
-	int x;
-
-	for (x = 0; x < 256; x++)
-		X6502_DMW(0x2004, X6502_DMR(t + x));
+	if (!newppu) {
+		const uint32 t = V << 8;
+		for (int x = 0; x < 256; x++)
+			X6502_DMW(0x2004, X6502_DMR(t + x));
+		SpriteDMA = V;
+		return;
+	}
 	SpriteDMA = V;
+	// Consecutive writes replace the page before the next CPU read halts.
+	X6502_OAMDMARequest(V);
 }
 
 #define PAL(c)  ((c) + cc)
@@ -1716,15 +1986,24 @@ void PPU_ResetHooks() {
 }
 
 void FCEUPPU_Reset(void) {
+	lastAccuracyMode = newppu != 0;
+	ResetOAMBus();
 	VRAMBuffer = PPU[0] = PPU[1] = PPU_status = PPU[3] = 0;
 	PPUSPL = 0;
 	PPUGenLatch = 0;
+	memset(ppuBusDecay, 0, sizeof(ppuBusDecay));
+	oamCorruptionPending = oamCorruptionRow = 0;
+	oamAddressWriteTime = spriteHitLineTime = spriteHitDue = 0;
+	spriteHitX = 255;
+	spriteHitPattern = spriteHitOverlap = 0;
 	RefreshAddr = TempAddr = 0;
 	vtoggle = 0;
 	ppudead = 2;
 	kook = 0;
 	idleSynch = 1;
 
+	vblankPhase = vblankSuppressed = 0;
+	vblankStartTime = vblankEndTime = 0;
 	new_ppu_reset = true; // delay reset of ppur/spr_read until it's ready to start a new frame
 }
 
@@ -1766,6 +2045,18 @@ void FCEUPPU_Power(void) {
 }
 
 int FCEUPPU_Loop(int skip) {
+	// Frontends can change the existing PPU selection between frames.
+	// Discard only model-specific transient state; the two rendering
+	// modes are not interchangeable mid-game without a power cycle.
+	if (lastAccuracyMode != (newppu != 0)) {
+		void FCEUPPU_PreLoadState();
+		void X6502_AccuracyModeChanged();
+		void FCEUSND_AccuracyModeChanged();
+		FCEUPPU_PreLoadState();
+		X6502_AccuracyModeChanged();
+		FCEUSND_AccuracyModeChanged();
+	}
+	if(newppu) PPUAgeLatch();
 	if ((newppu) && (GameInfo->type != GIT_NSF)) {
 		int FCEUX_PPU_Loop(int skip);
 		return FCEUX_PPU_Loop(skip);
@@ -1913,10 +2204,33 @@ int (*PPU_MASTER)(int skip) = FCEUPPU_Loop;
 
 static uint16 TempAddrT, RefreshAddrT;
 
+// Legacy states have no decay counters. Seed them before reading the PPU
+// chunk; newer states overwrite this default with the saved counters.
+void FCEUPPU_PreLoadState() {
+ lastAccuracyMode = newppu != 0;
+ ResetOAMBus();
+ memset(ppuBusDecay, PPU_BUS_DECAY_FRAMES, sizeof(ppuBusDecay));
+ vblankPhase = vblankSuppressed = 0;
+ vblankStartTime = vblankEndTime = 0;
+ oamCorruptionPending = oamCorruptionRow = 0;
+	oamAddressWriteTime = spriteHitLineTime = spriteHitDue = 0;
+	spriteHitX = 255;
+	spriteHitPattern = spriteHitOverlap = 0;
+}
+
 void FCEUPPU_LoadState(int version) {
 	TempAddr = TempAddrT;
 	RefreshAddr = RefreshAddrT;
 }
+
+static SFORMAT AccuracyPPUState[] = {
+	{ ppuBusDecay, sizeof(ppuBusDecay), "PBDC" },
+	{ &vblankStartTime, 8 | FCEUSTATE_RLSB, "VBST" },
+	{ &vblankEndTime, 8 | FCEUSTATE_RLSB, "VBEN" },
+	{ &vblankPhase, 1, "VBPH" },
+	{ &vblankSuppressed, 1, "VBSP" },
+	{ 0 }
+};
 
 SFORMAT FCEUPPU_STATEINFO[] = {
 	{ NTARAM, 0x800, "NTAR" },
@@ -1932,11 +2246,60 @@ SFORMAT FCEUPPU_STATEINFO[] = {
 	{ &TempAddrT, 2 | FCEUSTATE_RLSB, "TADD" },
 	{ &VRAMBuffer, 1, "VBUF" },
 	{ &PPUGenLatch, 1, "PGEN" },
+	{ AccuracyPPUState, ~0u, "ACCU" },
+	{ 0 }
+};
+
+static SFORMAT AccuracyRenderState[] = {
+ { &oamBusLineTime, 8 | FCEUSTATE_RLSB, "OBLT" },
+ { &oamBusDot, 2 | FCEUSTATE_RLSB, "OBDT" },
+ { &oamBusLine, 2 | FCEUSTATE_RLSB, "OBLN" },
+ { oamSecondary, sizeof(oamSecondary), "OSEC" },
+ { &oamBusValue, 1, "OBVL" },
+ { &oamPrimaryAddress, 1, "OPAD" },
+ { &oamSecondaryAddress, 1, "OSAD" },
+ { &oamCopyByte, 1, "OCBY" },
+ { &oamPrimaryWrapped, 1, "OPWR" },
+ { &oamSecondaryFull, 1, "OSFL" },
+ { &oamNinthFound, 1, "ONFD" },
+ { &oamAddressWrapped, 1, "OAWP" },
+ { &oamFetchFrozen, 1, "OFFZ" },
+ { &oamOverflowTime, 8 | FCEUSTATE_RLSB, "OOVT" },
+	{ &bgPattern[0], 2 | FCEUSTATE_RLSB, "BPL0" },
+	{ &bgPattern[1], 2 | FCEUSTATE_RLSB, "BPL1" },
+	{ &bgAttribute[0], 2 | FCEUSTATE_RLSB, "BAL0" },
+	{ &bgAttribute[1], 2 | FCEUSTATE_RLSB, "BAL1" },
+	{ &bgName, 1, "BNAM" },
+	{ &bgAttr, 1, "BATT" },
+	{ &bgLow, 1, "BLOW" },
+	{ &bgHigh, 1, "BHIG" },
+	{ &bgFetchValid, 1, "BFVL" },
+	{ renderOAM, sizeof(renderOAM), "ROAM" },
+	{ renderLow, sizeof(renderLow), "RLOW" },
+	{ renderHigh, sizeof(renderHigh), "RHIG" },
+	{ renderCounter, sizeof(renderCounter), "RCNT" },
+	{ renderCounting, sizeof(renderCounting), "RCNG" },
+	{ renderActive, sizeof(renderActive), "RACT" },
+	{ &evalZero, 1, "EVZ0" },
+	{ &renderZero, 1, "REZ0" },
+	{ &renderHitTime, 8 | FCEUSTATE_RLSB, "RHTM" },
+	{ &renderAddress, 2 | FCEUSTATE_RLSB, "RAD2" },
+	{ &renderLatch, 1, "RLAT" },
+	{ &readBufferTime, 8 | FCEUSTATE_RLSB, "RBFT" },
+	{ &oamCorruptionPending, 1, "OACP" },
+	{ &oamCorruptionRow, 1, "OACR" },
+	{ &oamAddressWriteTime, 8 | FCEUSTATE_RLSB, "OAWT" },
+	{ &spriteHitLineTime, 8 | FCEUSTATE_RLSB, "SHLT" },
+	{ &spriteHitDue, 8 | FCEUSTATE_RLSB, "SHDU" },
+	{ &spriteHitX, 1, "SHXX" },
+	{ &spriteHitPattern, 1, "SHPT" },
+	{ &spriteHitOverlap, 1, "SHOP" },
 	{ 0 }
 };
 
 SFORMAT FCEU_NEWPPU_STATEINFO[] = {
 	{ &idleSynch, 1, "IDLS" },
+	{ AccuracyRenderState, ~0u, "ACCU" },
 	{ &spr_read.num, 4 | FCEUSTATE_RLSB, "SR_0" },
 	{ &spr_read.count, 4 | FCEUSTATE_RLSB, "SR_1" },
 	{ &spr_read.fetch, 4 | FCEUSTATE_RLSB, "SR_2" },
@@ -1991,11 +2354,24 @@ int totpputime = 0;
 const int kLineTime = 341;
 const int kFetchTime = 2;
 
+// Starting address latched at the beginning of sprite evaluation.
+static uint8 spriteEvalStart;
+
 void runppu(int x) {
 	ppur.status.cycle = (ppur.status.cycle + x) % ppur.status.end_cycle;
 	if (!new_ppu_reset) // if resetting, suspend CPU until the first frame
 	{
 		X6502_Run(x);
+	}
+	if (ppur.status.sl < 241 && PPUON) {
+		if (oamCorruptionPending && ppur.status.cycle == 1) {
+			// Row zero is the source, so copying it to itself is harmless.
+			memmove(SPRAM + (oamCorruptionRow & 31)*8, SPRAM, 8);
+			oamCorruptionPending = 0;
+		}
+		if (ppur.status.cycle == 65) spriteEvalStart = PPU[3];
+		if (ppur.status.cycle >= 257 && ppur.status.cycle <= 320 &&
+			CPUTime() + X.count >= oamAddressWriteTime) PPU[3] = 0;
 	}
 }
 
@@ -2099,6 +2475,170 @@ static inline int PaletteAdjustPixel(int pixel) {
 		return (pixel & 0x3F) | 0x80;
 }
 
+
+// Dot scheduler: use the existing PPU address registers, mapper
+// read dispatch and video buffers. The hardware sprite-limit path is clocked
+// alongside the secondary OAM port rather than constructing eight-pixel batches.
+static bool ScheduleRenderRead()
+{
+    if(!UseRenderPipeline() || !PPUON || oamBusLine>=241 || !oamBusLineTime || fceuindbg) return false;
+    // The CPU bus handler is entered after the CPU cycle has been clocked.
+    // The external address latch and read strobe follow that cycle.
+    readBufferTime=CPUTime()+3*PPUDotTime();
+    return true;
+}
+static void SetRenderAddress(unsigned int addr)
+{
+    renderAddress=addr&0x3FFF;
+    if(!renderReadOverlap) renderLatch=(uint8)renderAddress;
+}
+static uint8 ReadRenderBus()
+{
+    RefreshAddr=(renderAddress&0x3F00)|renderLatch;
+    if(RefreshAddr>=0x3F00) RefreshAddr-=0x1000;
+    uint8 data=CALL_PPUREAD(RefreshAddr);
+    renderAddress=(renderAddress&0x3F00)|data;
+    return data;
+}
+static bool UseRenderPipeline()
+{
+    return newppu && maxsprites == 8 && !MMC5Hack && !PEC586Hack && !QTAIHack;
+}
+static void ResetRenderPipeline()
+{
+    memset(bgPattern,0,sizeof(bgPattern)); memset(bgAttribute,0,sizeof(bgAttribute));
+    bgName=bgAttr=bgLow=bgHigh=bgFetchValid=0;
+    memset(renderOAM,0xFF,sizeof(renderOAM));
+    memset(renderLow,0,sizeof(renderLow)); memset(renderHigh,0,sizeof(renderHigh));
+    memset(renderCounter,0,sizeof(renderCounter)); memset(renderCounting,0,sizeof(renderCounting));
+    memset(renderActive,0,sizeof(renderActive)); evalZero=renderZero=0;
+    renderHitTime=readBufferTime=0; renderAddress=0; renderLatch=0; renderReadOverlap=false;
+}
+static void InterruptRenderFetch() { bgFetchValid=0; }
+static void LoadBackgroundPattern()
+{
+    bgPattern[0]=(bgPattern[0]&0xFF00)|bgLow;
+    bgPattern[1]=(bgPattern[1]&0xFF00)|bgHigh;
+    for(unsigned i=0;i<2;i++) bgAttribute[i]=(bgAttribute[i]&0xFF00)|((bgAttr&(1<<i))?0xFF:0);
+}
+static unsigned SpriteFetchAddress(unsigned slot, bool high)
+{
+    const uint8 *o=renderOAM[slot];
+    unsigned row=(unsigned)((oamBusLine?oamBusLine-1:5)-o[0]);
+    const unsigned height=Sprite16?16:8;
+    renderActive[slot]=1;
+    row&=height-1;
+    if(o[2]&0x80) row=height-1-row;
+    unsigned a=Sprite16?((o[1]&1)<<12)|((o[1]&0xFE)<<4)|((row&8)<<1)|(row&7):((SpAdrHI<<9)|(o[1]<<4)|(row&7));
+    return a+(high?8:0);
+}
+static void ClockRenderDot(unsigned int dot)
+{
+    const bool rendering=PPUON!=0;
+    const unsigned sl=oamBusLine;
+    const uint64 t=oamBusLineTime+dot*PPUDotTime();
+    const bool bufferClock=readBufferTime && t>=readBufferTime;
+    renderReadOverlap=bufferClock && rendering && (dot&1);
+    if(renderReadOverlap) renderLatch=(uint8)renderAddress;
+    if(renderHitTime && t>=renderHitTime) { PPU_status|=0x40; renderHitTime=0; }
+    if(!sl && dot==1) { memset(renderLow,0,sizeof(renderLow)); memset(renderHigh,0,sizeof(renderHigh)); renderHitTime=0; }
+    if(sl && dot<=256) {
+        const unsigned x=dot>=2?dot-2:0;
+        const unsigned mux=0x8000U>>ppur.fh;
+        const unsigned bg=(ScreenON && (x>=8 || BGLeft8))?((bgPattern[0]&mux?1:0)|(bgPattern[1]&mux?2:0)):0;
+        const unsigned attr=(bgAttribute[0]&mux?4:0)|(bgAttribute[1]&mux?8:0);
+        unsigned sp=0, sa=0, slot=8;
+        if(SpriteON && (x>=8 || SpriteLeft8)) {
+            for(unsigned i=0;i<8;i++) if(!renderCounting[i] && renderActive[i]) {
+                unsigned v=(renderLow[i]&0x80?1:0)|(renderHigh[i]&0x80?2:0);
+                if(v) { sp=v; sa=renderOAM[i][2]; slot=i; break; }
+            }
+        }
+        if(slot==0 && renderZero && bg && dot>=2 && (dot<256 || renderOAM[0][3]!=255) && !(PPU_status&0x40) && !renderHitTime) renderHitTime=t+2*PPUDotTime();
+        unsigned pal=bg?bg|attr:0;
+        if(!rendering && (ppur.get_2007access()&0x3F00)==0x3F00) pal=ppur.get_2007access()&31;
+        if(!renderbg) pal=0;
+        if(sp && rendersprites && (!bg || !(sa&0x20))) pal=0x10|((sa&3)<<2)|sp;
+        uint8 color=READPAL(pal);
+        if(!rendering && !pal && gNoBGFillColor!=0xFF) color=gNoBGFillColor;
+        XBuf[(sl-1)*256+dot-1]=PaletteAdjustPixel(color);
+        XDBuf[(sl-1)*256+dot-1]=PPU[1]>>5;
+        g_rasterpos=x;
+        if(dot>=2 || !rendering) for(unsigned i=0;i<8;i++) {
+            if(renderCounting[i]) { if(renderCounter[i] && !--renderCounter[i]) renderCounting[i]=0; }
+            else if(rendering) { renderLow[i]<<=1; renderHigh[i]<<=1; }
+        }
+    }
+    if(dot==66 && rendering) evalZero=sl && !oamPrimaryWrapped && (unsigned)(sl-1-oamBusValue)<(Sprite16?16U:8U);
+    if(dot==257) renderZero=evalZero;
+    if(!rendering) {
+        if(bufferClock) {
+            SetRenderAddress(ppur.get_2007access());
+            VRAMBuffer=ReadRenderBus();
+            ppur.increment2007(false,INC32!=0);
+            readBufferTime=0;
+        }
+        return;
+    }
+    if((dot>=2 && dot<=257)||(dot>=321 && dot<=337)) {
+        bgPattern[0]<<=1; bgPattern[1]=(bgPattern[1]<<1)|1;
+        bgAttribute[0]<<=1; bgAttribute[1]<<=1;
+    }
+    if(dot<=256 || (dot>=321 && dot<=336)) {
+        ppuphase=PPUPHASE_BG;
+        switch((dot-1)&7) {
+        case 0: if(bgFetchValid) { LoadBackgroundPattern(); bgFetchValid=0; } SetRenderAddress(ppur.get_ntread()); NTRefreshAddr=renderAddress; break;
+        case 1: bgName=ReadRenderBus(); ppur.par=bgName; break;
+        case 2: SetRenderAddress(ppur.get_atread()); break;
+        case 3: bgAttr=ReadRenderBus()>>((ppur.vt&2)*2+(ppur.ht&2)); bgAttr&=3; break;
+        case 4: SetRenderAddress(ppur.get_ptread()); break;
+        case 5: bgLow=ReadRenderBus(); if(ScreenON) RENDER_LOG(RefreshAddr); break;
+        case 6: SetRenderAddress(ppur.get_ptread()|8); break;
+        case 7: bgHigh=ReadRenderBus(); if(ScreenON) RENDER_LOG(RefreshAddr); bgFetchValid=1; ppur.increment_hsc(); break;
+        }
+    } else if(dot<=320) {
+        ppuphase=PPUPHASE_OBJ;
+        const unsigned slot=(dot-257)>>3, phase=(dot-257)&7;
+        if(phase<4) {
+            if(oamFetchFrozen) for(unsigned i=0;i<=phase;i++) renderOAM[slot][i]=oamSecondary[oamSecondaryAddress];
+            else renderOAM[slot][phase]=oamSecondary[slot*4+phase];
+        }
+        // The X byte is sampled before the counter load strobe. Forced blanking
+        // between those edges inhibits the reload, leaving the old counter.
+        if(phase==4) renderCounter[slot]=renderOAM[slot][3];
+        switch(phase) {
+        case 0: case 2: SetRenderAddress(ppur.get_ntread()); break;
+        case 1: case 3: ReadRenderBus(); break;
+        case 4: SetRenderAddress(SpriteFetchAddress(slot,false)); break;
+        case 5: renderLow[slot]=ReadRenderBus(); if(SpriteON) RENDER_LOG(RefreshAddr); if(renderOAM[slot][2]&0x40) renderLow[slot]=bitrevlut[renderLow[slot]]; break;
+        case 6: SetRenderAddress(SpriteFetchAddress(slot,true)); break;
+        case 7: renderHigh[slot]=ReadRenderBus(); if(SpriteON) RENDER_LOG(RefreshAddr); if(renderOAM[slot][2]&0x40) renderHigh[slot]=bitrevlut[renderHigh[slot]]; break;
+        }
+        if(dot==275) { if((PPU[0]&0x38)!=0x18 && GameHBIRQHook) GameHBIRQHook(); if(GameHBIRQHook2) GameHBIRQHook2(); }
+    } else {
+        ppuphase=PPUPHASE_BG;
+        if(dot&1) SetRenderAddress(ppur.get_ntread());
+        else { uint8 v=ReadRenderBus(); if(dot==338) ppur.par=bgName=v; }
+    }
+    if(bufferClock) {
+        if(renderReadOverlap) {
+            // ALE and /RD overlap: external memory's data pins feed the
+            // low-address latch and affect the following rendering fetch.
+            VRAMBuffer=ReadRenderBus();
+            renderLatch=(uint8)renderAddress;
+        } else VRAMBuffer=(uint8)renderAddress;
+        const bool normalX=(dot<=256 || (dot>=321 && dot<=336)) && !(dot&7);
+        if(!normalX) ppur.increment_hsc();
+        if(dot!=256) ppur.increment_vs();
+        readBufferTime=0;
+    }
+    renderReadOverlap=false;
+    if(dot==256) ppur.increment_vs();
+    if(dot==257) { LoadBackgroundPattern(); bgFetchValid=0; ppur.install_h_latches(); }
+    if(!sl && dot>=280 && dot<=304) { ppur.v=ppur._v; ppur.vt=ppur._vt; ppur.fv=ppur._fv; }
+    if(dot==339) for(unsigned i=0;i<8;i++) renderCounting[i]=renderCounter[i]!=0;
+}
+
 int framectr = 0;
 int FCEUX_PPU_Loop(int skip) {
 
@@ -2128,7 +2668,9 @@ int FCEUX_PPU_Loop(int skip) {
 	}
 
 	{
-		PPU_status |= 0x80;
+		// Usually scheduled during the previous frame's post-render line.
+		// Power-up and older states can enter here without a pending event.
+		if (!vblankPhase) ScheduleVBlank(0, PAL ? 70 : 20);
 		ppuphase = PPUPHASE_VBL;
 
 		//Not sure if this is correct.  According to Matt Conte and my own tests, it is.
@@ -2143,7 +2685,6 @@ int FCEUX_PPU_Loop(int skip) {
 		for(int dot=0;dot<delay;dot++)
 			runppu(1);
 
-		if (VBlankON) TriggerNMI();
 		int sltodo = PAL?70:20;
 		
 		//formerly: runppu(20 * (kLineTime) - delay);
@@ -2154,8 +2695,7 @@ int FCEUX_PPU_Loop(int skip) {
 			ppur.status.sl++;
 		}
 
-		//this seems to run just before the dummy scanline begins
-		PPU_status = 0;
+		// VBlank and sprite flags are cleared by the scheduled dot-1 event.
 		//this early out caused metroid to fail to boot. I am leaving it here as a reminder of what not to do
 		//if(!PPUON) { runppu(kLineTime*242); goto finish; }
 
@@ -2179,7 +2719,12 @@ int FCEUX_PPU_Loop(int skip) {
 		//ignore overclocking!
 		for (int sl = 0; sl < normalscanlines; sl++) 
 		{
-			spr_read.start_scanline();
+			SyncOAMBus(CPUTime()+X.count);
+   oamBusLineTime=CPUTime()+X.count;
+   oamBusDot=0;
+   oamBusLine=sl;
+   spr_read.start_scanline();
+   spriteEvalStart = PPU[3];
 
 			g_rasterpos = 0;
 			ppur.status.sl = sl;
@@ -2201,6 +2746,18 @@ int FCEUX_PPU_Loop(int skip) {
 				if (MMC5Hack) MMC5_hb(yp);
 
 
+            if(UseRenderPipeline()) {
+                spriteHitLineTime=spriteHitDue=0; spriteHitOverlap=0;
+                for(int dot=0;dot<339;dot++) { runppu(1); SyncOAMBus(CPUTime()+X.count); }
+                if(sl==0) {
+                    ppur.status.end_cycle=(idleSynch && PPUON && !PAL)?340:341;
+                    idleSynch^=1;
+                } else ppur.status.end_cycle=341;
+                runppu(1); SyncOAMBus(CPUTime()+X.count);
+                if(ppur.status.end_cycle==341) runppu(1);
+                continue;
+            }
+
 			//twiddle the oam buffers
 			const int scanslot = oamslot ^ 1;
 			const int renderslot = oamslot;
@@ -2208,11 +2765,44 @@ int FCEUX_PPU_Loop(int skip) {
 
 			oamcount = oamcounts[renderslot];
 
+			SyncSpriteHit(CPUTime());
+			spriteHitLineTime = 0;
+			spriteHitX = 255;
+			spriteHitPattern = spriteHitOverlap = 0;
+			spriteHitDue = 0;
+			if (sl != 0 && sl < 241 && !(PPU_status & 0x40)) {
+				for (int i = 0; i < oamcount; ++i) {
+					const uint8 *oam = oams[renderslot][i];
+					if (oam[6] == 0) {
+						spriteHitX = oam[3];
+						spriteHitPattern = oam[4] | oam[5];
+						spriteHitLineTime = CPUTime() + X.count;
+						break;
+					}
+				}
+			}
+			// Schedule overlap from fetched tile data before drawing.
+			const auto scheduleHitTile = [&](int tile) {
+				if (!spriteHitLineTime || (PPU_status & 0x40)) return;
+				const uint8 pattern = bgdata.main[tile].pt[0] | bgdata.main[tile].pt[1];
+				for (int i = 0; i < 8; ++i) {
+					const int x = spriteHitX + i;
+					const int bg = x + ppur.fh;
+					if (x < 255 && (bg >> 3) == tile &&
+						(spriteHitPattern & (1 << i)) && (pattern & (0x80 >> (bg & 7))))
+						spriteHitOverlap |= 1 << i;
+				}
+				SyncSpriteHit(CPUTime());
+			};
+			scheduleHitTile(0);
+			scheduleHitTile(1);
+
 			//the main scanline rendering loop:
 			//32 times, we will fetch a tile and then render 8 pixels.
 			//two of those tiles were read in the last scanline.
 			for (int xt = 0; xt < 32; xt++) {
 				bgdata.main[xt + 2].Read();
+				scheduleHitTile(xt + 2);
 
 				const uint8 blank = (gNoBGFillColor == 0xFF) ? READPAL(0) : gNoBGFillColor;
 
@@ -2287,10 +2877,7 @@ int FCEUX_PPU_Loop(int skip) {
 								//1. is it sprite#0?
 								//2. is the bg pixel nonzero?
 								//then, it is spritehit.
-								if (oam[6] == 0 && (pixel & 3) != 0 &&
-									rasterpos < 255) {
-									PPU_status |= 0x40;
-								}
+								// Sprite-zero status is scheduled from fetched pattern bytes.
 								havepixel = true;
 
 								//priority handling
@@ -2330,27 +2917,39 @@ int FCEUX_PPU_Loop(int skip) {
 			oamcounts[scanslot] = 0;
 			oamcount = 0;
 			const int spriteHeight = Sprite16 ? 16 : 8;
-			for (int i = 0; i < 64; i++) {
+			// This core evaluates sprites in a batch. Start at the address
+			// present at the beginning of evaluation, rather than always at OAM[0].
+			// The first candidate, if in range, is the sprite-zero candidate.
+			unsigned int addr = spriteEvalStart;
+			for (int i = 0; i < 64 && addr < 256; i++) {
 				oams[scanslot][oamcount][7] = 0;
-				uint8* spr = SPRAM + i * 4;
-				if (yp >= spr[0] && yp < spr[0] + spriteHeight) {
-					//if we already have maxsprites, then this new one causes an overflow,
-					//set the flag and bail out.
-					if (oamcount >= 8 && PPUON) {
-						PPU_status |= 0x20;
-						if (maxsprites == 8)
-							break;
-					}
-
-					//just copy some bytes into the internal sprite buffer
+				const uint8 y = SPRAM[addr];
+				if (yp >= y && yp < y + spriteHeight) {
 					for (int j = 0; j < 4; j++)
-						oams[scanslot][oamcount][j] = spr[j];
+						oams[scanslot][oamcount][j] = SPRAM[(addr + j) & 0xFF];
 					oams[scanslot][oamcount][7] = 1;
-
-					//note that we stuff the oam index into [6].
-					//i need to turn this into a struct so we can have fewer magic numbers
 					oams[scanslot][oamcount][6] = (uint8)i;
 					oamcount++;
+					// The final byte of the sprite also goes through the range
+					// comparator. An out-of-range X value aligns the next address.
+					const uint8 x = SPRAM[(addr + 3) & 0xFF];
+					addr += 4;
+					if (yp < x || yp >= x + spriteHeight) addr &= ~3U;
+					if (oamcount == 8 && PPUON) {
+						// With secondary OAM full, the failed comparison advances
+						// diagonally through the remaining primary OAM bytes.
+						for (unsigned int probe = addr; probe < 256;) {
+							const uint8 v = SPRAM[probe];
+							if (yp >= v && yp < v + spriteHeight) {
+								PPU_status |= 0x20;
+								break;
+							}
+							probe += ((probe & 3) == 3) ? 1 : 5;
+						}
+						if (maxsprites == 8) break;
+					}
+				} else {
+					addr = (addr + 4) & ~3U;
 				}
 			}
 			oamcounts[scanslot] = oamcount;
@@ -2514,7 +3113,16 @@ int FCEUX_PPU_Loop(int skip) {
 
 		if (MMC5Hack) MMC5_hb(240);
 
+		// Schedule before the idle line, since the last CPU instruction can
+		// overrun the boundary into the first dots of vblank.
+		SyncSpriteHit(CPUTime());
+		SyncOAMBus(CPUTime());
+		oamBusLine=241;
+		spriteHitLineTime = spriteHitDue = 0;
+		spriteHitOverlap = 0;
+		ScheduleVBlank(kLineTime, PAL ? 70 : 20);
 		//idle for one line
+		ppur.status.sl = 241;
 		runppu(kLineTime);
 		framectr++;
 	}
