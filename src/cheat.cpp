@@ -439,8 +439,7 @@ int FCEUI_DelCheat(uint32 which)
 void FCEU_ApplyPeriodicCheats(void)
 {
 	struct CHEATF *cur=cheats;
-	if(!cur) return;
-	if(FCEU_HardcoreActive()) return;
+	if(!cur || globalCheatDisabled || FCEU_HardcoreActive()) return;
 
 	for(;;)
 	{
