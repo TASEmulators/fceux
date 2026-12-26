@@ -669,11 +669,17 @@ static void busyWaitMs( double ms )
 	}
 }
 
+// Artificial load slows the game down, which hardcore mode does not allow.
+static bool loadInjectionActive(void)
+{
+	return loadEnabled && !FCEU_HardcoreActive();
+}
+
 void injectEmuLoad(void)
 {
 	static int count = 0;
 
-	if ( loadEnabled && (loadEmuDelay > 0.0) )
+	if ( (loadEmuDelay > 0.0) && loadInjectionActive() )
 	{
 		if ( ++count >= loadEmuEvery )
 		{
@@ -687,7 +693,7 @@ void injectDrawLoad(void)
 {
 	static int count = 0;
 
-	if ( loadEnabled && (loadDrawDelay > 0.0) )
+	if ( (loadDrawDelay > 0.0) && loadInjectionActive() )
 	{
 		if ( ++count >= loadDrawEvery )
 		{

@@ -118,6 +118,7 @@ void clearFramePresentHistory(void);
 int  getFramePresentPattern(char *buf, int bufSize);
 
 // Artificial load for testing the timing mechanisms; a delay of 0 disables that load.
+// The settings are kept but not applied while hardcore mode is active.
 // Call setLoadInjection from the GUI thread with the emulation wrapper lock held.
 struct loadInjection_t
 {

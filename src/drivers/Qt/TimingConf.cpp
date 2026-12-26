@@ -256,9 +256,10 @@ TimingConfDialog_t::TimingConfDialog_t(QWidget *parent)
 	vbox = new QVBoxLayout();
 	grid = new QGridLayout();
 	loadInjectBox = new QGroupBox( tr("Load Injection (Testing)") );
-	loadInjectBox->setToolTip(tr("Add an artificial delay to test how the timing mechanism handles late frames. Not saved; load injection is off when FCEUX starts."));
+	loadInjectBox->setToolTip(tr("Add an artificial delay to test how the timing mechanism handles late frames. Not saved; load injection is off when FCEUX starts. Not available in Hardcore mode."));
 	loadInjectBox->setCheckable(true);
 	loadInjectBox->setChecked(false);
+	loadInjectBox->setEnabled(!FCEU_HardcoreActive());
 	loadInjectBox->setLayout(vbox);
 	vbox->addLayout(grid);
 	mainLayout->addWidget( loadInjectBox );
@@ -396,6 +397,7 @@ void TimingConfDialog_t::periodicUpdate(void)
 {
 	updateOverclocking();
 	updateVsyncAvailability();
+	loadInjectBox->setEnabled(!FCEU_HardcoreActive());
 }
 //----------------------------------------------------------------------------
 void TimingConfDialog_t::updateVsyncAvailability(void)
