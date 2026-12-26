@@ -404,7 +404,7 @@ class  consoleWin_t : public QMainWindow
 		void onNetPlayChange(void);
 	private slots:
 		void onHardcoreChanged(bool active);
-		void closeApp(void);
+		bool closeApp(void);
 		void loadNSF(void);
 		void loadStateFrom(void);
 		void saveStateAs(void);

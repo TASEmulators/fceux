@@ -956,9 +956,14 @@ void consoleWin_t::closeEvent(QCloseEvent *event)
 	//printf("Main Window Close Event\n");
 	closeGamePadConfWindow();
 
-	event->accept();
-
-	closeApp();
+	if ( closeApp() )
+	{
+		event->accept();
+	}
+	else
+	{
+		event->ignore();
+	}
 }
 
 void consoleWin_t::requestClose(void)
@@ -3389,7 +3394,8 @@ void consoleWin_t::toggleUseBgPaletteForVideo(bool checked)
 	}
 }
 //---------------------------------------------------------------------------
-void consoleWin_t::closeApp(void)
+// returns false if the user cancelled
+bool consoleWin_t::closeApp(void)
 {
 	// Since closeAllWindows pumps the Qt event queue, it is possible for this
 	// function to be re-entered and cause crashes at application exit. Adding
@@ -3398,9 +3404,15 @@ void consoleWin_t::closeApp(void)
 	static bool reentryGuard = false;
 	if (reentryGuard)
 	{
-		return;
+		return true;
 	}
 	reentryGuard = true;
+
+	if ( (tasWin != NULL) && !tasWin->askToSaveProject() )
+	{
+		reentryGuard = false;
+		return false;
+	}
 
 	nes_shm->runEmulator = 0;
 
@@ -3417,6 +3429,8 @@ void consoleWin_t::closeApp(void)
 
 	if ( tasWin != NULL )
 	{
+		// The user has already been asked to save, do not ask again.
+		tasWin->project.reset();
 		tasWin->requestWindowClose();
 	}
 
@@ -3436,6 +3450,8 @@ void consoleWin_t::closeApp(void)
 	QTimer::singleShot( 250, qApp, SLOT(quit(void)) );
 
 	reentryGuard = false;
+
+	return true;
 }
 //---------------------------------------------------------------------------
 void consoleWin_t::videoBgColorChanged( QColor &c )

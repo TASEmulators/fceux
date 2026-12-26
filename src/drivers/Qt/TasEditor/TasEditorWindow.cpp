@@ -1785,6 +1785,11 @@ void TasEditorWindow::openProject(void)
 	QList<QUrl> urls;
 	QDir d;
 
+	if (!askToSaveProject())
+	{
+		return;
+	}
+
 	dialog.setFileMode(QFileDialog::ExistingFile);
 
 	dialog.setNameFilter(tr("TAS Project Files (*.fm3) ;; All files (*)"));
@@ -4555,7 +4560,7 @@ void QPianoRoll::ensureTheLineIsVisible( int lineNum )
 		else
 		{
 			//printf("Seeking View Frame %i\n", lineNum );
-			lineOffset = lineOffset - viewLines + 2;
+			lineOffset = lineNum - viewLines + 3;
 		}
 
 		if ( lineOffset < 0 )
@@ -4674,16 +4679,7 @@ void QPianoRoll::mouseDoubleClickEvent(QMouseEvent * event)
 			// clicked on Input
 			if (headerClicked)
 			{
-				drawingStartTimestamp = getTasEditorTime();
-				int joy = (column_index - COLUMN_JOYPAD1_A) / NUM_JOYPAD_BUTTONS;
-				int button = (column_index - COLUMN_JOYPAD1_A) % NUM_JOYPAD_BUTTONS;
-				int selection_beginning = selection->getCurrentRowsSelectionBeginning();
-				int selection_end       = selection->getCurrentRowsSelectionEnd();
-
-				if ( (selection_beginning >= 0) && (selection_end >= 0) )
-				{
-					tasWin->toggleInput(selection_beginning, selection_end, joy, button, drawingStartTimestamp);
-				}
+				handleColumnSet( column_index, alt_pressed );
 			}
 			else if (row_index >= 0)
 			{
@@ -4948,16 +4944,7 @@ void QPianoRoll::mousePressEvent(QMouseEvent * event)
 			// clicked on Input
 			if (headerClicked)
 			{
-				drawingStartTimestamp = getTasEditorTime();
-				int joy = (column_index - COLUMN_JOYPAD1_A) / NUM_JOYPAD_BUTTONS;
-				int button = (column_index - COLUMN_JOYPAD1_A) % NUM_JOYPAD_BUTTONS;
-				int selection_beginning = selection->getCurrentRowsSelectionBeginning();
-				int selection_end       = selection->getCurrentRowsSelectionEnd();
-
-				if ( (selection_beginning >= 0) && (selection_end >= 0) )
-				{
-					tasWin->toggleInput(selection_beginning, selection_end, joy, button, drawingStartTimestamp);
-				}
+				handleColumnSet( column_index, alt_pressed );
 			}
 			else if (row_index >= 0)
 			{
@@ -5293,6 +5280,7 @@ void QPianoRoll::dropEvent(QDropEvent *event)
 
 		if ( fi.suffix().compare("fm3") == 0 )
 		{
+			if ( tasWin->askToSaveProject() )
 			{
 				FCEU_WRAPPER_SCOPED_LOCK();
 				tasWin->loadProject( fi.filePath().toLocal8Bit().constData() );
@@ -7333,7 +7321,7 @@ void TasRecentProjectAction::activateCB(void)
 {
 	//printf("Activate Recent TAS Project: %s \n", path.c_str() );
 
-	if ( tasWin )
+	if ( tasWin && tasWin->askToSaveProject() )
 	{
 		tasWin->loadProject( path.c_str() );
 	}

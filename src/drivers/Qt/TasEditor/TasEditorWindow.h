@@ -435,6 +435,7 @@ class TasEditorWindow : public QDialog
 		bool handleInputColumnSetUsingPattern(int joy, int button);
 		bool updateHistoryItems(void);
 
+		bool askToSaveProject(void);
 		int  requestWindowClose(void);
 
 		QPoint getPreviewPopupCoordinates(void);
@@ -536,7 +537,6 @@ class TasEditorWindow : public QDialog
 		int initModules(void);
 		bool saveProject(bool save_compact = false);
 		bool saveProjectAs(bool save_compact = false);
-		bool askToSaveProject(void);
 		bool saveCompactGetFilename( QString &filepath );
 		void updateToolTips(void);
 

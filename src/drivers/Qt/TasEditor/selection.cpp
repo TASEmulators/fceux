@@ -37,7 +37,6 @@ static char lowerMarkerText[] = "Marker ";
 
 SELECTION::SELECTION()
 {
-	trackSelectionChanges = true;
 	lastSelectionBeginning = -1;
 
 	previousMarkerButtonState = previousMarkerButtonOldState = false;
@@ -73,7 +72,6 @@ void SELECTION::reset()
 	historyCursorPos = -1;
 	// create initial selection
 	addNewSelectionToHistory();
-	trackSelectionChanges = true;
 	reset_vars();
 }
 void SELECTION::reset_vars()
@@ -357,7 +355,7 @@ bool SELECTION::load(EMUFILE *is, unsigned int offset)
 	// read clipboard_selection
 	if (loadSelection(splicer->getClipboardSelection(), is)) goto error;
 	// all ok
-	enforceRowsSelectionToList();
+	splicer->mustRedrawInfoAboutSelection = true;
 	reset_vars();
 	return false;
 error:
@@ -431,7 +429,7 @@ void SELECTION::noteThatItemChanged(int item, int newValue )
 		if (OFF)
 		{
 			// clear all (actually add new empty Selection to history)
-			if (getCurrentRowsSelection().size() && trackSelectionChanges)
+			if (getCurrentRowsSelection().size())
 			{
 				addNewSelectionToHistory();
 			}
@@ -510,8 +508,7 @@ void SELECTION::jumpInTime(int new_pos)
 
 	// make jump
 	historyCursorPos = new_pos;
-	// update Piano Roll items
-	enforceRowsSelectionToList();
+	splicer->mustRedrawInfoAboutSelection = true;
 	// also keep Selection within Piano Roll
 	updateSelectionSize();
 }
@@ -526,127 +523,35 @@ void SELECTION::redo()
 // ----------------------------------------------------------
 bool SELECTION::isRowSelected(int index)
 {
-	std::map <int, int>::iterator it;
-	/*
-	if (CurrentSelection().find(frame) == CurrentSelection().end())
-		return false;
-	return true;
-	*/
-	//return false; // ListView_GetItemState(pianoRoll.hwndList, index, LVIS_SELECTED) != 0;
-	it = selList.find(index);
-
-	if ( it != selList.end() )
-	{
-		return it->second ? true : false;
-	}
-	return false;
+	return getCurrentRowsSelection().count(index) > 0;
 }
 
 void SELECTION::clearAllRowsSelection()
 {
-	if ( selList.size() > 0 )
-	{
-		noteThatItemChanged(-1, 0);
-	}
-	//ListView_SetItemState(pianoRoll.hwndList, -1, 0, LVIS_SELECTED);
-	selList.clear();
+	noteThatItemChanged(-1, 0);
 }
 void SELECTION::clearSingleRowSelection(int index)
 {
-	if ( selList.size() == 0 )
-	{
-		return;
-	}
-	std::map <int, int>::iterator it;
-	//ListView_SetItemState(pianoRoll.hwndList, index, 0, LVIS_SELECTED);
-	
-	it = selList.find(index);
-
-	if ( it != selList.end() )
-	{
-		if ( it->second )
-		{
-			noteThatItemChanged(index, 0);
-		}
-		selList.erase(it);
-	}
+	noteThatItemChanged(index, 0);
 }
+// the end row is not included in the region
 void SELECTION::clearRegionOfRowsSelection(int start, int end)
 {
-	if ( selList.size() == 0 )
-	{
-		return;
-	}
-	std::map <int, int>::iterator start_it, end_it;
-	//for (int i = start; i < end; ++i)
-	//	ListView_SetItemState(pianoRoll.hwndList, i, 0, LVIS_SELECTED);
-	
-	start_it = selList.find(start);
-	  end_it = selList.find(end);
-
-	if ( (start_it != selList.end()) )
-	{
-		if ( (end_it != selList.end()) )
-		{
-			selList.erase( start_it, end_it );
-		}
-		else
-		{
-			while (start_it != selList.end())
-			{
-				start_it = selList.erase( start_it );
-			}
-		}
-		noteThatItemRangeChanged(start, end, 0);
-	}
-	else
-	{
-		selList.clear();
-		noteThatItemChanged( -1, 0);
-	}
+	noteThatItemRangeChanged(start, end - 1, 0);
 }
 
 void SELECTION::selectAllRows(void)
 {
 	noteThatItemChanged(-1, 1);
-
-	for (size_t i = 0; i < currMovieData.records.size(); ++i)
-	{
-		selList[i] = 1;
-	}
-	//ListView_SetItemState(pianoRoll.hwndList, -1, LVIS_SELECTED, LVIS_SELECTED);
 }
 void SELECTION::setRowSelection(int index)
 {
-	std::map <int, int>::iterator it;
-
-	it = selList.find(index);
-
-	if ( it != selList.end() )
-	{
-		if ( !it->second )
-		{
-			noteThatItemChanged(index, 1);
-			it->second = 1;
-		}
-	}
-	else
-	{
-		noteThatItemChanged(index, 1);
-		selList[index] = 1;
-	}
-	//ListView_SetItemState(pianoRoll.hwndList, index, LVIS_SELECTED, LVIS_SELECTED);
+	noteThatItemChanged(index, 1);
 }
+// the end row is not included in the region
 void SELECTION::setRegionOfRowsSelection(int start, int end)
 {
-	//for (int i = start; i < end; ++i)
-	//	ListView_SetItemState(pianoRoll.hwndList, i, LVIS_SELECTED, LVIS_SELECTED);
-	noteThatItemRangeChanged(start, end, 1);
-
-	for (int i = start; i < end; ++i)
-	{
-		selList[i] = 1;
-	}
+	noteThatItemRangeChanged(start, end - 1, 1);
 }
 
 void SELECTION::setRegionOfRowsSelectionUsingPattern(int start, int end)
@@ -661,13 +566,11 @@ void SELECTION::setRegionOfRowsSelectionUsingPattern(int start, int end)
 		}
 		if (tasWin->patterns[current_pattern][pattern_offset])
 		{
-			selList[i] = 1;
-			//ListView_SetItemState(pianoRoll.hwndList, i, LVIS_SELECTED, LVIS_SELECTED);
+			noteThatItemChanged(i, 1);
 		}
 		else
 		{
-			selList[i] = 0;
-			//ListView_SetItemState(pianoRoll.hwndList, i, 0, LVIS_SELECTED);
+			noteThatItemChanged(i, 0);
 		}
 		pattern_offset++;
 		if (pattern_offset >= (int)tasWin->patterns[current_pattern].size())
@@ -721,8 +624,7 @@ void SELECTION::selectAllRowsBetweenMarkers()
 		if (upper_marker < 0) upper_marker = 0;
 		for (int i = upper_marker; i < lower_marker; ++i)
 		{
-			//ListView_SetItemState(pianoRoll.hwndList, i, LVIS_SELECTED, LVIS_SELECTED);
-			selList[i] = 1;
+			noteThatItemChanged(i, 1);
 		}
 	}
 	else if (upper_border == upper_marker && lower_border == lower_marker-1)
@@ -730,8 +632,7 @@ void SELECTION::selectAllRowsBetweenMarkers()
 		// 2 - selected all between Markers and upper Marker selected too: select all between Markers, not including Markers
 		for (int i = upper_marker+1; i < lower_marker; ++i)
 		{
-			//ListView_SetItemState(pianoRoll.hwndList, i, LVIS_SELECTED, LVIS_SELECTED);
-			selList[i] = 1;
+			noteThatItemChanged(i, 1);
 		}
 	}
 	else if (upper_border == upper_marker+1 && lower_border == lower_marker-1)
@@ -740,8 +641,7 @@ void SELECTION::selectAllRowsBetweenMarkers()
 		if (lower_marker >= movie_size) lower_marker = movie_size - 1;
 		for (int i = upper_marker+1; i <= lower_marker; ++i)
 		{
-			//ListView_SetItemState(pianoRoll.hwndList, i, LVIS_SELECTED, LVIS_SELECTED);
-			selList[i] = 1;
+			noteThatItemChanged(i, 1);
 		}
 	}
 	else if (upper_border == upper_marker+1 && lower_border == lower_marker)
@@ -751,8 +651,7 @@ void SELECTION::selectAllRowsBetweenMarkers()
 		if (lower_marker >= movie_size) lower_marker = movie_size - 1;
 		for (int i = upper_marker; i <= lower_marker; ++i)
 		{
-			//ListView_SetItemState(pianoRoll.hwndList, i, LVIS_SELECTED, LVIS_SELECTED);
-			selList[i] = 1;
+			noteThatItemChanged(i, 1);
 		}
 	}
 	else
@@ -761,8 +660,7 @@ void SELECTION::selectAllRowsBetweenMarkers()
 		if (upper_marker < 0) upper_marker = 0;
 		for (int i = upper_marker; i < lower_marker; ++i)
 		{
-			//ListView_SetItemState(pianoRoll.hwndList, i, LVIS_SELECTED, LVIS_SELECTED);
-			selList[i] = 1;
+			noteThatItemChanged(i, 1);
 		}
 	}
 }
@@ -773,7 +671,7 @@ void SELECTION::reselectClipboard()
 
 	clearAllRowsSelection();
 	getCurrentRowsSelection() = clipboard_selection;
-	enforceRowsSelectionToList();
+	splicer->mustRedrawInfoAboutSelection = true;
 	// also keep Selection within Piano Roll
 	updateSelectionSize();
 }
@@ -795,8 +693,6 @@ void SELECTION::transposeVertically(int shift)
 				pos = (*it) + shift;
 				if (pos < movie_size)
 				{
-					//ListView_SetItemState(pianoRoll.hwndList, pos, LVIS_SELECTED, LVIS_SELECTED);
-					selList[pos] = 1;
 					noteThatItemChanged(pos, 1);
 				}
 			}
@@ -809,25 +705,11 @@ void SELECTION::transposeVertically(int shift)
 				pos = (*it) + shift;
 				if (pos >= 0)
 				{
-					//ListView_SetItemState(pianoRoll.hwndList, pos, LVIS_SELECTED, LVIS_SELECTED);
-					selList[pos] = 1;
 					noteThatItemChanged(pos, 1);
 				}
 			}
 		}
 	}
-}
-
-void SELECTION::enforceRowsSelectionToList()
-{
-	trackSelectionChanges = false;
-	clearAllRowsSelection();
-	for(RowsSelection::reverse_iterator it(getCurrentRowsSelection().rbegin()); it != getCurrentRowsSelection().rend(); it++)
-	{
-		//ListView_SetItemState(pianoRoll.hwndList, *it, LVIS_SELECTED, LVIS_SELECTED);
-		selList[*it] = 1;
-	}
-	trackSelectionChanges = true;
 }
 
 // getters

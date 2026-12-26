@@ -2,7 +2,6 @@
 #pragma once
 
 #include <set>
-#include <map>
 #include <vector>
 #include <time.h>
 
@@ -95,11 +94,9 @@ public:
 private:
 
 	void jumpInTime(int new_pos);
-	void enforceRowsSelectionToList();
 
 	RowsSelection& getCurrentRowsSelection();
 
-	bool trackSelectionChanges;
 	int lastSelectionBeginning;
 
 	bool previousMarkerButtonState, previousMarkerButtonOldState;
@@ -114,6 +111,4 @@ private:
 	int historyTotalItems;
 
 	RowsSelection tempRowsSelection;
-
-	std::map <int, int> selList;
 };
