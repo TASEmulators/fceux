@@ -897,6 +897,8 @@ int main(int argc,char *argv[])
 		FCEU_LoadLuaCode(LuaToLoad);
 		free(LuaToLoad);
 		LuaToLoad = NULL;
+		extern HWND LuaConsoleHWnd;
+		ShowWindow(LuaConsoleHWnd, SW_MINIMIZE);
 	}
 
 	//Initiates AVI capture mode, will set up proper settings, and close FCUEX once capturing is finished
