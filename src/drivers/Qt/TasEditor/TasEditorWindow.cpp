@@ -311,6 +311,44 @@ void TasEditorWindow::closeEvent(QCloseEvent *event)
 	event->accept();
 }
 //----------------------------------------------------------------------------
+// Double tap of Shift scrolls to the Playback cursor, double tap of Ctrl scrolls to the Selection.
+// ShortcutOverride is used because the Piano Roll consumes the key press events.
+// Text fields are skipped, since typing capital letters there would look like a double tap.
+bool TasEditorWindow::event(QEvent *event)
+{
+	if ( (event->type() == QEvent::ShortcutOverride) && !qobject_cast<QLineEdit*>( focusWidget() ) )
+	{
+		QKeyEvent *keyEvent = static_cast<QKeyEvent*>(event);
+		const int key = keyEvent->key();
+
+		if (!keyEvent->isAutoRepeat())
+		{
+			const bool isTapKey = (key == Qt::Key_Shift) || (key == Qt::Key_Control);
+
+			if (isTapKey && (key == lastTapKey) && !tapTimer.hasExpired( QApplication::doubleClickInterval() ))
+			{
+				FCEU_WRAPPER_SCOPED_LOCK();
+				if (key == Qt::Key_Shift)
+				{
+					pianoRoll->followPlaybackCursor();
+				}
+				else
+				{
+					pianoRoll->followSelection();
+				}
+				lastTapKey = 0;
+			}
+			else
+			{
+				// any other key in between cancels the double tap
+				lastTapKey = isTapKey ? key : 0;
+				tapTimer.start();
+			}
+		}
+	}
+	return QDialog::event(event);
+}
+//----------------------------------------------------------------------------
 void TasEditorWindow::closeWindow(void)
 {
 	if (!askToSaveProject())
@@ -1292,6 +1330,49 @@ void TasEditorWindow::buildSideControlPanel(void)
 
 	shortcut = new QShortcut( QKeySequence("Ctrl+Down"), this);
 	connect( shortcut, SIGNAL(activated(void)), this, SLOT(scrollSelectionDnOne(void)) );
+
+	shortcut = new QShortcut( QKeySequence("Ctrl+Home"), this);
+	connect( shortcut, SIGNAL(activated(void)), this, SLOT(moveSelectionToStart(void)) );
+
+	shortcut = new QShortcut( QKeySequence("Ctrl+End"), this);
+	connect( shortcut, SIGNAL(activated(void)), this, SLOT(moveSelectionToEnd(void)) );
+
+	shortcut = new QShortcut( QKeySequence("Ctrl+PgUp"), this);
+	connect( shortcut, SIGNAL(activated(void)), this, SLOT(jumpToPreviousMarker(void)) );
+
+	shortcut = new QShortcut( QKeySequence("Ctrl+PgDown"), this);
+	connect( shortcut, SIGNAL(activated(void)), this, SLOT(jumpToNextMarker(void)) );
+
+	shortcut = new QShortcut( QKeySequence("Shift+Home"), this);
+	connect( shortcut, SIGNAL(activated(void)), this, SLOT(playbackJumpToStart(void)) );
+
+	shortcut = new QShortcut( QKeySequence("Shift+End"), this);
+	connect( shortcut, SIGNAL(activated(void)), this, SLOT(playbackJumpToEnd(void)) );
+
+	// Scroll the Piano Roll without moving the selection or the Playback cursor
+	shortcut = new QShortcut( QKeySequence("Home"), this);
+	connect( shortcut, &QShortcut::activated, this, [this]{ pianoRollVBar->triggerAction( QAbstractSlider::SliderToMinimum ); } );
+
+	shortcut = new QShortcut( QKeySequence("End"), this);
+	connect( shortcut, &QShortcut::activated, this, [this]{ pianoRollVBar->triggerAction( QAbstractSlider::SliderToMaximum ); } );
+
+	shortcut = new QShortcut( QKeySequence("PgUp"), this);
+	connect( shortcut, &QShortcut::activated, this, [this]{ pianoRollVBar->triggerAction( QAbstractSlider::SliderPageStepSub ); } );
+
+	shortcut = new QShortcut( QKeySequence("PgDown"), this);
+	connect( shortcut, &QShortcut::activated, this, [this]{ pianoRollVBar->triggerAction( QAbstractSlider::SliderPageStepAdd ); } );
+
+	shortcut = new QShortcut( QKeySequence("Ctrl+Left"), this);
+	connect( shortcut, &QShortcut::activated, this, [this]{ pianoRoll->scrollColumns(-1); } );
+
+	shortcut = new QShortcut( QKeySequence("Shift+Left"), this);
+	connect( shortcut, &QShortcut::activated, this, [this]{ pianoRoll->scrollColumns(-1); } );
+
+	shortcut = new QShortcut( QKeySequence("Ctrl+Right"), this);
+	connect( shortcut, &QShortcut::activated, this, [this]{ pianoRoll->scrollColumns(1); } );
+
+	shortcut = new QShortcut( QKeySequence("Shift+Right"), this);
+	connect( shortcut, &QShortcut::activated, this, [this]{ pianoRoll->scrollColumns(1); } );
 
 	connect( histTree, SIGNAL(itemClicked(QTreeWidgetItem*,int)), this, SLOT(histTreeItemActivated(QTreeWidgetItem*,int) ) );
 	connect( histTree, SIGNAL(itemActivated(QTreeWidgetItem*,int)), this, SLOT(histTreeItemActivated(QTreeWidgetItem*,int) ) );
@@ -3261,6 +3342,55 @@ void TasEditorWindow::scrollSelectionDnOne(void)
 		pianoRoll->update();
 	}
 }
+// ----------------------------------------------
+void TasEditorWindow::moveSelectionToStart(void)
+{
+	FCEU_WRAPPER_SCOPED_LOCK();
+	int dragMode = pianoRoll->getDragMode();
+
+	if ( (dragMode != DRAG_MODE_SELECTION) && (dragMode != DRAG_MODE_DESELECTION) )
+	{
+		int selectionBeginning = selection.getCurrentRowsSelectionBeginning();
+		if (selectionBeginning >= 0)
+		{
+			selection.transposeVertically(-selectionBeginning);
+			pianoRoll->ensureTheLineIsVisible(0);
+		}
+		pianoRoll->update();
+	}
+}
+// ----------------------------------------------
+void TasEditorWindow::moveSelectionToEnd(void)
+{
+	FCEU_WRAPPER_SCOPED_LOCK();
+	int dragMode = pianoRoll->getDragMode();
+
+	if ( (dragMode != DRAG_MODE_SELECTION) && (dragMode != DRAG_MODE_DESELECTION) )
+	{
+		int selectionEnd = selection.getCurrentRowsSelectionEnd();
+		if (selectionEnd >= 0)
+		{
+			int lastFrame = currMovieData.getNumRecords() - 1;
+			selection.transposeVertically(lastFrame - selectionEnd);
+			pianoRoll->ensureTheLineIsVisible(lastFrame);
+		}
+		pianoRoll->update();
+	}
+}
+// ----------------------------------------------
+void TasEditorWindow::playbackJumpToStart(void)
+{
+	FCEU_WRAPPER_SCOPED_LOCK();
+	playback.jump(0);
+	pianoRoll->update();
+}
+// ----------------------------------------------
+void TasEditorWindow::playbackJumpToEnd(void)
+{
+	FCEU_WRAPPER_SCOPED_LOCK();
+	playback.jump(currMovieData.getNumRecords() - 1);
+	pianoRoll->update();
+}
 // ----------------------------------------------------------------------------------------------
 void TasEditorWindow::histTreeItemActivated(QTreeWidgetItem *item, int col)
 {
@@ -3852,12 +3982,24 @@ void TasEditorWindow::lowerMarkerLabelClicked(void)
 //----------------------------------------------------------------------------
 void TasEditorWindow::jumpToPreviousMarker(void)
 {
-	selection.jumpToPreviousMarker();
+	FCEU_WRAPPER_SCOPED_LOCK();
+	int dragMode = pianoRoll->getDragMode();
+
+	if ( (dragMode != DRAG_MODE_SELECTION) && (dragMode != DRAG_MODE_DESELECTION) )
+	{
+		selection.jumpToPreviousMarker();
+	}
 }
 //----------------------------------------------------------------------------
 void TasEditorWindow::jumpToNextMarker(void)
 {
-	selection.jumpToNextMarker();
+	FCEU_WRAPPER_SCOPED_LOCK();
+	int dragMode = pianoRoll->getDragMode();
+
+	if ( (dragMode != DRAG_MODE_SELECTION) && (dragMode != DRAG_MODE_DESELECTION) )
+	{
+		selection.jumpToNextMarker();
+	}
 }
 //----------------------------------------------------------------------------
 void TasEditorWindow::findSimilarNote(void)
@@ -4281,6 +4423,14 @@ void QPianoRoll::hbarChanged(int val)
 //        }
 //	//printf("ACT:%i\n", act);
 //}
+//----------------------------------------------------------------------------
+void QPianoRoll::scrollColumns(int numColumns)
+{
+	if ( hbar->isVisible() )
+	{
+		hbar->setValue( hbar->value() + (numColumns * pxWidthBtnCol) );
+	}
+}
 //----------------------------------------------------------------------------
 void QPianoRoll::vbarChanged(int val)
 {

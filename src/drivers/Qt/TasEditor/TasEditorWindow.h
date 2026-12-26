@@ -35,6 +35,7 @@
 #include <QFont>
 #include <QPainter>
 #include <QShortcut>
+#include <QElapsedTimer>
 #include <QTabWidget>
 #include <QProgressBar>
 #include <QStackedWidget>
@@ -217,6 +218,7 @@ class QPianoRoll : public QWidget
 		void  followPlaybackCursor(void);
 		void  followPauseframe(void);
 		void  followUndoHint(void);
+		void  scrollColumns(int numColumns);
 		void  setLightInHeaderColumn(int column, int level);
 		void  periodicUpdate(void);
 
@@ -441,6 +443,7 @@ class TasEditorWindow : public QDialog
 		QPoint getPreviewPopupCoordinates(void);
 
 	protected:
+		bool event(QEvent *event) override;
 		void closeEvent(QCloseEvent *event) override;
 
 		QMenuBar  *buildMenuBar(void);
@@ -526,6 +529,9 @@ class TasEditorWindow : public QDialog
 
 		QShortcut  *hotkeyShortcut[HK_MAX];
 
+		int           lastTapKey = 0;
+		QElapsedTimer tapTimer;
+
 		std::vector<std::string> patternsNames;
 		std::vector<std::vector<uint8_t>> patterns;
 		std::list <std::string*> projList;
@@ -571,6 +577,10 @@ class TasEditorWindow : public QDialog
 		void playbackFrameForwardFull(void);
 		void scrollSelectionUpOne(void);
 		void scrollSelectionDnOne(void);
+		void moveSelectionToStart(void);
+		void moveSelectionToEnd(void);
+		void playbackJumpToStart(void);
+		void playbackJumpToEnd(void);
 		void editUndoCB(void);
 		void editRedoCB(void);
 		void editUndoSelCB(void);
