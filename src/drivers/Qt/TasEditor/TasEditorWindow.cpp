@@ -3006,6 +3006,7 @@ void TasEditorWindow::emptyNewMkrNotesActChanged(bool val)
 void TasEditorWindow::oldCtlBrnhSchemeActChanged(bool val)
 {
 	taseditorConfig.oldControlSchemeForBranching = val;
+	bookmarks.redrawBookmarksSectionCaption();
 }
 //----------------------------------------------------------------------------
 void TasEditorWindow::brnchRestoreMovieActChanged(bool val)

@@ -1375,16 +1375,10 @@ void consoleWin_t::createMainMenu(void)
 		subMenu->addAction(act);
 	}
 
-	connect(state[0], SIGNAL(triggered()), this, SLOT(changeState0(void)) );
-	connect(state[1], SIGNAL(triggered()), this, SLOT(changeState1(void)) );
-	connect(state[2], SIGNAL(triggered()), this, SLOT(changeState2(void)) );
-	connect(state[3], SIGNAL(triggered()), this, SLOT(changeState3(void)) );
-	connect(state[4], SIGNAL(triggered()), this, SLOT(changeState4(void)) );
-	connect(state[5], SIGNAL(triggered()), this, SLOT(changeState5(void)) );
-	connect(state[6], SIGNAL(triggered()), this, SLOT(changeState6(void)) );
-	connect(state[7], SIGNAL(triggered()), this, SLOT(changeState7(void)) );
-	connect(state[8], SIGNAL(triggered()), this, SLOT(changeState8(void)) );
-	connect(state[9], SIGNAL(triggered()), this, SLOT(changeState9(void)) );
+	for (int i = 0; i < 10; i++)
+	{
+		connect( state[i], &QAction::triggered, this, [this, i]{ changeState(i); } );
+	}
 	
 	fileMenu->addSeparator();
 
@@ -1432,10 +1426,8 @@ void consoleWin_t::createMainMenu(void)
 	});
 	connect( stateSlotDock, &StateSlotDock_t::stepRequested, this, [this](int direction)
 	{
-		if (direction > 0)
-			incrementState();
-		else
-			decrementState();
+		FCEU_WRAPPER_SCOPED_LOCK();
+		FCEUI_SelectStateNext( (direction > 0) ? 1 : -1 );
 	});
 	connect( stateSlotDock, &StateSlotDock_t::loadRequested, this, [this](int slotId)
 	{
@@ -3987,8 +3979,43 @@ void consoleWin_t::saveStateAs(void)
 	FCEUI_SaveState( filename.toLocal8Bit().constData() );
 }
 
+// While the TAS Editor is open, the save state hotkeys control its Bookmarks.
+// Returns false if the TAS Editor is not open. Slot -1 is the selected Bookmark.
+static bool sendBookmarkCommand(int command, int slot = -1)
+{
+	if ( !tasWindowIsOpen() )
+	{
+		return false;
+	}
+	FCEU_WRAPPER_SCOPED_LOCK();
+	bookmarks->command( command, slot );
+	return true;
+}
+
+static bool sendBookmarkSelect(int slot)
+{
+	const bool selectOnly = tasWindowIsOpen() && taseditorConfig->oldControlSchemeForBranching;
+
+	return sendBookmarkCommand( selectOnly ? COMMAND_SELECT : COMMAND_JUMP, slot );
+}
+
+static bool sendBookmarkSelectNext(int direction)
+{
+	if ( !tasWindowIsOpen() )
+	{
+		return false;
+	}
+	const int slot = (bookmarks->getSelectedSlot() + direction + TOTAL_BOOKMARKS) % TOTAL_BOOKMARKS;
+
+	return sendBookmarkCommand( COMMAND_SELECT, slot );
+}
+
 void consoleWin_t::quickLoad(void)
 {
+	if ( sendBookmarkCommand( COMMAND_DEPLOY ) )
+	{
+		return;
+	}
 	FCEU_WRAPPER_SCOPED_LOCK();
 	FCEUI_LoadState( NULL );
 }
@@ -4001,16 +4028,16 @@ void consoleWin_t::loadState(int slot)
 	FCEUI_LoadState( NULL, true );
 	FCEUI_SelectState( prevState, false );
 }
-void consoleWin_t::loadState0(void){ loadState(0); }
-void consoleWin_t::loadState1(void){ loadState(1); }
-void consoleWin_t::loadState2(void){ loadState(2); }
-void consoleWin_t::loadState3(void){ loadState(3); }
-void consoleWin_t::loadState4(void){ loadState(4); }
-void consoleWin_t::loadState5(void){ loadState(5); }
-void consoleWin_t::loadState6(void){ loadState(6); }
-void consoleWin_t::loadState7(void){ loadState(7); }
-void consoleWin_t::loadState8(void){ loadState(8); }
-void consoleWin_t::loadState9(void){ loadState(9); }
+void consoleWin_t::loadState0(void){ if ( !sendBookmarkCommand(COMMAND_DEPLOY, 0) ) loadState(0); }
+void consoleWin_t::loadState1(void){ if ( !sendBookmarkCommand(COMMAND_DEPLOY, 1) ) loadState(1); }
+void consoleWin_t::loadState2(void){ if ( !sendBookmarkCommand(COMMAND_DEPLOY, 2) ) loadState(2); }
+void consoleWin_t::loadState3(void){ if ( !sendBookmarkCommand(COMMAND_DEPLOY, 3) ) loadState(3); }
+void consoleWin_t::loadState4(void){ if ( !sendBookmarkCommand(COMMAND_DEPLOY, 4) ) loadState(4); }
+void consoleWin_t::loadState5(void){ if ( !sendBookmarkCommand(COMMAND_DEPLOY, 5) ) loadState(5); }
+void consoleWin_t::loadState6(void){ if ( !sendBookmarkCommand(COMMAND_DEPLOY, 6) ) loadState(6); }
+void consoleWin_t::loadState7(void){ if ( !sendBookmarkCommand(COMMAND_DEPLOY, 7) ) loadState(7); }
+void consoleWin_t::loadState8(void){ if ( !sendBookmarkCommand(COMMAND_DEPLOY, 8) ) loadState(8); }
+void consoleWin_t::loadState9(void){ if ( !sendBookmarkCommand(COMMAND_DEPLOY, 9) ) loadState(9); }
 
 void consoleWin_t::loadPrevState(void)
 {
@@ -4026,6 +4053,10 @@ void consoleWin_t::loadNextState(void)
 
 void consoleWin_t::quickSave(void)
 {
+	if ( sendBookmarkCommand( COMMAND_SET ) )
+	{
+		return;
+	}
 	FCEU_WRAPPER_SCOPED_LOCK();
 	FCEUI_SaveState( NULL );
 }
@@ -4037,16 +4068,16 @@ void consoleWin_t::saveState(int slot)
 	FCEUI_SaveState( NULL, true );
 	FCEUI_SelectState( prevState, false );
 }
-void consoleWin_t::saveState0(void){ saveState(0); }
-void consoleWin_t::saveState1(void){ saveState(1); }
-void consoleWin_t::saveState2(void){ saveState(2); }
-void consoleWin_t::saveState3(void){ saveState(3); }
-void consoleWin_t::saveState4(void){ saveState(4); }
-void consoleWin_t::saveState5(void){ saveState(5); }
-void consoleWin_t::saveState6(void){ saveState(6); }
-void consoleWin_t::saveState7(void){ saveState(7); }
-void consoleWin_t::saveState8(void){ saveState(8); }
-void consoleWin_t::saveState9(void){ saveState(9); }
+void consoleWin_t::saveState0(void){ if ( !sendBookmarkCommand(COMMAND_SET, 0) ) saveState(0); }
+void consoleWin_t::saveState1(void){ if ( !sendBookmarkCommand(COMMAND_SET, 1) ) saveState(1); }
+void consoleWin_t::saveState2(void){ if ( !sendBookmarkCommand(COMMAND_SET, 2) ) saveState(2); }
+void consoleWin_t::saveState3(void){ if ( !sendBookmarkCommand(COMMAND_SET, 3) ) saveState(3); }
+void consoleWin_t::saveState4(void){ if ( !sendBookmarkCommand(COMMAND_SET, 4) ) saveState(4); }
+void consoleWin_t::saveState5(void){ if ( !sendBookmarkCommand(COMMAND_SET, 5) ) saveState(5); }
+void consoleWin_t::saveState6(void){ if ( !sendBookmarkCommand(COMMAND_SET, 6) ) saveState(6); }
+void consoleWin_t::saveState7(void){ if ( !sendBookmarkCommand(COMMAND_SET, 7) ) saveState(7); }
+void consoleWin_t::saveState8(void){ if ( !sendBookmarkCommand(COMMAND_SET, 8) ) saveState(8); }
+void consoleWin_t::saveState9(void){ if ( !sendBookmarkCommand(COMMAND_SET, 9) ) saveState(9); }
 
 void consoleWin_t::changeState(int slot)
 {
@@ -4056,25 +4087,33 @@ void consoleWin_t::changeState(int slot)
 	}
 	state[slot]->setChecked(true);
 }
-void consoleWin_t::changeState0(void){ changeState(0); }
-void consoleWin_t::changeState1(void){ changeState(1); }
-void consoleWin_t::changeState2(void){ changeState(2); }
-void consoleWin_t::changeState3(void){ changeState(3); }
-void consoleWin_t::changeState4(void){ changeState(4); }
-void consoleWin_t::changeState5(void){ changeState(5); }
-void consoleWin_t::changeState6(void){ changeState(6); }
-void consoleWin_t::changeState7(void){ changeState(7); }
-void consoleWin_t::changeState8(void){ changeState(8); }
-void consoleWin_t::changeState9(void){ changeState(9); }
+void consoleWin_t::changeState0(void){ if ( !sendBookmarkSelect(0) ) changeState(0); }
+void consoleWin_t::changeState1(void){ if ( !sendBookmarkSelect(1) ) changeState(1); }
+void consoleWin_t::changeState2(void){ if ( !sendBookmarkSelect(2) ) changeState(2); }
+void consoleWin_t::changeState3(void){ if ( !sendBookmarkSelect(3) ) changeState(3); }
+void consoleWin_t::changeState4(void){ if ( !sendBookmarkSelect(4) ) changeState(4); }
+void consoleWin_t::changeState5(void){ if ( !sendBookmarkSelect(5) ) changeState(5); }
+void consoleWin_t::changeState6(void){ if ( !sendBookmarkSelect(6) ) changeState(6); }
+void consoleWin_t::changeState7(void){ if ( !sendBookmarkSelect(7) ) changeState(7); }
+void consoleWin_t::changeState8(void){ if ( !sendBookmarkSelect(8) ) changeState(8); }
+void consoleWin_t::changeState9(void){ if ( !sendBookmarkSelect(9) ) changeState(9); }
 
 void consoleWin_t::incrementState(void)
 {
+	if ( sendBookmarkSelectNext(1) )
+	{
+		return;
+	}
 	FCEU_WRAPPER_SCOPED_LOCK();
 	FCEUI_SelectStateNext(1);
 }
 
 void consoleWin_t::decrementState(void)
 {
+	if ( sendBookmarkSelectNext(-1) )
+	{
+		return;
+	}
 	FCEU_WRAPPER_SCOPED_LOCK();
 	FCEUI_SelectStateNext(-1);
 }

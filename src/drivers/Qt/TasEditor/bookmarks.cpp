@@ -665,6 +665,14 @@ void BOOKMARKS::paintEvent(QPaintEvent *event)
 
 		painter.drawText( x, y+pxLineTextOfs, tr(txt) );
 
+		if (taseditorConfig->oldControlSchemeForBranching && (item == selectedSlot))
+		{
+			// frame the selected slot, same color as in the Branches tree
+			painter.setPen( QPen( QColor( 0xCA, 0x56, 0x56 ), 2 ) );
+			painter.drawRect( pxStartCol1 + 3, y + 3, pxWidthCol1 - 5, pxLineSpacing - 5 );
+			painter.setPen( QColor(0,0,0) );
+		}
+
 		if (bookmarksArray[item].notEmpty)
 		{
 			x = pxStartCol2 + pxCharWidth;

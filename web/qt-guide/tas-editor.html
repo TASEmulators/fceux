@@ -100,6 +100,7 @@ on screen):</p>
 	empty movie instead.</li>
 </ul>
 <p>While the editor is open, opening or closing a ROM and saving or loading savestates are disabled.
+The savestate hotkeys control <a href="#bookmarks-branches">bookmarks</a> instead.
 Closing the window asks whether to save the project if it has unsaved changes, then disengages TAS Editor
 mode (<code>TAS Editor disengaged</code>).</p>
 <p>The window title shows <code>TAS Editor</code>, followed by the recording mode when recording is on
@@ -315,6 +316,22 @@ click always jumps instead of loading.</p>
 	<li>Clicking the root item jumps to frame 0, and clicking the item for the end of the movie jumps to
 	the last frame.</li>
 </ul>
+<p>The savestate <a href="hotkeys.html">hotkeys</a> control bookmarks while the editor is open:</p>
+<table>
+	<thead>
+		<tr><th>Hotkey</th><th>Default</th><th>Action</th></tr>
+	</thead>
+	<tbody>
+		<tr><td>Save State to Slot 0-9</td><td><kbd>Shift+F10</kbd>, <kbd>Shift+F1</kbd> to <kbd>Shift+F9</kbd></td><td>Sets that bookmark</td></tr>
+		<tr><td>Load State From Slot 0-9</td><td><kbd>F10</kbd>, <kbd>F1</kbd> to <kbd>F9</kbd></td><td>Loads that branch</td></tr>
+		<tr><td>Select State Slot 0-9</td><td><kbd>0</kbd> to <kbd>9</kbd></td><td>Jumps to that bookmark</td></tr>
+		<tr><td>Save State / Load State</td><td><kbd>I</kbd> / <kbd>P</kbd></td><td>Sets / loads the selected bookmark</td></tr>
+		<tr><td>Select Next / Previous State Slot</td><td>None</td><td>Selects the next / previous bookmark</td></tr>
+	</tbody>
+</table>
+<p>With <strong>Config &gt; Old Control Scheme for Branching</strong> on, <kbd>0</kbd> to <kbd>9</kbd>
+select a bookmark instead of jumping to it, and both tabs show a red frame around the selected
+bookmark.</p>
 <p>Setting a bookmark prints <code>Branch N saved.</code> and loading prints
 <code>Branch N loaded.</code> on screen.</p>
 <p>Related options:</p>
