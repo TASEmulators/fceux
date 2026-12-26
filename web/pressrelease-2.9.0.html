@@ -1,0 +1,116 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en">
+
+<head>
+<meta content="text/html; charset=utf-8" http-equiv="Content-Type" />
+<link href="fceux.css" rel="stylesheet" type="text/css" />
+<title>Press Release 2.9.0</title>
+</head>
+
+<body>
+<div id="masthead">
+	<span class="largerfont">FCEUX<br/></span>The all in one NES/Famicom/Dendy Emulator
+</div>
+<div id="top_nav">
+  <a href="home.html">Home</a>
+  <a href="download.html">Download</a>
+  <a href="documentation.html">Documentation</a>
+  <a href="version.html">Versions</a>
+  <a href="contact.html">Contact</a>
+  <a href="links.html">Links</a>
+</div>
+<div id="container">
+	<div id="left_col">
+		<p>On this page:</p>
+		<ul>
+			<li><a href="#video-and-timing">Video Performance and Frame Pacing</a></li>
+			<li><a href="#lua-scripting">Lua Scripting</a></li>
+			<li><a href="#input-and-tools">Input and Tools</a></li>
+			<li><a href="#build-system">Build System</a></li>
+			<li><a href="#common">Common</a></li>
+		</ul>
+	</div>
+	<div id="page_content">
+		<h1>FCEUX 2.9.0 Feature Release</h1>
+		<p><em>Draft release notes</em></p>
+		<p>
+			FCEUX 2.9.0 focuses on Qt/SDL performance and smoother gameplay. The new <strong>QRhi video driver</strong>
+			expands the choice of graphics backends, while <strong>Video VSync</strong> paces emulation to your display
+			for smoother motion.
+			This release also adds script-created Qt dialogs and expands gamepad hotkeys.
+		</p>
+
+		<h2 id="video-and-timing">Video Performance and Frame Pacing</h2>
+		<p>
+			The new <a href="qt-guide/video-config.html">QRhi video driver</a> adds Direct3D 11 and Direct3D 12 on
+			Windows and Metal on macOS, alongside OpenGL and Vulkan where supported. This gives users more options
+			to find the backend that runs best with their graphics driver and display. QRhi requires Qt 6.7 or later
+			and Qt RHI support. The Ubuntu package is built with Qt 5 and does not include QRhi. On Linux, build from
+			source with Qt 6.7 or later to use it.
+		</p>
+		<p>
+			<a href="qt-guide/timing-config.html">Video VSync</a> uses display timing to pace the emulation thread
+			instead of relying on an independent sleep timer. The goal is to deliver new frames to the GUI at
+			more consistent intervals, reducing visible stutter from uneven frame delivery. On Windows, a separate
+			thread monitors the display's vertical blank, so this mode works even with renderer VSync off. On other
+			platforms, it uses buffer swaps from the OpenGL, Vulkan, or QRhi driver with renderer VSync enabled.
+		</p>
+		<p>
+			See the Qt Guide for recommended
+			<a href="qt-guide/video-config.html#windows-recommendations">Windows</a> and
+			<a href="qt-guide/video-config.html#linux-recommendations">Linux</a> settings.
+		</p>
+
+		<h3>Other Video and Timing Improvements</h3>
+		<ul>
+			<li>Added <strong>Precise Sleep</strong>, which combines sleeping with a short busy wait to reduce jitter when using timer-based emulation pacing.</li>
+			<li>Improved frame scheduling in the existing OpenGL and Vulkan drivers and eliminated AVI buffer copies when recording is inactive.</li>
+			<li>Expanded <a href="qt-guide/frame-timing.html">Frame Timing</a> diagnostics with dropped and repeated frame counts, recent presentation history, and an optional frame-outcome overlay to help diagnose uneven motion.</li>
+			<li>Fixed high-DPI scaling in the OpenGL and SDL viewports.</li>
+			<li>Fixed the Vulkan driver stretching the image to fill the window when auto scaling is disabled.</li>
+			<li>Fixed audio buffer underruns at slow-motion speeds such as half speed.</li>
+			<li>Added configurable playback, recording, and pause symbols to the movie overlays.</li>
+		</ul>
+
+		<h2>Other Qt/SDL Changes</h2>
+		<h3 id="lua-scripting">Lua Scripting</h3>
+		<ul>
+			<li>Added the <a href="qt-guide/lua-ui.html"><code>ui</code> library</a> for builds with Qt UiTools. Scripts can create dialogs from Lua tables or load Qt Designer <code>.ui</code> files, then read and set widget properties, call methods, and connect to signals.</li>
+			<li>Added a bundled example and an in-app <strong>Lua UI Reference</strong> under the Lua Source Debugger's <strong>Help</strong> menu.</li>
+		</ul>
+
+		<h3 id="input-and-tools">Input and Tools</h3>
+		<ul>
+			<li>Added per-port <a href="qt-guide/gamepad-config.html">gamepad hotkey options</a> to freeze game input or pause emulation while a modifier button is held.</li>
+			<li>Added mouse wheel navigation to the State Slot Viewer. The Qt Guide now documents gamepad controls for both dockable widgets: the State Slot Viewer and the State Recorder Timeline.</li>
+			<li>Reduced redraw and text layout work in the Hex Editor, Name Table Viewer, PPU Viewer, and Sprite Viewer.</li>
+		</ul>
+
+		<h3 id="build-system">Build System</h3>
+		<ul>
+			<li>Fixed the Linux desktop launcher for custom installation prefixes and fixed CMake handling of Lua source paths containing spaces.</li>
+			<li>Fixed builds with both the x264 and x265 AVI encoders enabled.</li>
+		</ul>
+
+		<h2 id="common">Common</h2>
+		<ul>
+			<li>Fixed periodic RAM cheats continuing to write to memory after cheats were globally disabled.</li>
+			<li>Corrected MMC1 power-on behavior to fix the unreleased <em>Populous</em>.</li>
+			<li><strong>Lua script compatibility:</strong> invalid calls to <code>emu.frameadvance()</code> from callbacks now raise an error. Call it from the main script loop instead.</li>
+			<li>Fixed insecure temporary file creation for anonymous Lua savestates.</li>
+			<li>Updated the bundled <code>Rewinder.lua</code> script with an optional two-button binding, a HUD visibility setting, and startup hints.</li>
+		</ul>
+	</div>
+</div>
+
+<hr/>
+
+<div id="footer">
+	<a href="home.html">Home</a> | <a href="download.html">Download</a> |
+	<a href="documentation.html">Documentation</a> | <a href="version.html">
+	Version History</a> | <a href="contact.html">Contact</a> | <a href="links.html">Links</a>
+</div>
+
+</body>
+
+</html>
