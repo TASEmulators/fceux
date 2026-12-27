@@ -16,8 +16,11 @@ Recorder - Tool for Input recording
 * stores resources: ids and names of multitracking modes, suffixes for TAS Editor window caption
 ------------------------------------------------------------------------------------ */
 
+#include <QApplication>
+
 #include "Qt/TasEditor/taseditor_project.h"
 #include "Qt/TasEditor/TasEditorWindow.h"
+#include "Qt/sdl-joystick.h"
 
 extern int joysticksPerFrame[INPUT_TYPES_TOTAL];
 
@@ -103,6 +106,17 @@ void RECORDER::reset()
 		}
 	}
 }
+// Turbo A and B press the button repeatedly while the game runs, which would keep toggling a column
+bool RECORDER::isTurboHeld(int joy, int button)
+{
+	if (button > 1)
+	{
+		return false;
+	}
+	const bool uses1PKeys = (multitrackRecordingJoypadNumber > MULTITRACK_RECORDING_1P) && taseditorConfig->use1PKeysForAllSingleRecordings;
+
+	return GamePad[uses1PKeys ? 0 : joy].bmapState[8 + button] != 0;
+}
 void RECORDER::update()
 {
 	// update window caption if needed
@@ -186,24 +200,27 @@ void RECORDER::update()
 		}
 	}
 	// call ColumnSet if needed
-	if (taseditorConfig->useInputKeysForColumnSet && movie_readonly && 0 /*taseditorWindow.TASEditorIsInFocus*/)
+	if (taseditorConfig->useInputKeysForColumnSet && movie_readonly && tasWin->isActiveWindow())
 	{
+		const Qt::KeyboardModifiers modifiers = QApplication::keyboardModifiers();
+
 		// if Ctrl or Shift is held, do not call ColumnSet, because maybe this is accelerator
-		//if ((GetAsyncKeyState(VK_CONTROL) >= 0) && (GetAsyncKeyState(VK_SHIFT) >= 0))
-		//{
-		//	bool alt_pressed = ((GetAsyncKeyState(VK_MENU) & 0x8000) != 0);
-		//	for (int joy = 0; joy < num_joys; ++joy)
-		//	{
-		//		for (int button = 0; button < NUM_JOYPAD_BUTTONS; ++button)
-		//		{
-		//			// if the button was pressed right now
-		//			if ((currentJoypadData[joy] & (1 << button)) && !(oldJoyData[joy] & (1 << button)))
-		//			{
-		//				//pianoRoll.handleColumnSet(COLUMN_JOYPAD1_A + joy * NUM_JOYPAD_BUTTONS + button, alt_pressed);
-		//			}
-		//		}
-		//	}
-		//}
+		if (!(modifiers & (Qt::ControlModifier | Qt::ShiftModifier)))
+		{
+			const bool alt_pressed = (modifiers & Qt::AltModifier) != 0;
+
+			for (int joy = 0; joy < num_joys; ++joy)
+			{
+				for (int button = 0; button < NUM_JOYPAD_BUTTONS; ++button)
+				{
+					// if the button was pressed right now
+					if ((currentJoypadData[joy] & (1 << button)) && !(oldJoyData[joy] & (1 << button)) && !isTurboHeld(joy, button))
+					{
+						tasWin->pianoRoll->handleColumnSet(COLUMN_JOYPAD1_A + joy * NUM_JOYPAD_BUTTONS + button, alt_pressed);
+					}
+				}
+			}
+		}
 	}
 }
 // ------------------------------------------------------------------------------------

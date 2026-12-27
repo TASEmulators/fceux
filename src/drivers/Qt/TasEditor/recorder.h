@@ -42,6 +42,7 @@ public:
 
 private:
 	void advancePatternOffset(void);
+	bool isTurboHeld(int joy, int button);
 
 	int oldMultitrackRecordingJoypadNumber;
 	int oldCurrentPattern, oldPatternOffset;
