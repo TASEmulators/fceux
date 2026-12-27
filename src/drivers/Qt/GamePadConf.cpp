@@ -1474,6 +1474,7 @@ void GamePadConfDialog_t::delKeyBindingCallback(void)
 		{
 			k = *it;
 			GamePad[portNum].gpKeySeqList.erase(it);
+			k->sendKeyReleaseEvent(0);
 			delete k;
 			break;
 		}
@@ -2319,6 +2320,7 @@ void GamePadFuncConfigDialog::clearButton0(void)
 //----------------------------------------------------
 void GamePadFuncConfigDialog::clearButton1(void)
 {
+	k->sendKeyReleaseEvent(0);
 	k->bmap[1].ButtType  = -1;
 	k->bmap[1].DeviceNum = -1;
 	k->bmap[1].ButtonNum = -1;

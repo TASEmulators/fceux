@@ -693,6 +693,11 @@ int GamePad_t::loadHotkeyMapFromFile(const char *filename)
 		FCEU_printf("Gamepad[%i]: Error: Failed to Load HotKey Map From File: %s\n", portNum, filename );
 		return -1;
 	}
+	// Release any key still held by the old bindings, otherwise it stays latched
+	for (gamepad_function_key_t *fk : gpKeySeqList)
+	{
+		fk->sendKeyReleaseEvent(0);
+	}
 	deleteHotKeyMappings();
 
 	while (fgets(line, sizeof(line), fp) != 0)
