@@ -1090,9 +1090,12 @@ void consoleWin_t::contextMenuEvent(QContextMenuEvent *event)
 		return;
 	}
 
+	const bool canOpenGame = FCEU_IsValidUI( FCEUI_OPENGAME );
+
 	QAction *openAct = menu.addAction(tr("Open ROM"));
+	openAct->setEnabled( canOpenGame );
 	QAction *recentAct = menu.addAction(tr("Last ROM Used"));
-	recentAct->setEnabled( romList.size() > 0 );
+	recentAct->setEnabled( canOpenGame && (romList.size() > 0) );
 
 	menu.addSeparator();
 
@@ -4776,6 +4779,12 @@ void consoleWin_t::powerConsoleCB(void)
 
 void consoleWin_t::consoleHardReset(void)
 {
+	// The hotkey bypasses the disabled menu action
+	if ( !FCEU_IsValidUI( FCEUI_RESET ) )
+	{
+		return;
+	}
+
 	{
 		FCEU_WRAPPER_SCOPED_LOCK();
 		fceuWrapperHardReset();
@@ -4785,6 +4794,12 @@ void consoleWin_t::consoleHardReset(void)
 
 void consoleWin_t::consoleSoftReset(void)
 {
+	// The hotkey bypasses the disabled menu action
+	if ( !FCEU_IsValidUI( FCEUI_RESET ) )
+	{
+		return;
+	}
+
 	{
 		FCEU_WRAPPER_SCOPED_LOCK();
 		fceuWrapperSoftReset();
@@ -5942,7 +5957,7 @@ void consoleWin_t::syncActionConfig( QAction *act, const char *property )
 
 void consoleWin_t::loadMostRecentROM(void)
 {
-	if ( romList.size() <= 0 )
+	if ( (romList.size() <= 0) || !FCEU_IsValidUI( FCEUI_OPENGAME ) )
 	{
 		return;
 	}
