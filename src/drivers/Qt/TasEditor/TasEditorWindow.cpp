@@ -226,6 +226,10 @@ TasEditorWindow::TasEditorWindow(QWidget *parent)
 	initHotKeys();
 	initModules();
 
+	// If focus moves while Frame Rewind is held, the key release goes elsewhere
+	// and it would keep rewinding.
+	connect( qApp, &QApplication::focusChanged, this, [] { Hotkeys[HK_TAS_FRAME_REWIND].sendKeyRelease(); } );
+
 	updateCheckedItems();
 	updateToolTips();
 
@@ -1482,9 +1486,10 @@ void TasEditorWindow::initHotKeys(void)
 		}
 	}
 
-	// Frame Advance uses key state directly, disable shortcut events
-	hotkeyShortcut[HK_FRAME_ADVANCE]->setEnabled(false);
-	hotkeyShortcut[HK_TURBO        ]->setEnabled(false);
+	// These use key state directly, disable shortcut events
+	hotkeyShortcut[HK_FRAME_ADVANCE   ]->setEnabled(false);
+	hotkeyShortcut[HK_TURBO           ]->setEnabled(false);
+	hotkeyShortcut[HK_TAS_FRAME_REWIND]->setEnabled(false);
 
 	// Disable shortcuts that are not allowed with TAS Editor
 	hotkeyShortcut[HK_OPEN_ROM      ]->setEnabled(false);
@@ -5585,6 +5590,9 @@ void QPianoRoll::focusOutEvent(QFocusEvent *event)
 	QWidget::focusOutEvent(event);
 
 	//printf("PianoRoll Focus Out\n");
+
+	// A popup menu takes the keyboard without a QApplication::focusChanged signal
+	Hotkeys[HK_TAS_FRAME_REWIND].sendKeyRelease();
 
 	parent->pianoRollFrame->setStyleSheet(NULL);
 }

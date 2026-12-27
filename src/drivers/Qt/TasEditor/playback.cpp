@@ -67,7 +67,7 @@ void PLAYBACK::update()
 	// controls:
 	// update < and > buttons
 	rewindButtonOldState = rewindButtonState;
-	rewindButtonState = tasWin->rewindFrmBtn->isDown();
+	rewindButtonState = tasWin->rewindFrmBtn->isDown() || mustRewindNow;
 	if (rewindButtonState)
 	{
 		if (!rewindButtonOldState)

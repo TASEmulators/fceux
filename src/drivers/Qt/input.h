@@ -55,6 +55,8 @@ class hotkey_t
 
 		int getRisingEdge(void);
 
+		void sendKeyRelease(void);
+
 		int getString( char *s );
 
 		void setModifierFromString( const char *s );

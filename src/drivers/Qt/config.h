@@ -66,6 +66,9 @@ enum HOTKEY {
 	HK_VOLUME_MUTE, HK_VOLUME_DOWN, HK_VOLUME_UP,
 	HK_FKB_ENABLE,
 	HK_GAMEPAD_MENU,
+
+	// TAS Editor
+	HK_TAS_FRAME_REWIND,
 	HK_MAX};
 
 int getHotKeyConfig( int i, const char **nameOut, const char **keySeqOut, const char **titleOut = NULL, const char **groupOut = NULL );

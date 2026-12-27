@@ -1148,9 +1148,10 @@ void consoleWin_t::initHotKeys(void)
 		connect( shortcut, &QShortcut::activatedAmbiguously, [ this, shortcut ] { warnAmbiguousShortcut( shortcut ); } );
 	}
 
-	// Frame Advance uses key state directly, disable shortcut events
-	Hotkeys[HK_FRAME_ADVANCE].getShortcut()->setEnabled(false);
-	Hotkeys[HK_TURBO        ].getShortcut()->setEnabled(false);
+	// These use key state directly, disable shortcut events
+	Hotkeys[HK_FRAME_ADVANCE   ].getShortcut()->setEnabled(false);
+	Hotkeys[HK_TURBO           ].getShortcut()->setEnabled(false);
+	Hotkeys[HK_TAS_FRAME_REWIND].getShortcut()->setEnabled(false);
 
 	// A ROM given on the command line loads before these shortcuts exist
 	updateFamilyKeyboardShortcuts();

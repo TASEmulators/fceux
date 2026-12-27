@@ -365,6 +365,9 @@ int getHotKeyConfig( int i, const char **nameOut, const char **keySeqOut, const 
 		case HK_GAMEPAD_MENU:
 			name = "GamePadMenu"; keySeq = ""; title = "Open Gamepad Menu";
 		break;
+		case HK_TAS_FRAME_REWIND:
+			name = "TasFrameRewind"; keySeq = "Backspace"; title = "Frame Rewind"; group = "TAS Editor";
+		break;
 		default:
 		case HK_MAX:
 			name = ""; keySeq = "";

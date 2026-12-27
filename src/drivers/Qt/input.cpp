@@ -66,6 +66,7 @@ int NoWaiting = 0;
 extern Config *g_config;
 extern bool bindSavestate, frameAdvanceLagSkip, lagCounterDisplay;
 unsigned int frameAdvHoldTimer = 0;
+bool mustRewindNow = false; // TAS Editor Frame Rewind hotkey is held
 
 /* UsrInputType[] is user-specified.  CurInputType[] is current
         (game loading can override user settings)
@@ -459,6 +460,24 @@ int hotkey_t::getRisingEdge(void)
 	return 0;
 }
 
+// Used when the real key release will be delivered to some other widget.
+// It is queued so that it takes effect after any key press still in the queue.
+void hotkey_t::sendKeyRelease(void)
+{
+	SDL_Event event = {};
+
+	event.type = SDL_KEYUP;
+	event.key.state = SDL_RELEASED;
+	event.key.keysym.sym = sdl.value;
+	event.key.keysym.scancode = SDL_GetScancodeFromKey(sdl.value);
+	event.key.keysym.mod = keyModifier;
+
+	if (event.key.keysym.scancode != SDL_SCANCODE_UNKNOWN)
+	{
+		SDL_PushEvent(&event);
+	}
+}
+
 void hotkey_t::setModifierFromString(const char *s)
 {
 	int i, j;
@@ -823,7 +842,7 @@ void updateFamilyKeyboardShortcuts(void)
 		}
 
 		// These shortcuts are always disabled, their state is polled directly
-		if ((i == HK_FRAME_ADVANCE) || (i == HK_TURBO))
+		if ((i == HK_FRAME_ADVANCE) || (i == HK_TURBO) || (i == HK_TAS_FRAME_REWIND))
 		{
 			continue;
 		}
@@ -1978,6 +1997,24 @@ void clearGamePadInput(void)
 }
 
 /**
+ * Works like the TAS Editor's rewind button: pressing the hotkey rewinds one frame,
+ * PLAYBACK::update() then repeats it for as long as the hotkey is held.
+ */
+static void updateTasEditorRewind(void)
+{
+	const bool wasHeld = mustRewindNow;
+
+	mustRewindNow = tasWindowIsOpen() && !isFamilyKeyboardActv() &&
+		Hotkeys[HK_TAS_FRAME_REWIND].getState();
+
+	if (mustRewindNow && !wasHeld)
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+		playback->handleRewindFrame();
+	}
+}
+
+/**
  * Update all of the input devices required for the active game.
  */
 void FCEUD_UpdateInput(void)
@@ -1997,6 +2034,9 @@ void FCEUD_UpdateInput(void)
 
 	pollEventsSDL();
 	KeyboardCommands();
+	// Not part of KeyboardCommands, which also runs for every key event:
+	// auto-repeat releases and presses the key, which would rewind extra frames.
+	updateTasEditorRewind();
 
 	if (!GamePadNavigator::isActive())
 	{
