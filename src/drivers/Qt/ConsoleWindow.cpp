@@ -1424,7 +1424,7 @@ void consoleWin_t::createMainMenu(void)
 		}
 		changeState( slotId % 10 );
 	});
-	connect( stateSlotDock, &StateSlotDock_t::stepRequested, this, [this](int direction)
+	connect( stateSlotDock, &StateSlotDock_t::stepRequested, this, [](int direction)
 	{
 		FCEU_WRAPPER_SCOPED_LOCK();
 		FCEUI_SelectStateNext( (direction > 0) ? 1 : -1 );

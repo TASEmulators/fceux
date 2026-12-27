@@ -3760,7 +3760,6 @@ bool TasEditorWindow::handleColumnSet(void)
 					changes_made = true;
 					//pianoRoll.redrawRow(*it);
 					//pianoRoll->update(); // Piano roll will update at next periodic cycle
-					lowerMarkerNote->setFocus();
 				}
 			}
 		}
@@ -4812,10 +4811,13 @@ void QPianoRoll::mouseDoubleClickEvent(QMouseEvent * event)
 			// clicked on the "icons" column
 			startDraggingPlaybackCursor();
 		}
+		else if ( headerClicked && (col == COLUMN_FRAMENUM) )
+		{
+			// clicked on the "Frame#" header
+			handleColumnSet( col, alt_pressed );
+		}
 		else if ( (col == COLUMN_FRAMENUM) || (col == COLUMN_FRAMENUM2) )
 		{
-			//handleColumnSet( col, alt_pressed );
-
 			// doubleclick - set Marker and start dragging it
 			if (!markersManager->getMarkerAtFrame(row_index))
 			{
@@ -5022,6 +5024,11 @@ void QPianoRoll::mousePressEvent(QMouseEvent * event)
 		{
 			// clicked on the "icons" column
 			startDraggingPlaybackCursor();
+		}
+		else if ( headerClicked && (col == COLUMN_FRAMENUM) )
+		{
+			// clicked on the "Frame#" header
+			handleColumnSet( col, alt_pressed );
 		}
 		else if ( (col == COLUMN_FRAMENUM) || (col == COLUMN_FRAMENUM2) )
 		{
