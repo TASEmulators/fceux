@@ -30,6 +30,7 @@ Project - Manager of working project
 #include "Qt/TasEditor/TasEditorWindow.h"
 
 extern FCEUGI *GameInfo;
+extern int RAMInitSeed;
 
 extern void FCEU_PrintError(const char *format, ...);
 extern bool saveProject(bool save_compact = false);
@@ -328,6 +329,9 @@ bool TASEDITOR_PROJECT::load(const char* fullName)
 		// save data to currMovieData and continue loading
 		FCEU_printf("\nLoading TAS Editor project %s...\n", fullName);
 		currMovieData = tempMovieData;
+		// the game may be powered on below, which must use the project's RAM settings
+		RAMInitOption = currMovieData.RAMInitOption;
+		RAMInitSeed = currMovieData.RAMInitSeed;
 		LoadSubtitles(currMovieData);
 		// ensure that movie has correct set of ports/fourscore
 		setInputType(currMovieData, getInputType(currMovieData));
