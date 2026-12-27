@@ -16,6 +16,7 @@ Project - Manager of working project
 * stores resources: autosave period scale, default filename, fm3 format offsets
 ------------------------------------------------------------------------------------ */
 
+#include <QApplication>
 #include <QMessageBox>
 #include <QProgressDialog>
 #include <QGuiApplication>
@@ -56,18 +57,19 @@ void TASEDITOR_PROJECT::reset()
 void TASEDITOR_PROJECT::update()
 {
 	// if it's time to autosave - pop Save As dialog
-	if (changed && /*taseditorWindow.TASEditorIsInFocus &&*/ taseditorConfig->autosaveEnabled && !projectFile.empty() && getTasEditorTime() >= nextSaveShedule /*&& pianoRoll.dragMode == DRAG_MODE_NONE*/)
+	// wait while another dialog is open, this function still runs then and would open more of them
+	if (changed && !QApplication::activeModalWidget() && /*taseditorWindow.TASEditorIsInFocus &&*/ taseditorConfig->autosaveEnabled && !projectFile.empty() && getTasEditorTime() >= nextSaveShedule /*&& pianoRoll.dragMode == DRAG_MODE_NONE*/)
 	{
-		if (taseditorConfig->autosaveSilent)
-		{
-			tasWin->saveProject();
-		}
-		else
-		{
-			tasWin->saveProjectAs();
-		}
+		const bool saved = taseditorConfig->autosaveSilent ? tasWin->saveProject() : tasWin->saveProjectAs();
+
 		// in case user pressed Cancel, postpone saving to next time
 		sheduleNextAutosave();
+
+		if (!saved && taseditorConfig->autosavePeriod < 1)
+		{
+			// do not ask or show the error again right away
+			nextSaveShedule += AUTOSAVE_PERIOD_SCALE;
+		}
 	}
 
 	if ( updateCaptionFlag )
@@ -133,6 +135,14 @@ bool TASEDITOR_PROJECT::save(const char* differentName, bool inputInBinary, bool
 	else
 	{
 		ofs = FCEUD_UTF8_fstream(getProjectFile().c_str(), "wb");
+	}
+	if (ofs->fail())
+	{
+		delete ofs;
+		const std::string fileName = differentName ? std::string(differentName) : getProjectFile();
+		QMessageBox::critical( tasWin, QObject::tr("Saving TAS Project"),
+				QObject::tr("The project was not saved. Could not write to file:\n\n%1").arg( QString::fromLocal8Bit(fileName.c_str()) ) );
+		return false;
 	}
 	if (ofs)
 	{
