@@ -397,8 +397,8 @@ int HISTORY::jumpInTime(int new_pos)
 		greenzone->lagLog = snapshots[real_pos].laglog;
 	}
 
-	//pianoRoll.updateLinesCount();
-	//pianoRoll.followUndoHint();
+	tasWin->pianoRoll->updateLinesCount();
+	tasWin->pianoRoll->followUndoHint();
 	//pianoRoll.redraw();	// even though the Greenzone invalidation most likely will also sent the command to redraw
 
 	// Greenzone should be invalidated after the frame of Lag changes if this frame is less than the frame of Input changes

@@ -4693,6 +4693,7 @@ void QPianoRoll::updateLinesCount(void)
 	{
 		maxLineOffset = 0;
 	}
+	vbar->setMaximum(maxLineOffset);
 }
 //----------------------------------------------------------------------------
 bool QPianoRoll::lineIsVisible( int lineNum )
