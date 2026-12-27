@@ -4779,8 +4779,9 @@ void consoleWin_t::powerConsoleCB(void)
 
 void consoleWin_t::consoleHardReset(void)
 {
-	// The hotkey bypasses the disabled menu action
-	if ( !FCEU_IsValidUI( FCEUI_RESET ) )
+	// The hotkey bypasses the disabled menu action.
+	// The ROM is closed and loaded again, so that must be allowed too.
+	if ( !FCEU_IsValidUI( FCEUI_RESET ) || !FCEU_IsValidUI( FCEUI_CLOSEGAME ) )
 	{
 		return;
 	}
@@ -4802,7 +4803,16 @@ void consoleWin_t::consoleSoftReset(void)
 
 	{
 		FCEU_WRAPPER_SCOPED_LOCK();
-		fceuWrapperSoftReset();
+
+		if ( FCEUMOV_Mode(MOVIEMODE_TASEDITOR) )
+		{
+			// Recorded into the movie, which then does the reset
+			FCEUI_ResetNES();
+		}
+		else
+		{
+			fceuWrapperSoftReset();
+		}
 	}
    return;
 }
@@ -4989,7 +4999,16 @@ void consoleWin_t::fdsSwitchDisk(void)
 {
 	{
 		FCEU_WRAPPER_SCOPED_LOCK();
-		FCEU_FDSSelect();
+
+		if ( FCEUMOV_Mode(MOVIEMODE_TASEDITOR) )
+		{
+			// Recorded into the movie, which then switches the disk
+			FCEUI_FDSSelect();
+		}
+		else
+		{
+			FCEU_FDSSelect();
+		}
 	}
    return;
 }
@@ -4998,7 +5017,16 @@ void consoleWin_t::fdsEjectDisk(void)
 {
 	{
 		FCEU_WRAPPER_SCOPED_LOCK();
-		FCEU_FDSInsert();
+
+		if ( FCEUMOV_Mode(MOVIEMODE_TASEDITOR) )
+		{
+			// Recorded into the movie, which then ejects or inserts the disk
+			FCEUI_FDSInsert();
+		}
+		else
+		{
+			FCEU_FDSInsert();
+		}
 	}
    return;
 }
@@ -6096,7 +6124,7 @@ void consoleWin_t::updatePeriodic(void)
 		}
 
 		powerAct->setEnabled( FCEU_IsValidUI( FCEUI_POWER ) );
-		resetAct->setEnabled( FCEU_IsValidUI( FCEUI_RESET ) );
+		resetAct->setEnabled( FCEU_IsValidUI( FCEUI_RESET ) && FCEU_IsValidUI( FCEUI_CLOSEGAME ) );
 		sresetAct->setEnabled( FCEU_IsValidUI( FCEUI_RESET ) );
 		playMovBeginAct->setEnabled( FCEU_IsValidUI( FCEUI_PLAYFROMBEGINNING ) );
 		insCoinAct->setEnabled( FCEU_IsValidUI( FCEUI_INSERT_COIN ) );
