@@ -489,6 +489,14 @@ scripts are in the <code>luaScripts/taseditor</code> folder.</p>
 	<li><strong>One Quarter (10001000...)</strong></li>
 	<li><strong>Tap'n'Hold (101111111...)</strong></li>
 </ul>
+<p>The patterns are read from <code>tools/taseditor_patterns.txt</code> when the TAS Editor opens. The
+file included with FCEUX has the built-in patterns and <strong>One-Two (1011010110...)</strong>. To add
+your own, copy it to a <code>tools</code> folder in the base directory and edit the copy, which is used
+instead of the included file. A file from the Windows version works unchanged. Each pattern is two lines:
+its name, then its repeating sequence, where <code>1</code> is pressed and <code>0</code> is
+released:</p>
+<pre>One-Two (1011010110...)
+10110</pre>
 
 <h3 id="menu-help">Help</h3>
 <ul>

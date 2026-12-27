@@ -28,6 +28,7 @@
 
 #include <QDir>
 #include <QDrag>
+#include <QFile>
 #include <QString>
 #include <QPainter>
 #include <QSettings>
@@ -1073,8 +1074,80 @@ void TasEditorWindow::buildPianoRollDisplay(void)
 	connect( lowerMarkerLabel, SIGNAL(clicked(void)), this, SLOT(lowerMarkerLabelClicked(void)) );
 }
 //----------------------------------------------------------------------------
+// Places to look for taseditor_patterns.txt: the user's own copy first, then the installed one
+static QStringList patternsFileCandidates(void)
+{
+	const QString fileName("/tools/taseditor_patterns.txt");
+	const char *baseDir = FCEUI_GetBaseDirectory();
+	const char *exePath = fceuExecutablePath();
+	QStringList candidates;
+
+	if (baseDir[0] != 0)
+	{
+		candidates << QString(baseDir) + fileName;
+	}
+	if (exePath[0] != 0)
+	{
+		const QString exeDir(exePath);
+
+		candidates << exeDir + "/.." + fileName;             // Windows package
+		candidates << exeDir + "/../Resources" + fileName;   // macOS bundle
+		candidates << exeDir + "/../share/fceux" + fileName; // Unix install prefix
+	}
+#ifndef WIN32
+	candidates << "/usr/local/share/fceux" + fileName;
+	candidates << "/usr/share/fceux" + fileName;
+#endif
+	return candidates;
+}
+//----------------------------------------------------------------------------
+// The file has 2 lines per pattern: its name, then its sequence of presses (1 = pressed).
+// Empty lines are skipped, and so is a last name that has no sequence.
+bool TasEditorWindow::loadPatternsFile(const QString &path)
+{
+	QFile file(path);
+
+	if (!file.open(QIODevice::ReadOnly))
+	{
+		return false;
+	}
+	QByteArray name;
+	const QList<QByteArray> lines = file.readAll().replace('\r', '\n').split('\n');
+
+	for (const QByteArray &line : lines)
+	{
+		if (line.isEmpty())
+		{
+			continue;
+		}
+		if (name.isEmpty())
+		{
+			name = line;
+			continue;
+		}
+		std::vector<uint8_t> sequence;
+
+		for (char c : line)
+		{
+			sequence.push_back(c == '1');
+		}
+		patternsNames.push_back(name.toStdString());
+		patterns.push_back(sequence);
+		name.clear();
+	}
+	return !patterns.empty();
+}
+//----------------------------------------------------------------------------
 void TasEditorWindow::initPatterns(void)
 {
+	for (const QString &path : patternsFileCandidates())
+	{
+		if (loadPatternsFile(path))
+		{
+			FCEU_printf("Loaded TAS Editor patterns from %s\n", path.toUtf8().constData());
+			break;
+		}
+	}
 	if (patterns.size() == 0)
 	{
 		FCEU_printf("Will be using default set of patterns...\n");

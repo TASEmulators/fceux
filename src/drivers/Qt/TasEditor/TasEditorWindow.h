@@ -460,6 +460,7 @@ class TasEditorWindow : public QDialog
 		void buildPianoRollDisplay(void);
 		void buildSideControlPanel(void);
 		void initPatterns(void);
+		bool loadPatternsFile(const QString &path);
 
 		QMenu     *recentProjectMenu;
 		QAction   *followUndoAct;
