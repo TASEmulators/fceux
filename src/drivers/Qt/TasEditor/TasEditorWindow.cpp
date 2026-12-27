@@ -1109,6 +1109,11 @@ void TasEditorWindow::initPatterns(void)
 			patterns[3][i] = 1;
 		}
 	}
+	// reset current pattern if it's outside the range
+	if (taseditorConfig.currentPattern < 0 || taseditorConfig.currentPattern >= (int)patterns.size())
+	{
+		taseditorConfig.currentPattern = 0;
+	}
 }
 //----------------------------------------------------------------------------
 void TasEditorWindow::buildSideControlPanel(void)

@@ -26,8 +26,8 @@ extern uint32 GetGamepadPressedImmediate();
 extern char lagFlag;
 
 // resources
-//static const char recordingCheckbox[11] = " Recording";
-//static const char recordingCheckboxBlankPattern[17] = " Recording blank";
+static const char recordingCheckbox[] = "Recording";
+static const char recordingCheckboxBlankPattern[] = "Recording blank";
 
 static const char recordingModes[5][4] = {	"All",
 						"1P",
@@ -131,30 +131,21 @@ void RECORDER::update()
 		patternOffset = 0;
 	}
 	// increase pattern_offset if needed
-	if (mustIncreasePatternOffset)
-	{
-		mustIncreasePatternOffset = false;
-		if (!taseditorConfig->autofirePatternSkipsLag || lagFlag == 0)
-		{
-			patternOffset++;
-			//if (patternOffset >= (int)editor.patterns[oldCurrentPattern].size())
-			//	patternOffset -= editor.patterns[oldCurrentPattern].size();
-		}
-	}
+	advancePatternOffset();
 	// update "Recording" checkbox text if something changed in pattern
 	if (oldCurrentPattern != taseditorConfig->currentPattern || oldPatternOffset != patternOffset)
 	{
 		oldCurrentPattern = taseditorConfig->currentPattern;
 		oldPatternOffset = patternOffset;
-		if (!taseditorConfig->recordingUsePattern /*|| editor.patterns[oldCurrentPattern][patternOffset] */)
+		if (!taseditorConfig->recordingUsePattern || tasWin->patterns[oldCurrentPattern][patternOffset])
 		{
 			// either not using Patterns or current pattern has 1 in current offset
-			//SetWindowText(hwndRecordingCheckbox, recordingCheckbox);
+			tasWin->recRecordingCbox->setText( QObject::tr(recordingCheckbox) );
 		}
 		else
 		{
 			// current pattern has 0 in current offset, this means next recorded frame will be blank
-			//SetWindowText(hwndRecordingCheckbox, recordingCheckboxBlankPattern);
+			tasWin->recRecordingCbox->setText( QObject::tr(recordingCheckboxBlankPattern) );
 		}
 	}
 	// update recording radio buttons if user changed multitrack_recording_joypad
@@ -252,11 +243,32 @@ void RECORDER::recheckRecordingRadioButtons()
 	}
 }
 
+// Moves to the next step of the pattern if a frame was recorded since the last call
+void RECORDER::advancePatternOffset(void)
+{
+	if (mustIncreasePatternOffset)
+	{
+		mustIncreasePatternOffset = false;
+		if (!taseditorConfig->autofirePatternSkipsLag || lagFlag == 0)
+		{
+			patternOffset++;
+			if (patternOffset >= (int)tasWin->patterns[oldCurrentPattern].size())
+			{
+				patternOffset = 0;
+			}
+		}
+	}
+}
+// ------------------------------------------------------------------------------------
 // The recordInput function can be called from the emulation thread, it is important that it does not 
 // attempt to alter the state of any Qt widgets from within itself or any functions that it calls (directly and indirectly).
 // Changing Qt widgets outside of the GUI thread may cause crashes.
 void RECORDER::recordInput(void)
 {
+	// Several frames can be emulated between two calls of update(), so finish the previous frame here.
+	// At this point lagFlag still belongs to the previous frame.
+	advancePatternOffset();
+
 	bool changes_made = false;
 	uint32 joypad_diff_bits = 0;
 	int num_joys = joysticksPerFrame[getInputType(currMovieData)];
@@ -265,7 +277,7 @@ void RECORDER::recordInput(void)
 	{
 		oldJoyData[i] = history->getCurrentSnapshot().inputlog.getJoystickData(currFrameCounter, i);
 
-		if (!taseditorConfig->recordingUsePattern /*|| editor.patterns[oldCurrentPattern][patternOffset]*/)
+		if (!taseditorConfig->recordingUsePattern || tasWin->patterns[oldCurrentPattern][patternOffset])
 		{
 			newJoyData[i] = currMovieData.records[currFrameCounter].joysticks[i];
 		}

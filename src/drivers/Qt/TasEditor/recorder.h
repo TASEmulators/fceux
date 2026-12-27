@@ -41,6 +41,8 @@ public:
 	bool stateWasLoadedInReadWriteMode;
 
 private:
+	void advancePatternOffset(void);
+
 	int oldMultitrackRecordingJoypadNumber;
 	int oldCurrentPattern, oldPatternOffset;
 	bool oldStateOfMovieReadonly;
