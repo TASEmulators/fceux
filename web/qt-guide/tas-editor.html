@@ -542,8 +542,15 @@ movie header.</p>
 <p><strong>File &gt; Import Input</strong> reads the input of an <code>.fm2</code> or <code>.fm3</code>
 file into the current project as one undoable <code>Import</code> step. Only the input changes; markers
 and bookmarks are kept. If the input is identical, nothing is changed.</p>
-<p><strong>File &gt; Export to fm2</strong> writes the current movie to an <code>.fm2</code> file using
-the project's input type. The file can be played back with
+<p><strong>File &gt; Export to fm2</strong> writes the current movie to an <code>.fm2</code> file. It
+first asks for the export options:</p>
+<ul>
+	<li><strong>Input Type</strong>: 1 Player, 2 Players or 4 Score. The project's own type is selected
+	at first. Input of players that the chosen type does not include is left out of the file.</li>
+	<li><strong>Convert Marker Notes to Movie Subtitles</strong>: adds each marker's note as a subtitle
+	at the marker's frame. This choice is remembered.</li>
+</ul>
+<p>The project itself is not changed. The file can be played back with
 <a href="menu-movie.html">Movie &gt; Play</a>; see <a href="movies.html">Movies</a>.</p>
 
 <h2 id="shortcuts">Keyboard shortcuts</h2>

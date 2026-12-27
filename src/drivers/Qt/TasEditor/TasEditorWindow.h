@@ -554,6 +554,7 @@ class TasEditorWindow : public QDialog
 		int initModules(void);
 		bool saveProject(bool save_compact = false);
 		bool saveProjectAs(bool save_compact = false);
+		bool selectExportOptions(void);
 		bool saveCompactGetFilename( QString &filepath );
 		void updateToolTips(void);
 

@@ -2339,8 +2339,90 @@ void TasEditorWindow::importMovieFile(void)
 	return;
 }
 //----------------------------------------------------------------------------
+bool TasEditorWindow::selectExportOptions(void)
+{
+	QDialog dialog(this);
+	QGroupBox *gbox;
+	QVBoxLayout *mainLayout, *vbox;
+	QHBoxLayout *hbox;
+	QPushButton *okButton, *cancelButton;
+	QRadioButton *p1, *p2, *p4;
+	QCheckBox *notesToSubtitles;
+	const int inputType = getInputType(currMovieData);
+
+	mainLayout = new QVBoxLayout();
+	vbox       = new QVBoxLayout();
+	gbox       = new QGroupBox( tr("Input Type") );
+
+	mainLayout->addWidget( gbox );
+	gbox->setLayout( vbox );
+
+	p1 = new QRadioButton( tr("1 Player") );
+	p2 = new QRadioButton( tr("2 Players") );
+	p4 = new QRadioButton( tr("4 Score") );
+
+	p1->setChecked( inputType == INPUT_TYPE_1P );
+	p2->setChecked( inputType == INPUT_TYPE_2P );
+	p4->setChecked( inputType == INPUT_TYPE_FOURSCORE );
+
+	vbox->addWidget( p1 );
+	vbox->addWidget( p2 );
+	vbox->addWidget( p4 );
+
+	notesToSubtitles = new QCheckBox( tr("Convert Marker Notes to Movie Subtitles") );
+	notesToSubtitles->setChecked( taseditorConfig.lastExportedSubtitlesStatus );
+	mainLayout->addWidget( notesToSubtitles );
+
+	hbox = new QHBoxLayout();
+	mainLayout->addLayout( hbox );
+
+	okButton     = new QPushButton( tr("Export") );
+	cancelButton = new QPushButton( tr("Cancel") );
+
+	hbox->addWidget( cancelButton, 1 );
+	hbox->addStretch( 5 );
+	hbox->addWidget( okButton    , 1 );
+
+	okButton->setIcon( style()->standardIcon( QStyle::SP_DialogApplyButton ) );
+	cancelButton->setIcon( style()->standardIcon( QStyle::SP_DialogCancelButton ) );
+
+	connect(     okButton, SIGNAL(clicked(void)), &dialog, SLOT(accept(void)) );
+	connect( cancelButton, SIGNAL(clicked(void)), &dialog, SLOT(reject(void)) );
+
+	dialog.setLayout( mainLayout );
+
+	dialog.setWindowTitle( tr("Export to FM2") );
+
+	okButton->setDefault(true);
+
+	if ( dialog.exec() != QDialog::Accepted )
+	{
+		return false;
+	}
+
+	if ( p4->isChecked() )
+	{
+		taseditorConfig.lastExportedInputType = INPUT_TYPE_FOURSCORE;
+	}
+	else if ( p2->isChecked() )
+	{
+		taseditorConfig.lastExportedInputType = INPUT_TYPE_2P;
+	}
+	else
+	{
+		taseditorConfig.lastExportedInputType = INPUT_TYPE_1P;
+	}
+	taseditorConfig.lastExportedSubtitlesStatus = notesToSubtitles->isChecked();
+
+	return true;
+}
+//----------------------------------------------------------------------------
 void TasEditorWindow::exportMovieFile(void)
 {
+	if ( !selectExportOptions() )
+	{
+		return;
+	}
 	std::string last;
 	int ret, useNativeFileDialogVal;
 	QString filename;
