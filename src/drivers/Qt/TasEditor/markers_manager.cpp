@@ -21,14 +21,19 @@ Markers_manager - Manager of Markers
 * stores resources: save id, properties of searching for similar Notes
 ------------------------------------------------------------------------------------ */
 
+#include <algorithm>
+#include <QMessageBox>
+#include <QStringList>
+
 #include "fceu.h"
+#include "Qt/fceuWrapper.h"
 #include "Qt/TasEditor/taseditor_project.h"
 #include "Qt/TasEditor/TasEditorWindow.h"
 
 // resources
 static char markers_save_id[MARKERS_ID_LEN] = "MARKERS";
 static char markers_skipsave_id[MARKERS_ID_LEN] = "MARKERX";
-//static char keywordDelimiters[] = " !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
+static const char keywordDelimiters[] = " !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
 
 MARKERS_MANAGER::MARKERS_MANAGER()
 {
@@ -359,10 +364,48 @@ bool MARKERS_MANAGER::checkMarkersDiff(MARKERS& theirMarkers)
 	return false;
 }
 // ------------------------------------------------------------------------------------
-// custom ordering function, used by std::sort
-bool ordering(const std::pair<int, double>& d1, const std::pair<int, double>& d2)
+// custom ordering function, puts the most similar Notes first
+static bool ordering(const std::pair<int, double>& d1, const std::pair<int, double>& d2)
 {
-  return d1.second < d2.second;
+	return d1.second > d2.second;
+}
+
+// divides a Note into keywords, skipping the words that are too short
+static QStringList getKeywords(const QString& note)
+{
+	const QString delimiters(keywordDelimiters);
+	QStringList keywords;
+	QString word;
+
+	for (int i = 0; i <= note.size(); i++)
+	{
+		if (i < note.size() && !delimiters.contains(note[i]))
+		{
+			word += note[i];
+		}
+		else
+		{
+			if (word.size() >= KEYWORD_MIN_LEN)
+			{
+				keywords << word;
+			}
+			word.clear();
+		}
+	}
+	return keywords;
+}
+
+// returns the index of the keyword in the list (not case sensitive), or -1
+static int findKeyword(const QStringList& keywords, const QString& word)
+{
+	for (int i = 0; i < keywords.size(); i++)
+	{
+		if (keywords[i].compare(word, Qt::CaseInsensitive) == 0)
+		{
+			return i;
+		}
+	}
+	return -1;
 }
 
 void MARKERS_MANAGER::findSimilarNote()
@@ -372,7 +415,165 @@ void MARKERS_MANAGER::findSimilarNote()
 }
 void MARKERS_MANAGER::findNextSimilarNote()
 {
-	// This is implemented in TasEditorWindow.cpp
+	// the message is shown after releasing the lock, otherwise it would block the emulation thread
+	QString message = selectNextSimilarNote();
+
+	if (!message.isEmpty())
+	{
+		QMessageBox::information( tasWin, QObject::tr("Find Similar Note"), message );
+	}
+}
+// Moves Selection to the next Marker with a Note similar to the Note under Playback cursor.
+// Returns a message for the user if there is no such Marker.
+QString MARKERS_MANAGER::selectNextSimilarNote()
+{
+	FCEU_WRAPPER_SCOPED_LOCK();
+
+	// if a Note is being edited, search for its new text
+	updateEditedMarkerNote();
+
+	int i, t;
+	int sourceMarker = playback->displayedMarkerNumber;
+	QString sourceNote = QString::fromStdString(getNoteCopy(sourceMarker));
+
+	if (sourceNote.isEmpty())
+	{
+		return QObject::tr("Marker Note under Playback cursor is empty!");
+	}
+	// check if there's at least one note (not counting zeroth note)
+	if (markers.notes.size() <= 1)
+	{
+		return QObject::tr("This project doesn't have any Markers!");
+	}
+
+	// 0 - divide source string into unique keywords, and remember their sequence as a line of keyword ids
+	QStringList sourceKeywords;
+	QString sourceKeywordsLine;
+	for (const QString& word : getKeywords(sourceNote))
+	{
+		t = findKeyword(sourceKeywords, word);
+		if (t < 0)
+		{
+			t = sourceKeywords.size();
+			sourceKeywords << word;
+		}
+		sourceKeywordsLine += QChar(t + 1);
+	}
+	const int totalSourceKeywords = sourceKeywords.size();
+
+	if (!totalSourceKeywords)
+	{
+		return QObject::tr("Marker Note under Playback cursor doesn't have keywords!");
+	}
+
+	const int totalNotes = markers.notes.size();
+	std::vector<QString> notes(totalNotes);
+	for (i = 1; i < totalNotes; i++)
+	{
+		notes[i] = QString::fromStdString(markers.notes[i]);
+	}
+
+	// 1 - find how frequently each keyword appears in notes
+	std::vector<int> keywordFound(totalSourceKeywords);
+	for (i = 1; i < totalNotes; i++)
+	{
+		if (i != sourceMarker)
+		{
+			for (t = 0; t < totalSourceKeywords; t++)
+			{
+				if (notes[i].contains(sourceKeywords[t], Qt::CaseInsensitive))
+				{
+					keywordFound[t]++;
+				}
+			}
+		}
+	}
+	// and then calculate weight of each keyword: the more often it appears in Markers, the less weight it has
+	const int maxFound = std::max(1, *std::max_element(keywordFound.begin(), keywordFound.end()));
+	std::vector<double> keywordWeight(totalSourceKeywords);
+	for (t = 0; t < totalSourceKeywords; t++)
+	{
+		keywordWeight[t] = KEYWORD_WEIGHT_BASE + KEYWORD_WEIGHT_FACTOR * (keywordFound[t] / (double)maxFound);
+	}
+
+	std::vector<std::pair<int, double>> notePriority;
+	for (i = 1; i < totalNotes; i++)
+	{
+		if (i == sourceMarker)
+		{
+			continue;
+		}
+		double priority = 0;
+
+		// 2 - find keywords in the note (including cases when keyword appears inside another word)
+		for (t = 0; t < totalSourceKeywords; t++)
+		{
+			if (notes[i].contains(sourceKeywords[t], Qt::CaseInsensitive))
+			{
+				priority += KEYWORD_CASEINSENTITIVE_BONUS_PER_CHAR * keywordWeight[t] * sourceKeywords[t].size();
+			}
+			if (notes[i].contains(sourceKeywords[t], Qt::CaseSensitive))
+			{
+				priority += KEYWORD_CASESENTITIVE_BONUS_PER_CHAR * keywordWeight[t] * sourceKeywords[t].size();
+			}
+		}
+
+		// 3 - search sequences of keywords that also appear in the source note
+		QString checkedKeywordsLine;
+		auto addSequenceBonus = [&]()
+		{
+			if (checkedKeywordsLine.size() >= KEYWORDS_LINE_MIN_SEQUENCE && sourceKeywordsLine.contains(checkedKeywordsLine))
+			{
+				// add bonus for every keyword in the sequence
+				for (const QChar& id : checkedKeywordsLine)
+				{
+					int k = id.unicode() - 1;
+					priority += checkedKeywordsLine.size() * KEYWORD_SEQUENCE_BONUS_PER_CHAR * keywordWeight[k] * sourceKeywords[k].size();
+				}
+			}
+			checkedKeywordsLine.clear();
+		};
+		for (const QString& word : getKeywords(notes[i]))
+		{
+			t = findKeyword(sourceKeywords, word);
+			if (t >= 0)
+			{
+				checkedKeywordsLine += QChar(t + 1);
+			}
+			else
+			{
+				// found keyword that doesn't appear in the source note, give penalty
+				priority -= KEYWORD_PENALTY_FOR_STRANGERS * word.size();
+				// this keyword also breaks the sequence
+				addSequenceBonus();
+			}
+		}
+		addSequenceBonus();
+
+		notePriority.push_back( std::make_pair(i, priority) );
+	}
+
+	// 4 - sort by priority, equally similar notes stay in the order of Markers
+	std::stable_sort(notePriority.begin(), notePriority.end(), ordering);
+
+	// increase currentIterationOfFindSimilar so that next time we'll find another note
+	const int index = currentIterationOfFindSimilar++;
+
+	if (index < (int)notePriority.size() && notePriority[index].second >= MIN_PRIORITY_TRESHOLD)
+	{
+		// Send Selection to the Marker found
+		int frame = getMarkerFrameNumber(notePriority[index].first);
+		if (frame >= 0)
+		{
+			selection->jumpToFrame(frame);
+		}
+		return QString();
+	}
+	if (index > 0)
+	{
+		return QObject::tr("Could not find more Notes similar to Marker Note under Playback cursor!");
+	}
+	return QObject::tr("Could not find anything similar to Marker Note under Playback cursor!");
 }
 // ------------------------------------------------------------------------------------
 void MARKERS_MANAGER::updateEditedMarkerNote()

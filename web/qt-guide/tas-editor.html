@@ -284,9 +284,11 @@ before the selection, with its note.</p>
 <ul>
 	<li>The previous/next marker buttons move the selection to the previous or next marker
 	(<kbd>Ctrl</kbd>+Wheel in the Piano Roll).</li>
-	<li><strong>Similar</strong> searches for a marker whose note is similar to the note of the current
-	marker.</li>
-	<li><strong>More</strong> continues that search.</li>
+	<li><strong>Similar</strong> searches for the marker whose note is most similar to the note of the
+	marker at the Playback cursor, and moves the selection to it. Notes are compared by the words they
+	share.</li>
+	<li><strong>More</strong> moves the selection to the next most similar note. It starts again from the
+	most similar one when the Playback cursor reaches another marker.</li>
 </ul>
 <p><strong>View &gt; Find Note Window</strong> (<kbd>Ctrl+F</kbd>) opens <strong>Find Note</strong>.
 Enter text, choose <strong>Match Case</strong> and the <strong>Direction</strong> (<strong>Up</strong> or

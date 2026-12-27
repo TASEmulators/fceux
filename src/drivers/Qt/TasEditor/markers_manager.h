@@ -1,6 +1,8 @@
 // Specification file for Markers_manager class
 #pragma once
 
+#include <QString>
+
 #include "markers.h"
 
 #define MARKERS_ID_LEN 8
@@ -71,6 +73,8 @@ public:
 	int currentIterationOfFindSimilar;
 
 private:
+	QString selectNextSimilarNote();
+
 	// saved vars
 	MARKERS markers;
 
