@@ -137,8 +137,16 @@ class bookmarkPreviewPopup : public QDialog
 
 	   static bookmarkPreviewPopup *currentInstance(void);
 
+	   // False when both the screenshot and the description are turned off in the View menu
+	   static bool isEnabled(void);
+
+	   // Call when the contents of a bookmark slot change, in case it is being shown
+	   static void bookmarkChanged(int slot);
+
 	private:
 		int loadImage(int index);
+		int updateContents(void);
+		void applyDisplayOptions(void);
 
 		int alpha;
 		int imageIndex;

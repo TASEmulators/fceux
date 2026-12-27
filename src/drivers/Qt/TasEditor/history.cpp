@@ -338,8 +338,7 @@ int HISTORY::jumpInTime(int new_pos)
 	{
 		bookmarks->redrawBookmark(bookmarks_to_redraw[i]);
 		// if screenshot of the slot is currently shown - reinit and redraw the picture
-		//if (popupDisplay.currentlyDisplayedBookmark == bookmarks_to_redraw[i])
-		//	popupDisplay.currentlyDisplayedBookmark = ITEM_UNDER_MOUSE_NONE;
+		bookmarkPreviewPopup::bookmarkChanged(bookmarks_to_redraw[i]);
 	}
 
 	// create undo_hint

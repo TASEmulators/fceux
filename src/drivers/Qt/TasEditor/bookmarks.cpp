@@ -296,10 +296,7 @@ void BOOKMARKS::set(int slot)
 		//pianoRoll.redrawRow(currFrameCounter);
 		redrawChangedBookmarks(currFrameCounter);
 		// if screenshot of the slot is currently shown - reinit and redraw the picture
-		//if (popupDisplay.currentlyDisplayedBookmark == slot)
-		//{
-		//	popupDisplay.currentlyDisplayedBookmark = ITEM_UNDER_MOUSE_NONE;
-		//}
+		bookmarkPreviewPopup::bookmarkChanged(slot);
 
 		history->registerBookmarkSet(slot, backup_copy, old_current_branch);
 		mustCheckItemUnderMouse = true;
@@ -828,7 +825,7 @@ void BOOKMARKS::showImage(void)
 
 	bool item_valid = (imageItem >= 0) && (imageItem < TOTAL_BOOKMARKS);
 
-	if ( item_valid && (imageItem != bookmarkPreviewPopup::currentIndex()) )
+	if ( item_valid && bookmarkPreviewPopup::isEnabled() && (imageItem != bookmarkPreviewPopup::currentIndex()) )
 	{
 		bookmarkPreviewPopup *popup = bookmarkPreviewPopup::currentInstance();
 

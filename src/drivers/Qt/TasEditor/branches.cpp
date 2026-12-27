@@ -652,7 +652,7 @@ void BRANCHES::showImage(void)
 	
 	bool item_valid = (imageItem >= 0) && (imageItem < TOTAL_BOOKMARKS);
 
-	if ( item_valid && (imageItem != bookmarkPreviewPopup::currentIndex()) )
+	if ( item_valid && bookmarkPreviewPopup::isEnabled() && (imageItem != bookmarkPreviewPopup::currentIndex()) )
 	{
 		bookmarkPreviewPopup *popup = bookmarkPreviewPopup::currentInstance();
 
@@ -681,6 +681,8 @@ void BRANCHES::mouseMoveEvent(QMouseEvent * event)
 	item_valid = (item >= 0) && (item < TOTAL_BOOKMARKS);
 
 	bookmarks->itemUnderMouse = item;
+	// remember the position, the item is looked up again when the tree changes
+	bookmarks->handleMouseMove( event->pos().x(), event->pos().y() );
 
 	if ( item_valid && bookmarks->bookmarksArray[item].notEmpty)
 	{
@@ -724,6 +726,7 @@ void BRANCHES::focusOutEvent(QFocusEvent *event)
 	imageItem = item;
 
 	bookmarks->itemUnderMouse = ITEM_UNDER_MOUSE_NONE;
+	bookmarks->handleMouseMove(-1, -1);
 }
 
 void BRANCHES::leaveEvent(QEvent *event)
@@ -736,6 +739,7 @@ void BRANCHES::leaveEvent(QEvent *event)
 	imageItem = item;
 
 	bookmarks->itemUnderMouse = ITEM_UNDER_MOUSE_NONE;
+	bookmarks->handleMouseMove(-1, -1);
 }
 
 bool BRANCHES::event(QEvent *event)

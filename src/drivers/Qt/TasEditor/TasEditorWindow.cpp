@@ -7084,7 +7084,7 @@ bookmarkPreviewPopup::bookmarkPreviewPopup( int index, QWidget *parent )
 
 	descLbl->setText( tr(markersManager->getNoteCopy(bookmarks->bookmarksArray[index].snapshot.markers, markerID).c_str()) );
 
-	resize( 256, 256 );
+	applyDisplayOptions();
 
 	if ( pixBuf )
 	{
@@ -7218,19 +7218,54 @@ int bookmarkPreviewPopup::loadImage(int index)
 	return ret;
 }
 //----------------------------------------------------------------------------
+bool bookmarkPreviewPopup::isEnabled(void)
+{
+	return taseditorConfig->displayBranchScreenshots || taseditorConfig->displayBranchDescriptions;
+}
+//----------------------------------------------------------------------------
+void bookmarkPreviewPopup::applyDisplayOptions(void)
+{
+	imgLbl->setVisible( taseditorConfig->displayBranchScreenshots );
+	descLbl->setVisible( taseditorConfig->displayBranchDescriptions );
+	adjustSize();
+}
+//----------------------------------------------------------------------------
+void bookmarkPreviewPopup::bookmarkChanged(int slot)
+{
+	if ( (instance == nullptr) || (instance->imageIndex != slot) )
+	{
+		return;
+	}
+
+	if ( bookmarks->bookmarksArray[slot].notEmpty )
+	{
+		instance->updateContents();
+	}
+	else
+	{	// undo can empty the slot
+		instance->actv = false;
+	}
+}
+//----------------------------------------------------------------------------
 int bookmarkPreviewPopup::reloadImage(int index)
 {
-	int p, ret = 0;
-	uint32_t *pixBuf;
-	uint32_t  pixel;
-	QPixmap pixmap;
-
 	if ( index == imageIndex )
 	{	// no change
 		return 0;
 	}
 	actv = true;
 	imageIndex = index;
+
+	return updateContents();
+}
+//----------------------------------------------------------------------------
+int bookmarkPreviewPopup::updateContents(void)
+{
+	const int index = imageIndex;
+	int p, ret = 0;
+	uint32_t *pixBuf;
+	uint32_t  pixel;
+	QPixmap pixmap;
 
 	// retrieve info from the pointed bookmark's Markers
 	int frame = bookmarks->bookmarksArray[index].snapshot.keyFrame;
@@ -7265,6 +7300,7 @@ int bookmarkPreviewPopup::reloadImage(int index)
 
 	descLbl->setText( tr(markersManager->getNoteCopy(bookmarks->bookmarksArray[index].snapshot.markers, markerID).c_str()) );
 
+	applyDisplayOptions();
 	update();
 
 	return ret;
