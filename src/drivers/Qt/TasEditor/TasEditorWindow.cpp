@@ -2506,7 +2506,28 @@ void TasEditorWindow::exportMovieFile(void)
 	   return;
 	}
 
+	QFileInfo fi( filename );
+
+	if ( fi.exists() )
+	{
+		ret = QMessageBox::warning( this, tr("Overwrite Warning"),
+				tr("Pre-existing movie file will be overwritten:\n\n%1\n\nReplace file?").arg( fi.fileName() ),
+				QMessageBox::Yes | QMessageBox::No, QMessageBox::No );
+
+		if ( ret != QMessageBox::Yes )
+		{
+			return;
+		}
+	}
+
 	EMUFILE* osRecordingMovie = FCEUD_UTF8_fstream( filename.toLocal8Bit().constData(), "wb");
+
+	if ( osRecordingMovie->fail() )
+	{
+		delete osRecordingMovie;
+		QMessageBox::critical( this, tr("Export to FM2"), tr("Could not write to file:\n\n%1").arg( filename ) );
+		return;
+	}
 	// create copy of current movie data
 	MovieData temp_md = currMovieData;
 	// modify the copy according to selected type of export
