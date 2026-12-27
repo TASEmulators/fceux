@@ -133,6 +133,7 @@ it. The right part is the side panel with these sections, from top to bottom:</p
 	<li><strong>Playback</strong>: playback buttons and options.</li>
 	<li><strong>Recorder</strong>: recording options.</li>
 	<li><strong>Splicer</strong>: the size of the selection and of the clipboard.</li>
+	<li><strong>Lua</strong>: the same two commands as the <a href="#menu-lua">Lua menu</a>.</li>
 	<li>Tabs <strong>Bookmarks</strong>, <strong>Branches</strong> and <strong>History</strong>.</li>
 	<li>A row of buttons for marker navigation and note search.</li>
 </ul>
@@ -483,7 +484,8 @@ previous position if <strong>Auto-Restore Last Position</strong> is on.</p>
 <h3 id="menu-lua">Lua</h3>
 <ul>
 	<li><strong>Run Function</strong>: calls the function a Lua script has registered with
-	<code>taseditor.registermanual()</code>.</li>
+	<code>taseditor.registermanual()</code>. It is greyed out until a script has registered one. If the
+	script gave the function a name, the menu item and the button in the side panel show it.</li>
 	<li><strong>Auto Function</strong>: when checked (the default), the function registered with
 	<code>taseditor.registerauto()</code> is called on every update of the editor.</li>
 </ul>

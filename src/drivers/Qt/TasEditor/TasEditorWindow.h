@@ -483,6 +483,7 @@ class TasEditorWindow : public QDialog
 		QAction   *hudInScrnBranchAct;
 		QAction   *pauseAtEndAct;
 		QAction   *showToolTipsAct;
+		QAction   *runLuaAct;
 		QAction   *autoLuaAct;
 
 		TasEditorSplitter  *mainHBox;
@@ -501,7 +502,7 @@ class TasEditorWindow : public QDialog
 		QGroupBox  *playbackGBox;
 		QGroupBox  *recorderGBox;
 		QGroupBox  *splicerGBox;
-		//QGroupBox  *luaGBox;
+		QGroupBox  *luaGBox;
 		//QGroupBox  *historyGBox;
 		QFrame     *bbFrame;
 
@@ -527,8 +528,8 @@ class TasEditorWindow : public QDialog
 		QLabel      *selectionLbl;
 		QLabel      *clipboardLbl;
 
-		//QPushButton *runLuaBtn;
-		//QCheckBox   *autoLuaCBox;
+		QPushButton *runLuaBtn;
+		QCheckBox   *autoLuaCBox;
 
 		QTreeWidget *histTree;
 
@@ -570,6 +571,7 @@ class TasEditorWindow : public QDialog
 		void frameUpdate(void);
 		void updateCheckedItems(void);
 		void updateRecordStatus(void);
+		void updateLuaControls(void);
 	private slots:
 		void openProject(void);
 		void saveProjectCb(void);

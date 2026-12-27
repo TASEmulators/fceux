@@ -21,7 +21,8 @@ Lua - Manager of Lua features
 
 extern void TaseditorDisableManualFunctionIfNeeded();
 
-//const char defaultRunFunctionCaption[] = "Run function";
+bool TASEDITOR_LUA::runFunctionEnabled = false;
+std::string TASEDITOR_LUA::runFunctionCaption;
 
 TASEDITOR_LUA::TASEDITOR_LUA()
 {
@@ -43,16 +44,13 @@ void TASEDITOR_LUA::update()
 
 void TASEDITOR_LUA::enableRunFunction(const char* caption)
 {
-	//if (caption)
-	//	SetWindowText(hwndRunFunctionButton, caption);
-	//else
-	//	SetWindowText(hwndRunFunctionButton, defaultRunFunctionCaption);
-	//EnableWindow(hwndRunFunctionButton, true);
+	runFunctionCaption = caption ? caption : "";
+	runFunctionEnabled = true;
 }
 void TASEDITOR_LUA::disableRunFunction()
 {
-	//SetWindowText(hwndRunFunctionButton, defaultRunFunctionCaption);
-	//EnableWindow(hwndRunFunctionButton, false);
+	runFunctionCaption.clear();
+	runFunctionEnabled = false;
 }
 
 void TASEDITOR_LUA::insertAndDeleteRowsInSnaphot(SNAPSHOT& snapshot)

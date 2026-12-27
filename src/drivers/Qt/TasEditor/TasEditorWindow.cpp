@@ -938,7 +938,8 @@ QMenuBar *TasEditorWindow::buildMenuBar(void)
 	luaMenu = menuBar->addMenu(tr("&Lua"));
 
 	// Lua -> Run Function
-	act = new QAction(tr("Run Function"), this);
+	runLuaAct = act = new QAction(tr("Run Function"), this);
+	act->setEnabled(false);
 	//act->setShortcut(QKeySequence(tr("Ctrl+N")));
 	act->setStatusTip(tr("Run Function"));
 	//act->setIcon( style()->standardIcon( QStyle::SP_FileDialogStart ) );
@@ -1208,7 +1209,7 @@ void TasEditorWindow::buildSideControlPanel(void)
 	playbackGBox  = new QGroupBox( tr("Playback") );
 	recorderGBox  = new QGroupBox( tr("Recorder") );
 	splicerGBox   = new QGroupBox( tr("Splicer") );
-	//luaGBox       = new QGroupBox( tr("Lua") );
+	luaGBox       = new QGroupBox( tr("Lua") );
 	//historyGBox   = new QGroupBox( tr("History") );
 	bbFrame       = new QFrame();
 
@@ -1245,10 +1246,15 @@ void TasEditorWindow::buildSideControlPanel(void)
 	selectionLbl = new QLabel( tr("Empty") );
 	clipboardLbl = new QLabel( tr("Empty") );
 
-	//runLuaBtn   = new QPushButton( tr("Run Function") );
-	//autoLuaCBox = new QCheckBox( tr("Auto Function") );
-	//runLuaBtn->setEnabled(false);
-	//autoLuaCBox->setChecked(true);
+	runLuaBtn   = new QPushButton( tr("Run Function") );
+	autoLuaCBox = new QCheckBox( tr("Auto Function") );
+	runLuaBtn->setEnabled(false);
+	// The text changes with the script. Don't let a long name widen the side panel.
+	runLuaBtn->setMinimumWidth( runLuaBtn->sizeHint().width() );
+	runLuaBtn->setSizePolicy( QSizePolicy::Ignored, QSizePolicy::Fixed );
+	// Leave the keyboard focus where it is, so that Frame Advance keeps working after a click
+	runLuaBtn->setFocusPolicy( Qt::NoFocus );
+	autoLuaCBox->setFocusPolicy( Qt::NoFocus );
 
 	histTree = new QTreeWidget();
 
@@ -1306,10 +1312,10 @@ void TasEditorWindow::buildSideControlPanel(void)
 	grid->addWidget( clipboardLbl, 1, 1, 1, 3 );
 	splicerGBox->setLayout( grid );
 
-	//hbox = new QHBoxLayout();
-	//hbox->addWidget( runLuaBtn );
-	//hbox->addWidget( autoLuaCBox );
-	//luaGBox->setLayout( hbox );
+	hbox = new QHBoxLayout();
+	hbox->addWidget( runLuaBtn, 1 );
+	hbox->addWidget( autoLuaCBox );
+	luaGBox->setLayout( hbox );
 	
 	scrollArea1 = new QScrollArea();
 	scrollArea1->setWidgetResizable(false);
@@ -1345,7 +1351,7 @@ void TasEditorWindow::buildSideControlPanel(void)
 	ctlPanelMainVbox->addWidget( playbackGBox  );
 	ctlPanelMainVbox->addWidget( recorderGBox  );
 	ctlPanelMainVbox->addWidget( splicerGBox   );
-	//ctlPanelMainVbox->addWidget( luaGBox       );
+	ctlPanelMainVbox->addWidget( luaGBox       );
 	ctlPanelMainVbox->addWidget( bbFrame       );
 	//ctlPanelMainVbox->addWidget( historyGBox   );
 
@@ -1387,6 +1393,9 @@ void TasEditorWindow::buildSideControlPanel(void)
 	connect( followCursorCbox, SIGNAL(clicked(bool)), this, SLOT(playbackFollowCursorCb(bool)));
 	connect( turboSeekCbox   , SIGNAL(clicked(bool)), this, SLOT(playbackTurboSeekCb(bool)));
 	connect( autoRestoreCbox , SIGNAL(clicked(bool)), this, SLOT(playbackAutoRestoreCb(bool)));
+
+	connect( runLuaBtn  , SIGNAL(clicked(void)), this, SLOT(manLuaRun(void)) );
+	connect( autoLuaCBox, SIGNAL(clicked(bool)), this, SLOT(autoLuaRunChanged(bool)) );
 
 	connect( prevMkrBtn, SIGNAL(clicked(void)), this, SLOT(jumpToPreviousMarker(void)) );
 	connect( nextMkrBtn, SIGNAL(clicked(void)), this, SLOT(jumpToNextMarker(void)) );
@@ -1556,7 +1565,7 @@ void TasEditorWindow::updateCheckedItems(void)
 	enaHotChgAct->setChecked( taseditorConfig.enableHotChanges );
 	followMkrAct->setChecked( taseditorConfig.followMarkerNoteContext );
 	followUndoAct->setChecked( taseditorConfig.followUndoContext );
-	//autoLuaCBox->setChecked( taseditorConfig.enableLuaAutoFunction );
+	autoLuaCBox->setChecked( taseditorConfig.enableLuaAutoFunction );
 	autoLuaAct->setChecked( taseditorConfig.enableLuaAutoFunction );
 	enaGrnznAct->setChecked( taseditorConfig.enableGreenzoning );
 	afPtrnSkipLagAct->setChecked( taseditorConfig.autofirePatternSkipsLag );
@@ -1742,6 +1751,7 @@ void TasEditorWindow::frameUpdate(void)
 		mustCallManualLuaFunction = false;
 	}
 #endif
+	updateLuaControls();
 
 	pianoRoll->update();
 
@@ -3361,6 +3371,43 @@ void TasEditorWindow::switchMultitracking(void)
 void TasEditorWindow::autoLuaRunChanged(bool val)
 {
 	taseditorConfig.enableLuaAutoFunction = val;
+
+	// The menu item and the checkbox show the same setting
+	autoLuaAct->setChecked( val );
+	autoLuaCBox->setChecked( val );
+}
+//----------------------------------------------------------------------------
+// Shows whether the running script has registered a manual function, and its name.
+// Called with the emulator lock held.
+void TasEditorWindow::updateLuaControls(void)
+{
+	const bool enabled = TASEDITOR_LUA::isRunFunctionEnabled();
+	QString btnText  = tr("Run Function");
+	QString menuText = btnText;
+
+	if ( enabled && !TASEDITOR_LUA::getRunFunctionCaption().empty() )
+	{
+		// A single & would be shown as a mnemonic
+		const QString caption = QString::fromStdString( TASEDITOR_LUA::getRunFunctionCaption() ).simplified().replace( "&", "&&" );
+
+		// Shorten the name to what fits on the button. The menu item shows all of it.
+		const QFontMetrics fm = runLuaBtn->fontMetrics();
+		const int margin = runLuaBtn->minimumWidth() - fm.boundingRect( btnText ).width();
+
+		btnText  = fm.elidedText( caption, Qt::ElideRight, runLuaBtn->width() - margin, Qt::TextShowMnemonic );
+		menuText = tr("Run Function (%1)").arg( caption );
+	}
+
+	if ( runLuaBtn->text() != btnText )
+	{
+		runLuaBtn->setText( btnText );
+	}
+	if ( runLuaAct->text() != menuText )
+	{
+		runLuaAct->setText( menuText );
+	}
+	runLuaBtn->setEnabled( enabled );
+	runLuaAct->setEnabled( enabled );
 }
 //----------------------------------------------------------------------------
 void TasEditorWindow::showToolTipsActChanged(bool val)
@@ -3401,6 +3448,9 @@ void TasEditorWindow::updateToolTips(void)
 		 selectionLbl->setToolTip( tr("Current size of Selection") );
 		 clipboardLbl->setToolTip( tr("Current size of Input in the Clipboard") );
 
+		   runLuaBtn->setToolTip( tr("Press the button to execute Lua Manual Function") );
+		 autoLuaCBox->setToolTip( tr("Enable Lua Auto Function (but first it must be registered by Lua script)") );
+
 		 prevMkrBtn->setToolTip( tr("Send Selection to previous Marker (mouse: Ctrl+Wheel up) (hotkey: Ctrl+PageUp)") );
 		 nextMkrBtn->setToolTip( tr("Send Selection to next Marker (mouse: Ctrl+Wheel up) (hotkey: Ctrl+PageDown)") );
 		 similarBtn->setToolTip( tr("Auto-search for Marker Note") );
@@ -3434,6 +3484,9 @@ void TasEditorWindow::updateToolTips(void)
 
 		 selectionLbl->setToolTip( QStringLiteral("") );
 		 clipboardLbl->setToolTip( QStringLiteral("") );
+
+		   runLuaBtn->setToolTip( QStringLiteral("") );
+		 autoLuaCBox->setToolTip( QStringLiteral("") );
 
 		 prevMkrBtn->setToolTip( QStringLiteral("") );
 		 nextMkrBtn->setToolTip( QStringLiteral("") );

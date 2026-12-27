@@ -242,6 +242,8 @@ struct LuaSaveState {
 	}
 };
 
+void TaseditorDisableManualFunctionIfNeeded();
+
 static void(*info_print)(intptr_t uid, const char* str);
 static void(*info_onstart)(intptr_t uid);
 static void(*info_onstop)(intptr_t uid);
@@ -249,7 +251,6 @@ static intptr_t info_uid;
 #ifdef __WIN_DRIVER__
 extern HWND LuaConsoleHWnd;
 extern INT_PTR CALLBACK DlgLuaScriptDialog(HWND hDlg, UINT msg, WPARAM wParam, LPARAM lParam);
-void TaseditorDisableManualFunctionIfNeeded();
 
 #else
 #ifdef __linux__
@@ -407,9 +408,7 @@ static void FCEU_LuaOnStop()
 
 	turbo = false;
 	//FCEUD_TurboOff();
-#ifdef __WIN_DRIVER__
 	TaseditorDisableManualFunctionIfNeeded();
-#endif
 }
 
 
@@ -2448,19 +2447,13 @@ void TaseditorDisableManualFunctionIfNeeded()
 		lua_getfield(L, LUA_REGISTRYINDEX, luaCallIDStrings[LUACALL_TASEDITOR_MANUAL]);
 		if (!lua_isfunction(L, -1))
 		{
-			if (taseditor_lua != nullptr)
-			{
-				taseditor_lua->disableRunFunction();
-			}
+			TASEDITOR_LUA::disableRunFunction();
 		}
 		lua_pop(L, 1);
 	}
 	else
 	{
-		if (taseditor_lua != nullptr)
-		{
-			taseditor_lua->disableRunFunction();
-		}
+		TASEDITOR_LUA::disableRunFunction();
 	}
 }
 #endif
@@ -5192,11 +5185,10 @@ static int taseditor_registermanual(lua_State *L)
 #ifdef __WIN_DRIVER__
 	taseditor_lua.enableRunFunction(caption);
 #elif defined __QT_DRIVER__
-	if (taseditor_lua != nullptr)
-	{
-		taseditor_lua->enableRunFunction(caption);
-	}
+	TASEDITOR_LUA::enableRunFunction(caption);
 #endif
+	// registermanual(nil) removes the function
+	TaseditorDisableManualFunctionIfNeeded();
     return 1;
 }
 

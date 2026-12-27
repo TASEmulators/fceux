@@ -1,6 +1,7 @@
 // Specification file for TASEDITOR_LUA class
 #pragma once
 #include <stdint.h>
+#include <string>
 #include <vector>
 
 #define LUACHANGES_NAME_MAX_LEN 70			// custom name of operation should not be longer than 70 letters
@@ -37,8 +38,13 @@ public:
 	void reset();
 	void update();
 
-	void enableRunFunction(const char* caption = NULL);
-	void disableRunFunction();
+	// Static, because a script can register its function before the TAS Editor is opened.
+	// Scripts run on the emulator thread, so these only store the state (emulator lock held).
+	// The window shows it in TasEditorWindow::updateLuaControls().
+	static void enableRunFunction(const char* caption = NULL);
+	static void disableRunFunction();
+	static bool isRunFunctionEnabled() { return runFunctionEnabled; }
+	static const std::string& getRunFunctionCaption() { return runFunctionCaption; }	// empty if the script gave none
 
 	void insertAndDeleteRowsInSnaphot(SNAPSHOT& snapshot);
 
@@ -69,6 +75,6 @@ public:
 private:
 	std::vector<PENDING_CHANGES> pending_changes;
 
-	//HWND hwndRunFunctionButton;
-
+	static bool runFunctionEnabled;
+	static std::string runFunctionCaption;
 };
