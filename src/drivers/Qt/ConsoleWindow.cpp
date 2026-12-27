@@ -5382,6 +5382,14 @@ void consoleWin_t::openMovie(void)
 void consoleWin_t::playMovieFromBeginning(void)
 {
 	FCEU_WRAPPER_SCOPED_LOCK();
+
+	if ( tasWindowIsOpen() )
+	{
+		movie_readonly = true;
+		tasWin->updateRecordStatus();
+		playback->jump(0);
+		return;
+	}
 	FCEUI_MoviePlayFromBeginning();
 }
 

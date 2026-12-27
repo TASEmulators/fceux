@@ -433,6 +433,7 @@ class TasEditorWindow : public QDialog
 		BRANCHES  branches;
 
 		void initHotKeys(void);
+		void connectHotKeys(void);
 		void updateCaption(void);
 		bool loadProject(const char* fullname);
 		void importMovieFile( const char *path );
@@ -649,6 +650,10 @@ class TasEditorWindow : public QDialog
 		void openAboutWindow(void);
 		void autoLuaRunChanged(bool);
 		void manLuaRun(void);
+		void restorePlayback(void);
+		void cancelSeeking(void);
+		void switchMultitracking(void);
+		void reloadProject(void);
 		void setMarkers(void);
 		void removeMarkers(void);
 		void ungreenzoneSelectedFrames(void);

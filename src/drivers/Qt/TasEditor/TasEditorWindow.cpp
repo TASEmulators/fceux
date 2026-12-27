@@ -224,6 +224,7 @@ TasEditorWindow::TasEditorWindow(QWidget *parent)
 		hotkeyShortcut[i] = nullptr;	
 	}
 	initHotKeys();
+	connectHotKeys();
 	initModules();
 
 	// If focus moves while Frame Rewind is held, the key release goes elsewhere
@@ -1501,6 +1502,24 @@ void TasEditorWindow::initHotKeys(void)
 	hotkeyShortcut[HK_FA_LAG_SKIP   ]->setEnabled(false);
 }
 //----------------------------------------------------------------------------
+// The TAS Editor's own hotkeys. They do nothing while its window is closed.
+void TasEditorWindow::connectHotKeys(void)
+{
+	connect( Hotkeys[HK_TAS_RESTORE_PLAYBACK    ].getShortcut(), &QShortcut::activated, this, &TasEditorWindow::restorePlayback );
+	connect( Hotkeys[HK_TAS_CANCEL_SEEKING      ].getShortcut(), &QShortcut::activated, this, &TasEditorWindow::cancelSeeking );
+	connect( Hotkeys[HK_TAS_TOGGLE_AUTO_RESTORE ].getShortcut(), &QShortcut::activated, autoRestoreCbox, &QCheckBox::click );
+	connect( Hotkeys[HK_TAS_SWITCH_MULTITRACKING].getShortcut(), &QShortcut::activated, this, &TasEditorWindow::switchMultitracking );
+	connect( Hotkeys[HK_TAS_RUN_MANUAL_LUA      ].getShortcut(), &QShortcut::activated, this, &TasEditorWindow::manLuaRun );
+	connect( Hotkeys[HK_TAS_RELOAD_PROJECT      ].getShortcut(), &QShortcut::activated, this, &TasEditorWindow::reloadProject );
+
+	// act once per key press, holding a key must not keep toggling
+	for (int i = HK_TAS_RESTORE_PLAYBACK; i <= HK_TAS_RELOAD_PROJECT; i++)
+	{
+		Hotkeys[i].getShortcut()->setAutoRepeat(false);
+		hotkeyShortcut[i]->setAutoRepeat(false);
+	}
+}
+//----------------------------------------------------------------------------
 void TasEditorWindow::activateHotkey( int hkIdx, QShortcut *shortcut )
 {
 	shortcut->activated();
@@ -2711,6 +2730,19 @@ void TasEditorWindow::addRecentProject( const char *proj )
 	recentProjectMenuReset = true;
 }
 //----------------------------------------------------------------------------
+void TasEditorWindow::reloadProject(void)
+{
+	// a gamepad button can still get here while a dialog is open
+	if ( QApplication::activeModalWidget() || projList.empty() || !askToSaveProject() )
+	{
+		return;
+	}
+	// the most recent project is last, saving may have just changed it
+	const std::string path = *projList.back();
+
+	loadProject( path.c_str() );
+}
+//----------------------------------------------------------------------------
 void TasEditorWindow::saveProjectCb(void)
 {
 	saveProject();
@@ -3300,6 +3332,30 @@ void TasEditorWindow::pauseAtEndActChanged(bool val)
 void TasEditorWindow::manLuaRun(void)
 {
 	mustCallManualLuaFunction = true;
+}
+//----------------------------------------------------------------------------
+void TasEditorWindow::restorePlayback(void)
+{
+	FCEU_WRAPPER_SCOPED_LOCK();
+	playback.restoreLastPosition();
+}
+//----------------------------------------------------------------------------
+void TasEditorWindow::cancelSeeking(void)
+{
+	FCEU_WRAPPER_SCOPED_LOCK();
+	playback.cancelSeeking();
+}
+//----------------------------------------------------------------------------
+// All, 1P, 2P and so on. The recorder updates the radio buttons.
+void TasEditorWindow::switchMultitracking(void)
+{
+	FCEU_WRAPPER_SCOPED_LOCK();
+	recorder.multitrackRecordingJoypadNumber++;
+
+	if (recorder.multitrackRecordingJoypadNumber > joysticksPerFrame[getInputType(currMovieData)])
+	{
+		recorder.multitrackRecordingJoypadNumber = MULTITRACK_RECORDING_ALL;
+	}
 }
 //----------------------------------------------------------------------------
 void TasEditorWindow::autoLuaRunChanged(bool val)

@@ -488,6 +488,7 @@ first asks for the export options:</p>
 	<tbody>
 		<tr><td><kbd>Shift+Up</kbd> / <kbd>Shift+Down</kbd></td><td>Rewind / advance one frame</td></tr>
 		<tr><td><kbd>Backspace</kbd></td><td>Rewind one frame, hold to keep rewinding (Frame Rewind hotkey)</td></tr>
+		<tr><td><kbd>Ctrl+F1</kbd></td><td>Reload the most recent project (Reload Project hotkey)</td></tr>
 		<tr><td><kbd>Shift+PgUp</kbd> / <kbd>Shift+PgDown</kbd></td><td>Playback cursor to previous / next marker</td></tr>
 		<tr><td><kbd>Shift+Home</kbd> / <kbd>Shift+End</kbd></td><td>Playback cursor to the first / last frame</td></tr>
 		<tr><td><kbd>Ctrl+Up</kbd> / <kbd>Ctrl+Down</kbd></td><td>Move selection up / down one row</td></tr>
@@ -508,6 +509,23 @@ first asks for the export options:</p>
 		<tr><td><kbd>Ctrl+F</kbd></td><td>Find Note</td></tr>
 	</tbody>
 </table>
+<p>The <strong>TAS Editor</strong> group of the <a href="hotkey-config.html">hotkey configuration</a> has these
+hotkeys. They only act while the TAS Editor is open.</p>
+<table>
+	<thead>
+		<tr><th>Hotkey</th><th>Default</th><th>Action</th></tr>
+	</thead>
+	<tbody>
+		<tr><td>Frame Rewind</td><td><kbd>Backspace</kbd></td><td>Goes back one frame, and keeps going back while held</td></tr>
+		<tr><td>Restore Playback</td><td>None</td><td>Seeks to the last position of the Playback cursor, or pauses if emulation is running</td></tr>
+		<tr><td>Cancel Seeking</td><td>None</td><td>Stops the current seek</td></tr>
+		<tr><td>Toggle Auto-Restore Last Position</td><td>None</td><td>Switches that option on or off</td></tr>
+		<tr><td>Switch Multitracking Mode</td><td>None</td><td>Selects the next recording mode: All, 1P, 2P and so on, up to the number of players in the project</td></tr>
+		<tr><td>Run Manual Lua Function</td><td>None</td><td>Same as the menu item</td></tr>
+		<tr><td>Reload Project</td><td><kbd>Ctrl+F1</kbd></td><td>Asks to save changes, then loads the most recent project again</td></tr>
+	</tbody>
+</table>
+<p><strong>Movie &gt; Movie Play From Beginning</strong> and its hotkey turn recording off and go to frame 0.</p>
 <p>The main window <a href="hotkeys.html">hotkeys</a> remain active in the TAS Editor window, except Open
 ROM, Close ROM, Quit, Fullscreen, Hide Menu, Load Lua and Frame Advance Lag Skip. Frame Advance, Frame
 Rewind and Turbo are read from the key state directly.</p>

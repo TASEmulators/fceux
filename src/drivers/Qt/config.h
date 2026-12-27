@@ -68,7 +68,8 @@ enum HOTKEY {
 	HK_GAMEPAD_MENU,
 
 	// TAS Editor
-	HK_TAS_FRAME_REWIND,
+	HK_TAS_FRAME_REWIND, HK_TAS_RESTORE_PLAYBACK, HK_TAS_CANCEL_SEEKING, HK_TAS_TOGGLE_AUTO_RESTORE,
+	HK_TAS_SWITCH_MULTITRACKING, HK_TAS_RUN_MANUAL_LUA, HK_TAS_RELOAD_PROJECT,
 	HK_MAX};
 
 int getHotKeyConfig( int i, const char **nameOut, const char **keySeqOut, const char **titleOut = NULL, const char **groupOut = NULL );
