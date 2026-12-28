@@ -223,6 +223,7 @@ TasEditorWindow::TasEditorWindow(QWidget *parent)
 	{
 		hotkeyShortcut[i] = nullptr;	
 	}
+	findEditorKeys();
 	initHotKeys();
 	connectHotKeys();
 	initModules();
@@ -1472,6 +1473,23 @@ void TasEditorWindow::buildSideControlPanel(void)
 	connect( bkmkBrnchStack, SIGNAL(currentChanged(int)), this, SLOT(tabViewChanged(int) ) );
 }
 //----------------------------------------------------------------------------
+// Collect the editor's own keys. Must be called before initHotKeys() adds the hotkeys.
+void TasEditorWindow::findEditorKeys(void)
+{
+	for (const QShortcut *shortcut : findChildren<QShortcut*>( QString(), Qt::FindDirectChildrenOnly ))
+	{
+		editorKeys.append( shortcut->key() );
+	}
+
+	for (const QAction *act : findChildren<QAction*>( QString(), Qt::FindDirectChildrenOnly ))
+	{
+		if ( !act->shortcut().isEmpty() )
+		{
+			editorKeys.append( act->shortcut() );
+		}
+	}
+}
+//----------------------------------------------------------------------------
 void TasEditorWindow::initHotKeys(void)
 {
 	for (int i=0; i<HK_MAX; i++)
@@ -1494,6 +1512,10 @@ void TasEditorWindow::initHotKeys(void)
 		{
 			hotkeyShortcut[i]->setKey( ks );
 		}
+
+		// Qt activates neither of two shortcuts that use the same key.
+		// The editor's own keys take priority while its window has focus.
+		hotkeyShortcut[i]->setEnabled( !editorKeys.contains( ks ) );
 	}
 
 	// These use key state directly, disable shortcut events

@@ -434,6 +434,7 @@ class TasEditorWindow : public QDialog
 		BRANCHES  branches;
 
 		void initHotKeys(void);
+		void findEditorKeys(void);
 		void connectHotKeys(void);
 		void updateCaption(void);
 		bool loadProject(const char* fullname);
@@ -542,6 +543,7 @@ class TasEditorWindow : public QDialog
 		QClipboard *clipboard;
 
 		QShortcut  *hotkeyShortcut[HK_MAX];
+		QList<QKeySequence> editorKeys;
 
 		int           lastTapKey = 0;
 		QElapsedTimer tapTimer;

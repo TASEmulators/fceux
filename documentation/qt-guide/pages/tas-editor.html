@@ -533,6 +533,11 @@ hotkeys. They only act while the TAS Editor is open.</p>
 <p>The main window <a href="hotkeys.html">hotkeys</a> remain active in the TAS Editor window, except Open
 ROM, Close ROM, Quit, Fullscreen, Hide Menu, Load Lua and Frame Advance Lag Skip. Frame Advance, Frame
 Rewind and Turbo are read from the key state directly.</p>
+<p>If a hotkey uses the same key as one of the editor's keyboard shortcuts, the shortcut takes priority while the
+TAS Editor window has focus. The hotkey still works in the main window. To use it in the editor as well, give it a
+different key.</p>
+<p>Avoid <kbd>Shift</kbd> and <kbd>Ctrl</kbd> as game buttons while using the editor. Together with the arrow keys
+they are editor shortcuts, so the game does not receive the arrow key.</p>
 
 <h2 id="configuration">Configuration keys</h2>
 <p>The editor's settings are stored in the main <a href="configuration.html">configuration file</a>
