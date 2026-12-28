@@ -5523,6 +5523,8 @@ void QPianoRoll::mouseMoveEvent(QMouseEvent * event)
 
 	rowUnderMouse = realRowUnderMouse = line;
 	columnUnderMouse = col;
+	// the empty space after the last column is not part of the Header
+	headerItemUnderMouse = ( (c.y() < 0) && (col < numColumns) ) ? col : -1;
 
 	//printf("Mouse Move Event: 0x%x (%i,%i)  Col:%i\n", event->button(), c.x(), c.y(), col );
 	
@@ -5531,6 +5533,13 @@ void QPianoRoll::mouseMoveEvent(QMouseEvent * event)
 
 	}
 	updateDrag();
+}
+//----------------------------------------------------------------------------
+void QPianoRoll::leaveEvent(QEvent *event)
+{
+	headerItemUnderMouse = -1;
+
+	QWidget::leaveEvent(event);
 }
 //----------------------------------------------------------------------------
 void QPianoRoll::wheelEvent(QWheelEvent *event)
@@ -6803,7 +6812,7 @@ void QPianoRoll::paintEvent(QPaintEvent *event)
 	// Draw Title Bar
 	x = -pxLineXScroll; y = 0;
 	painter.fillRect( 0, 0, viewWidth, pxLineSpacing, windowColor );
-	painter.setPen( headerTextColor );
+	painter.setPen( headerLightsColors[ headerColors[COLUMN_FRAMENUM] ] );
 
 	//font.setBold(true);
 	//painter.setFont(font);
@@ -6823,6 +6832,7 @@ void QPianoRoll::paintEvent(QPaintEvent *event)
 	//painter.setFont(font);
 
 	// Draw Grid
+	painter.setPen( headerTextColor );
 	painter.drawLine( -pxLineXScroll, 0, -pxLineXScroll, viewHeight );
 
 	//x = pxFrameColX - pxLineXScroll;
