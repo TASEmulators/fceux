@@ -992,13 +992,14 @@ void consoleWin_t::dragEnterEvent(QDragEnterEvent *event)
 	if (event->mimeData()->hasUrls() )
 	{
 		// While the TAS editor is active, ROM and state loads are refused,
-		// so only accept Lua script drops for the visual drag feedback.
+		// so only accept Lua script and TAS project drops for the visual drag feedback.
 		if ( !FCEU_IsValidUI( FCEUI_OPENGAME ) )
 		{
 			const QList<QUrl> urls = event->mimeData()->urls();
 			const QString suffix = QFileInfo( urls[0].toString( QUrl::PreferLocalFile ) ).suffix();
 
-			if ( suffix.compare("lua", Qt::CaseInsensitive) != 0 )
+			if ( (suffix.compare("lua", Qt::CaseInsensitive) != 0) &&
+				(suffix.compare("fm3", Qt::CaseInsensitive) != 0) )
 			{
 				return;
 			}
@@ -1055,6 +1056,14 @@ void consoleWin_t::dropEvent(QDropEvent *event)
 			{
 				g_config->setOption("SDL.LastLoadLua", filename.toLocal8Bit().constData());
 			}
+			event->accept();
+		}
+		else if ( suffix.compare("fm3", Qt::CaseInsensitive) == 0 )
+		{
+			// This can show dialogs. Let the drop finish first, the program that
+			// the file was dragged from may be waiting for it.
+			QTimer::singleShot( 0, this, [this, filename] { openTasProject( filename ); } );
+
 			event->accept();
 		}
 		else if ( FCEU_IsValidUI( FCEUI_OPENGAME ) )
@@ -4448,6 +4457,26 @@ void consoleWin_t::openTasEditor(void)
 		win->show();
 
 		connect(emulatorThread, SIGNAL(frameFinished(void)), win, SLOT(frameUpdate(void)), Qt::QueuedConnection);
+	}
+}
+
+void consoleWin_t::openTasProject(const QString &filename)
+{
+	if (hardcoreBlocked())
+	{
+		return;
+	}
+
+	// A project needs its game, ask for the ROM if none is loaded
+	if ( GameInfo == nullptr )
+	{
+		openROMFile();
+	}
+	openTasEditor();
+
+	if ( tasWindowIsOpen() && tasWin->askToSaveProject() )
+	{
+		tasWin->loadProject( filename.toLocal8Bit().constData() );
 	}
 }
 

@@ -364,6 +364,7 @@ class  consoleWin_t : public QMainWindow
 		void createMainMenu(void);
 		// True (and tells the user) when a tool is requested that hardcore mode does not allow.
 		bool hardcoreBlocked(void);
+		void openTasProject(const QString &filename);
 		void buildRecentRomMenu(void);
 		void saveRecentRomMenu(void);
 		void clearRomList(void);
