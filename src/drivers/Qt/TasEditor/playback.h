@@ -20,6 +20,7 @@ class UpperMarkerNoteEdit : public QLineEdit
 		~UpperMarkerNoteEdit(void);	
 
 	protected:
+		bool event(QEvent *event) override;
 		void focusInEvent(QFocusEvent *event) override;
 		void focusOutEvent(QFocusEvent *event) override;
 		void keyPressEvent(QKeyEvent *event) override;

@@ -369,16 +369,16 @@ int getHotKeyConfig( int i, const char **nameOut, const char **keySeqOut, const 
 			name = "TasFrameRewind"; keySeq = "Backspace"; title = "Frame Rewind"; group = "TAS Editor";
 		break;
 		case HK_TAS_RESTORE_PLAYBACK:
-			name = "TasRestorePlayback"; keySeq = ""; title = "Restore Playback"; group = "TAS Editor";
+			name = "TasRestorePlayback"; keySeq = "Space"; title = "Restore Playback"; group = "TAS Editor";
 		break;
 		case HK_TAS_CANCEL_SEEKING:
-			name = "TasCancelSeeking"; keySeq = ""; title = "Cancel Seeking"; group = "TAS Editor";
+			name = "TasCancelSeeking"; keySeq = "Escape"; title = "Cancel Seeking"; group = "TAS Editor";
 		break;
 		case HK_TAS_TOGGLE_AUTO_RESTORE:
-			name = "TasToggleAutoRestore"; keySeq = ""; title = "Toggle Auto-Restore Last Position"; group = "TAS Editor";
+			name = "TasToggleAutoRestore"; keySeq = "Ctrl+Space"; title = "Toggle Auto-Restore Last Position"; group = "TAS Editor";
 		break;
 		case HK_TAS_SWITCH_MULTITRACKING:
-			name = "TasSwitchMultitracking"; keySeq = ""; title = "Switch Multitracking Mode"; group = "TAS Editor";
+			name = "TasSwitchMultitracking"; keySeq = "W"; title = "Switch Multitracking Mode"; group = "TAS Editor";
 		break;
 		case HK_TAS_RUN_MANUAL_LUA:
 			name = "TasRunManualLua"; keySeq = ""; title = "Run Manual Lua Function"; group = "TAS Editor";

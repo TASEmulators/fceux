@@ -847,9 +847,13 @@ void updateFamilyKeyboardShortcuts(void)
 			continue;
 		}
 
+		// A shortcut takes its key away from the game. The TAS Editor hotkeys
+		// only act while the editor is open, so leave their keys alone otherwise.
+		const bool tasEditorHotkey = (i >= HK_TAS_RESTORE_PLAYBACK) && (i <= HK_TAS_RELOAD_PROJECT);
+
 		if (shortcut)
 		{
-			shortcut->setEnabled(!fkbActv);
+			shortcut->setEnabled(!fkbActv && (!tasEditorHotkey || tasWindowIsOpen()));
 		}
 	}
 }

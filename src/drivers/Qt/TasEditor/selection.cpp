@@ -754,6 +754,17 @@ LowerMarkerNoteEdit::~LowerMarkerNoteEdit(void)
 {
 }
 // -------------------------------------------------------------------------
+// Escape reverts the note, keep it from the Cancel Seeking hotkey
+bool LowerMarkerNoteEdit::event(QEvent *event)
+{
+	if ( (event->type() == QEvent::ShortcutOverride) && (static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) )
+	{
+		event->accept();
+		return true;
+	}
+	return QLineEdit::event(event);
+}
+// -------------------------------------------------------------------------
 void LowerMarkerNoteEdit::focusInEvent(QFocusEvent *event)
 {
 	markersManager->markerNoteEditMode = MARKER_NOTE_EDIT_LOWER;

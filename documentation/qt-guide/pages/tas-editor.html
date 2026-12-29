@@ -527,10 +527,10 @@ hotkeys. They only act while the TAS Editor is open.</p>
 	</thead>
 	<tbody>
 		<tr><td>Frame Rewind</td><td><kbd>Backspace</kbd></td><td>Goes back one frame, and keeps going back while held</td></tr>
-		<tr><td>Restore Playback</td><td>None</td><td>Seeks to the last position of the Playback cursor, or pauses if emulation is running</td></tr>
-		<tr><td>Cancel Seeking</td><td>None</td><td>Stops the current seek</td></tr>
-		<tr><td>Toggle Auto-Restore Last Position</td><td>None</td><td>Switches that option on or off</td></tr>
-		<tr><td>Switch Multitracking Mode</td><td>None</td><td>Selects the next recording mode: All, 1P, 2P and so on, up to the number of players in the project</td></tr>
+		<tr><td>Restore Playback</td><td><kbd>Space</kbd></td><td>Seeks to the last position of the Playback cursor, or pauses if emulation is running</td></tr>
+		<tr><td>Cancel Seeking</td><td><kbd>Escape</kbd></td><td>Stops the current seek</td></tr>
+		<tr><td>Toggle Auto-Restore Last Position</td><td><kbd>Ctrl+Space</kbd></td><td>Switches that option on or off</td></tr>
+		<tr><td>Switch Multitracking Mode</td><td><kbd>W</kbd></td><td>Selects the next recording mode: All, 1P, 2P and so on, up to the number of players in the project</td></tr>
 		<tr><td>Run Manual Lua Function</td><td>None</td><td>Same as the menu item</td></tr>
 		<tr><td>Reload Project</td><td><kbd>Ctrl+F1</kbd></td><td>Asks to save changes, then loads the most recent project again</td></tr>
 	</tbody>
@@ -542,6 +542,10 @@ Rewind and Turbo are read from the key state directly.</p>
 <p>If a hotkey uses the same key as one of the editor's keyboard shortcuts, the shortcut takes priority while the
 TAS Editor window has focus. The hotkey still works in the main window. To use it in the editor as well, give it a
 different key.</p>
+<p>While the editor is open, the hotkeys in the table above, apart from Frame Rewind, keep their keys from the
+game. To use <kbd>Space</kbd> or <kbd>W</kbd> as a game button while using the editor, give the hotkey a different
+key. While a
+Marker Note is being edited, <kbd>Escape</kbd> reverts the note and does not cancel seeking.</p>
 <p>Avoid <kbd>Shift</kbd> and <kbd>Ctrl</kbd> as game buttons while using the editor. Together with the arrow keys
 they are editor shortcuts, so the game does not receive the arrow key.</p>
 

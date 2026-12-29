@@ -287,6 +287,8 @@ TasEditorWindow::~TasEditorWindow(void)
 		{
 			tasWin = NULL;
 		}
+		// the TAS Editor hotkeys give their keys back to the game
+		updateFamilyKeyboardShortcuts();
 
 		::project         = NULL;
 		::taseditorConfig = NULL;
@@ -1670,6 +1672,9 @@ void TasEditorWindow::connectHotKeys(void)
 		Hotkeys[i].getShortcut()->setAutoRepeat(false);
 		hotkeyShortcut[i]->setAutoRepeat(false);
 	}
+
+	// enables these hotkeys in the main window
+	updateFamilyKeyboardShortcuts();
 }
 //----------------------------------------------------------------------------
 void TasEditorWindow::activateHotkey( int hkIdx, QShortcut *shortcut )
