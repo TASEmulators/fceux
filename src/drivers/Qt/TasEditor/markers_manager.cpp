@@ -602,6 +602,9 @@ void MARKERS_MANAGER::updateEditedMarkerNote()
 	{
 		return;
 	}
+	// The Marker Note fields call this from their focus and key events.
+	// Registering the change copies the movie and the lag log, which the emulation thread writes.
+	FCEU_WRAPPER_SCOPED_LOCK();
 	char new_text[MAX_NOTE_LEN];
 	if (markerNoteEditMode == MARKER_NOTE_EDIT_UPPER)
 	{

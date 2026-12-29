@@ -24,6 +24,7 @@ Playback - Player of emulation states
 
 #include "fceu.h"
 #include "driver.h"
+#include "Qt/ConsoleWindow.h"
 #include "Qt/TasEditor/taseditor_project.h"
 #include "Qt/TasEditor/TasEditorWindow.h"
 
@@ -481,7 +482,12 @@ void PLAYBACK::ensurePlaybackIsInsideGreenzone(bool executeLua)
 		//Update_RAM_Search(); // Update_RAM_Watch() is also called.
 	}
 	// follow the Playback cursor, but in case of seeking don't follow it
-	tasWin->pianoRoll->followPlaybackCursorIfNeeded(false);
+	// Emulation thread cannot update graphics, it gets here when the Greenzone adjusts Input for lag.
+	// PLAYBACK::update() then follows the Playback cursor from the GUI thread.
+	if ( QThread::currentThread() != consoleWindow->emulatorThread )
+	{
+		tasWin->pianoRoll->followPlaybackCursorIfNeeded(false);
+	}
 }
 
 // an interface for sending Playback cursor to any frame

@@ -1874,7 +1874,7 @@ void TasEditorWindow::frameUpdate(void)
 	//printf("TAS Frame Update: %zi   %u\n", currMovieData.records.size(), tasEditorTimeStamp);
 
 	//taseditorWindow.update();
-	greenzone.update();
+	// greenzone.update() runs on the emulation thread, after every frame
 	recorder.update();
 	pianoRoll->periodicUpdate();
 	markersManager.update();
