@@ -718,6 +718,10 @@ void TestServer::handleRequest(QTcpSocket *socket, const QByteArray &line)
 			status.insert("paused", FCEUI_EmulationPaused() != 0);
 			status.insert("movieFrames", currMovieData.getNumRecords());
 			status.insert("greenzoneSize", greenzone->getSize());
+			// whether the Piano Roll is scrolled to the Playback cursor, and to the seek target
+			status.insert("cursorVisible", tasWin->pianoRoll->lineIsVisible(currFrameCounter));
+			status.insert("seekTargetVisible", (PLAYBACK::getPauseFrame() >= 0) &&
+				tasWin->pianoRoll->lineIsVisible(PLAYBACK::getPauseFrame()));
 			result = status;
 		}
 	}

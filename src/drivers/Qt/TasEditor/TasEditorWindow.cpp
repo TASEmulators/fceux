@@ -7007,7 +7007,11 @@ void QPianoRoll::paintEvent(QPaintEvent *event)
 			lineOffsetLowerLim = lineOffset;
 			lineOffsetUpperLim = lineOffset + nrow - 2;
 
-			if ( playbackCursorPos < lineOffsetLowerLim )
+			if ( playback->getPauseFrame() >= 0 )
+			{
+				// in case of seeking don't follow the Playback cursor
+			}
+			else if ( playbackCursorPos < lineOffsetLowerLim )
 			{
 				lineOffset = playbackCursorPos;
 				vbar->setValue( lineOffset );
