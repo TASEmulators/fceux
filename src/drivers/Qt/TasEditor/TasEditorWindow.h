@@ -466,6 +466,7 @@ class TasEditorWindow : public QDialog
 		QMenuBar  *buildMenuBar(void);
 		void buildPianoRollDisplay(void);
 		void buildSideControlPanel(void);
+		void keepKeyboardFocusOnPianoRoll(void);
 		void initPatterns(void);
 		bool loadPatternsFile(const QString &path);
 

@@ -205,6 +205,7 @@ TasEditorWindow::TasEditorWindow(QWidget *parent)
 	initPatterns();
 	buildPianoRollDisplay();
 	buildSideControlPanel();
+	keepKeyboardFocusOnPianoRoll();
 
 	mainHBox->addWidget( pianoRollContainerWidget );
 	mainHBox->addWidget( controlPanelContainerWidget );
@@ -1084,6 +1085,24 @@ QMenuBar *TasEditorWindow::buildMenuBar(void)
 	helpMenu->addAction(act);
 
 	return menuBar;
+}
+//----------------------------------------------------------------------------
+// Game input, Frame Advance, Turbo and Frame Rewind are read from the key events of the Piano Roll.
+// Clicking a control must not take the keyboard away from it, only the Marker Note fields are for typing.
+void TasEditorWindow::keepKeyboardFocusOnPianoRoll(void)
+{
+	for (QWidget *panel : { pianoRollContainerWidget, controlPanelContainerWidget })
+	{
+		const QList<QWidget*> widgets = panel->findChildren<QWidget*>();
+
+		for (QWidget *w : widgets)
+		{
+			if ( (w != pianoRoll) && (w != upperMarkerNote) && (w != lowerMarkerNote) )
+			{
+				w->setFocusProxy( pianoRoll );
+			}
+		}
+	}
 }
 //----------------------------------------------------------------------------
 void TasEditorWindow::buildPianoRollDisplay(void)
