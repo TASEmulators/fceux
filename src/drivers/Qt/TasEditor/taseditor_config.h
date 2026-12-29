@@ -26,6 +26,16 @@ enum GREENZONE_SAVING_MODES
 
 #define AUTHOR_NAME_MAX_LEN 100
 
+// Where the History list is displayed
+enum HISTORY_LAYOUTS
+{
+	HISTORY_LAYOUT_TAB = 0,		// tab next to Bookmarks and Branches
+	HISTORY_LAYOUT_BELOW,		// below the Bookmarks and Branches tabs
+	HISTORY_LAYOUT_RIGHT,		// to the right of the Bookmarks and Branches tabs
+
+	HISTORY_LAYOUTS_TOTAL
+};
+
 class TASEDITOR_CONFIG
 {
 public:
@@ -60,6 +70,7 @@ public:
 	bool displayBranchesTree;
 	bool displayBranchScreenshots;
 	bool displayBranchDescriptions;
+	int historyLayout;
 	bool enableHotChanges;
 	bool followUndoContext;
 	bool followMarkerNoteContext;

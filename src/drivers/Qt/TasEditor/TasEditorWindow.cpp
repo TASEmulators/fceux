@@ -240,6 +240,15 @@ TasEditorWindow::TasEditorWindow(QWidget *parent)
 
 	// Restore Horizontal Panel State
 	mainHBox->restoreState( settings.value("tasEditor/hPanelState").toByteArray() );
+
+	// Restore History Panel State
+	if ( historyTabs->count() > 0 )
+	{
+		const Qt::Orientation orientation = historySplitter->orientation();
+
+		historySplitter->restoreState( settings.value("tasEditor/historyPanelState").toByteArray() );
+		historySplitter->setOrientation( orientation );
+	}
 }
 //----------------------------------------------------------------------------
 TasEditorWindow::~TasEditorWindow(void)
@@ -297,6 +306,12 @@ TasEditorWindow::~TasEditorWindow(void)
 
 	// Save Horizontal Panel State
 	settings.setValue("tasEditor/hPanelState", mainHBox->saveState());
+
+	// Save History Panel State
+	if ( historyTabs->count() > 0 )
+	{
+		settings.setValue("tasEditor/historyPanelState", historySplitter->saveState());
+	}
 
 	// Save Window Geometry
 	settings.setValue("tasEditor/geometry", saveGeometry());
@@ -725,6 +740,29 @@ QMenuBar *TasEditorWindow::buildMenuBar(void)
 	connect(act, SIGNAL(triggered(bool)), this, SLOT(followMkrActChanged(bool)) );
 
 	viewMenu->addAction(act);
+
+	viewMenu->addSeparator();
+
+	// View -> History Panel
+	QMenu *historyMenu = viewMenu->addMenu( tr("History Panel") );
+	actGroup = new QActionGroup(this);
+	actGroup->setExclusive(true);
+
+	const QString historyLayoutNames[HISTORY_LAYOUTS_TOTAL] =
+	{
+		tr("In a Tab"), tr("Below Bookmarks and Branches"), tr("Right of Bookmarks and Branches")
+	};
+
+	for (int i=0; i<HISTORY_LAYOUTS_TOTAL; i++)
+	{
+		act = new QAction(historyLayoutNames[i], this);
+		act->setCheckable(true);
+		act->setChecked( taseditorConfig.historyLayout == i );
+		connect(act, &QAction::triggered, this, [this, i]{ changeHistoryLayout(i); } );
+
+		actGroup->addAction(act);
+		historyMenu->addAction(act);
+	}
 
 	viewMenu->addSeparator();
 
@@ -1205,7 +1243,11 @@ void TasEditorWindow::buildSideControlPanel(void)
 	QScrollArea *scrollArea1, *scrollArea2;
 	QTreeWidgetItem *item;
 
+	// Keep the controls compact, to leave the height for the Bookmarks, Branches and History
+	const int rowSpacing = 3;
+
 	ctlPanelMainVbox = new QVBoxLayout();
+	ctlPanelMainVbox->setSpacing( rowSpacing );
 
 	playbackGBox  = new QGroupBox( tr("Playback") );
 	recorderGBox  = new QGroupBox( tr("Recorder") );
@@ -1293,6 +1335,7 @@ void TasEditorWindow::buildSideControlPanel(void)
 
 	vbox->addWidget( autoRestoreCbox );
 
+	vbox->setSpacing( rowSpacing );
 	playbackGBox->setLayout( vbox );
 
 	grid = new QGridLayout();
@@ -1304,6 +1347,7 @@ void TasEditorWindow::buildSideControlPanel(void)
 	grid->addWidget( rec4PBtn        , 1, 3, 1, 1 );
 	grid->addWidget( recSuperImposeCbox, 2, 0, 1, 2 );
 	grid->addWidget( recUsePatternCbox , 2, 2, 1, 2 );
+	grid->setVerticalSpacing( rowSpacing );
 	recorderGBox->setLayout( grid );
 
 	grid = new QGridLayout();
@@ -1311,12 +1355,22 @@ void TasEditorWindow::buildSideControlPanel(void)
 	grid->addWidget( new QLabel( tr("Clipboard:") ), 1, 0, 1, 1 );
 	grid->addWidget( selectionLbl, 0, 1, 1, 3 );
 	grid->addWidget( clipboardLbl, 1, 1, 1, 3 );
+	grid->setVerticalSpacing( rowSpacing );
 	splicerGBox->setLayout( grid );
 
 	hbox = new QHBoxLayout();
 	hbox->addWidget( runLuaBtn, 1 );
 	hbox->addWidget( autoLuaCBox );
 	luaGBox->setLayout( hbox );
+
+	for (const QGroupBox *box : { playbackGBox, recorderGBox, splicerGBox, luaGBox })
+	{
+		QMargins margins = box->layout()->contentsMargins();
+
+		margins.setTop( rowSpacing );
+		margins.setBottom( rowSpacing );
+		box->layout()->setContentsMargins( margins );
+	}
 	
 	scrollArea1 = new QScrollArea();
 	scrollArea1->setWidgetResizable(false);
@@ -1339,10 +1393,23 @@ void TasEditorWindow::buildSideControlPanel(void)
 	bkmkBrnchStack->addTab( scrollArea2, tr("Branches")  );
 	bkmkBrnchStack->addTab( histTree   , tr("History")   );
 
+	// Holds the History list when it is displayed outside of the tabs above
+	historyTabs = new QTabWidget();
+
+	historySplitter = new QSplitter();
+	historySplitter->setChildrenCollapsible(false);
+	historySplitter->addWidget( bkmkBrnchStack );
+	historySplitter->addWidget( historyTabs    );
+	historySplitter->setStretchFactor( 0, 0 );
+	historySplitter->setStretchFactor( 1, 1 );
+
+	applyHistoryLayout();
+
 	taseditorConfig.displayBranchesTree = 0;
 
 	vbox = new QVBoxLayout();
-	vbox->addWidget( bkmkBrnchStack );
+	vbox->setContentsMargins( rowSpacing, rowSpacing, rowSpacing, rowSpacing );
+	vbox->addWidget( historySplitter );
 	bbFrame->setLayout( vbox );
 
 	//vbox = new QVBoxLayout();
@@ -1353,7 +1420,7 @@ void TasEditorWindow::buildSideControlPanel(void)
 	ctlPanelMainVbox->addWidget( recorderGBox  );
 	ctlPanelMainVbox->addWidget( splicerGBox   );
 	ctlPanelMainVbox->addWidget( luaGBox       );
-	ctlPanelMainVbox->addWidget( bbFrame       );
+	ctlPanelMainVbox->addWidget( bbFrame    , 1 );
 	//ctlPanelMainVbox->addWidget( historyGBox   );
 
 	hbox = new QHBoxLayout();
@@ -3732,6 +3799,69 @@ void TasEditorWindow::tabViewChanged(int idx)
 	FCEU_WRAPPER_SCOPED_LOCK();
 	taseditorConfig.displayBranchesTree = (idx == 1);
 	bookmarks.redrawBookmarksSectionCaption();
+}
+// ----------------------------------------------------------------------------------------------
+void TasEditorWindow::applyHistoryLayout(void)
+{
+	const int  layout  = taseditorConfig.historyLayout;
+	const bool below   = (layout == HISTORY_LAYOUT_BELOW);
+	const bool inTab   = !below && (layout != HISTORY_LAYOUT_RIGHT);
+	QTabWidget *target = inTab ? bkmkBrnchStack : historyTabs;
+
+	if ( target->indexOf( histTree ) < 0 )
+	{
+		QTabWidget *source = inTab ? historyTabs : bkmkBrnchStack;
+
+		source->removeTab( source->indexOf( histTree ) );
+		target->addTab( histTree, tr("History") );
+	}
+	historySplitter->setOrientation( below ? Qt::Vertical : Qt::Horizontal );
+	historyTabs->setVisible( !inTab );
+}
+// ----------------------------------------------------------------------------------------------
+void TasEditorWindow::changeHistoryLayout(int layout)
+{
+	if ( layout == taseditorConfig.historyLayout )
+	{
+		return;
+	}
+	// The side panel only needs the width of the History list while it is on the right
+	const int bookmarksWidth = bkmkBrnchStack->width();
+	QList<int> panelWidth    = mainHBox->sizes();
+
+	if ( taseditorConfig.historyLayout == HISTORY_LAYOUT_RIGHT )
+	{
+		panelWidth[1] -= historyTabs->width() + historySplitter->handleWidth();
+	}
+	taseditorConfig.historyLayout = layout;
+	applyHistoryLayout();
+
+	const int historyWidth = historyTabs->sizeHint().width();
+
+	if ( layout == HISTORY_LAYOUT_RIGHT )
+	{
+		panelWidth[1] += historyWidth + historySplitter->handleWidth();
+	}
+	panelWidth[0] = mainHBox->width() - mainHBox->handleWidth() - panelWidth[1];
+
+	// Update the minimum size of the side panel before it is resized
+	historySplitter->refresh();
+	bbFrame->layout()->activate();
+	ctlPanelMainVbox->activate();
+
+	mainHBox->setSizes( panelWidth );
+
+	if ( layout == HISTORY_LAYOUT_RIGHT )
+	{
+		historySplitter->setSizes( { bookmarksWidth, historyWidth } );
+	}
+	else if ( layout == HISTORY_LAYOUT_BELOW )
+	{
+		// The Bookmarks and Branches have a fixed size, History gets the rest
+		const int bookmarksHeight = bkmkBrnchStack->sizeHint().height();
+
+		historySplitter->setSizes( { bookmarksHeight, qMax( 1, historySplitter->height() - bookmarksHeight ) } );
+	}
 }
 // ----------------------------------------------------------------------------------------------
 void TasEditorWindow::openProjectSaveOptions(void)

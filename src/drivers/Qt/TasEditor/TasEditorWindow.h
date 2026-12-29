@@ -435,6 +435,8 @@ class TasEditorWindow : public QDialog
 
 		void initHotKeys(void);
 		void findEditorKeys(void);
+		void applyHistoryLayout(void);
+		void changeHistoryLayout(int layout);
 		void connectHotKeys(void);
 		void updateCaption(void);
 		bool loadProject(const char* fullname);
@@ -499,6 +501,8 @@ class TasEditorWindow : public QDialog
 		UpperMarkerNoteEdit  *upperMarkerNote;
 		LowerMarkerNoteEdit  *lowerMarkerNote;
 		QTabWidget *bkmkBrnchStack;
+		QTabWidget *historyTabs;
+		QSplitter  *historySplitter;
 
 		QVBoxLayout *ctlPanelMainVbox;
 		QGroupBox  *playbackGBox;

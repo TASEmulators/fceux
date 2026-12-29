@@ -1056,6 +1056,7 @@ InitConfig()
 	config->addOption("SDL.TasDisplayBranchesTree"                     , tasCfg.displayBranchesTree  );
 	config->addOption("SDL.TasDisplayBranchScreenshots"                , tasCfg.displayBranchScreenshots  );
 	config->addOption("SDL.TasDisplayBranchDescriptions"               , tasCfg.displayBranchDescriptions  );
+	config->addOption("SDL.TasHistoryLayout"                           , tasCfg.historyLayout  );
 	config->addOption("SDL.TasEnableHotChanges"                        , tasCfg.enableHotChanges  );
 	config->addOption("SDL.TasFollowUndoContext"                       , tasCfg.followUndoContext  );
 	config->addOption("SDL.TasFollowMarkerNoteContext"                 , tasCfg.followMarkerNoteContext  );

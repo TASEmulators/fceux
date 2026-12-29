@@ -49,6 +49,7 @@ TASEDITOR_CONFIG::TASEDITOR_CONFIG(void)
 	displayBranchesTree = false;
 	displayBranchScreenshots = true;
 	displayBranchDescriptions = true;
+	historyLayout = HISTORY_LAYOUT_TAB;
 	enableHotChanges = true;
 	followUndoContext = true;
 	followMarkerNoteContext = true;
@@ -116,6 +117,7 @@ void TASEDITOR_CONFIG::load(void)
 	g_config->getOption("SDL.TasDisplayBranchesTree"                     , &displayBranchesTree  );
 	g_config->getOption("SDL.TasDisplayBranchScreenshots"                , &displayBranchScreenshots  );
 	g_config->getOption("SDL.TasDisplayBranchDescriptions"               , &displayBranchDescriptions  );
+	g_config->getOption("SDL.TasHistoryLayout"                           , &historyLayout  );
 	g_config->getOption("SDL.TasEnableHotChanges"                        , &enableHotChanges  );
 	g_config->getOption("SDL.TasFollowUndoContext"                       , &followUndoContext  );
 	g_config->getOption("SDL.TasFollowMarkerNoteContext"                 , &followMarkerNoteContext  );
@@ -172,6 +174,7 @@ void TASEDITOR_CONFIG::save(void)
 	g_config->setOption("SDL.TasDisplayBranchesTree"                     , displayBranchesTree  );
 	g_config->setOption("SDL.TasDisplayBranchScreenshots"                , displayBranchScreenshots  );
 	g_config->setOption("SDL.TasDisplayBranchDescriptions"               , displayBranchDescriptions  );
+	g_config->setOption("SDL.TasHistoryLayout"                           , historyLayout  );
 	g_config->setOption("SDL.TasEnableHotChanges"                        , enableHotChanges  );
 	g_config->setOption("SDL.TasFollowUndoContext"                       , followUndoContext  );
 	g_config->setOption("SDL.TasFollowMarkerNoteContext"                 , followMarkerNoteContext  );
