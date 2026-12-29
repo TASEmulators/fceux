@@ -2074,6 +2074,7 @@ bool TasEditorWindow::saveProjectAs(bool save_compact)
 	//qDebug() << "selected file path : " << filename.toLocal8Bit();
 
 	bool saved;
+	FCEU_WRAPPER_SCOPED_LOCK();
 
 	if (save_compact)
 	{
@@ -2377,6 +2378,7 @@ void TasEditorWindow::createNewProject(void)
 //----------------------------------------------------------------------------
 void TasEditorWindow::importMovieFile( const char *path )
 {
+	FCEU_WRAPPER_SCOPED_LOCK();
 	EMUFILE_FILE ifs( path, "rb");
 
 	// Load Input to temporary moviedata
@@ -2716,6 +2718,7 @@ void TasEditorWindow::exportMovieFile(void)
 		QMessageBox::critical( this, tr("Export to FM2"), tr("Could not write to file:\n\n%1").arg( filename ) );
 		return;
 	}
+	FCEU_WRAPPER_SCOPED_LOCK();
 	// create copy of current movie data
 	MovieData temp_md = currMovieData;
 	// modify the copy according to selected type of export

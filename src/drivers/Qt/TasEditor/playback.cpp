@@ -611,6 +611,7 @@ UpperMarkerNoteEdit::UpperMarkerNoteEdit( QWidget *parent )
 	: QLineEdit(parent)
 {
 	setEchoMode( QLineEdit::Normal );
+	setMaxLength( MAX_NOTE_LEN-1 );
 }
 // -------------------------------------------------------------------------
 UpperMarkerNoteEdit::~UpperMarkerNoteEdit(void)

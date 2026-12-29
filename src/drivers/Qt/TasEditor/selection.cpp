@@ -748,6 +748,7 @@ LowerMarkerNoteEdit::LowerMarkerNoteEdit( QWidget *parent )
 	: QLineEdit(parent)
 {
 	setEchoMode( QLineEdit::Normal );
+	setMaxLength( MAX_NOTE_LEN-1 );
 }
 // -------------------------------------------------------------------------
 LowerMarkerNoteEdit::~LowerMarkerNoteEdit(void)

@@ -576,23 +576,36 @@ QString MARKERS_MANAGER::selectNextSimilarNote()
 	return QObject::tr("Could not find anything similar to Marker Note under Playback cursor!");
 }
 // ------------------------------------------------------------------------------------
+// The text of a Marker Note field as it is stored in a note, at most MAX_NOTE_LEN-1 bytes.
+// A character can take several bytes, so drop whole characters from the end until it fits.
+static QByteArray getNoteBytes(const QLineEdit *edit)
+{
+	QString text = edit->text();
+	QByteArray bytes = text.toLocal8Bit();
+
+	while (bytes.size() >= MAX_NOTE_LEN)
+	{
+		text.chop(1);
+		if (!text.isEmpty() && text.back().isHighSurrogate())
+		{
+			// the other half of the character that was just cut
+			text.chop(1);
+		}
+		bytes = text.toLocal8Bit();
+	}
+	return bytes;
+}
+// ------------------------------------------------------------------------------------
 void MARKERS_MANAGER::updateEditedMarkerNote()
 {
 	if (!markerNoteEditMode)
 	{
 		return;
 	}
-	int len=0;
 	char new_text[MAX_NOTE_LEN];
 	if (markerNoteEditMode == MARKER_NOTE_EDIT_UPPER)
 	{
-		len = tasWin->upperMarkerNote->text().size();
-		if ( len >= MAX_NOTE_LEN )
-		{
-			len = MAX_NOTE_LEN-1;
-		}
-		strncpy( new_text, tasWin->upperMarkerNote->text().toLocal8Bit().constData(), MAX_NOTE_LEN-1 );
-		new_text[len] = 0;
+		strcpy( new_text, getNoteBytes( tasWin->upperMarkerNote ).constData() );
 		// check changes
 		if (strcmp(getNoteCopy(playback->displayedMarkerNumber).c_str(), new_text))
 		{
@@ -612,13 +625,7 @@ void MARKERS_MANAGER::updateEditedMarkerNote()
 	}
 	else if (markerNoteEditMode == MARKER_NOTE_EDIT_LOWER)
 	{
-		len = tasWin->lowerMarkerNote->text().size();
-		if ( len >= MAX_NOTE_LEN )
-		{
-			len = MAX_NOTE_LEN-1;
-		}
-		strncpy( new_text, tasWin->lowerMarkerNote->text().toLocal8Bit().constData(), MAX_NOTE_LEN-1 );
-		new_text[len] = 0;
+		strcpy( new_text, getNoteBytes( tasWin->lowerMarkerNote ).constData() );
 
 		// check changes
 		if (strcmp(getNoteCopy(selection->displayedMarkerNumber).c_str(), new_text))

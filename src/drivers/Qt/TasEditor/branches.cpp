@@ -551,6 +551,7 @@ void BRANCHES::redrawBranchesBitmap()
 
 void BRANCHES::mouseDoubleClickEvent(QMouseEvent * event)
 {
+	FCEU_WRAPPER_SCOPED_LOCK();
 	int item = findItemUnderMouse( event->pos().x(), event->pos().y() );
 
 	bookmarks->itemUnderMouse = item;
