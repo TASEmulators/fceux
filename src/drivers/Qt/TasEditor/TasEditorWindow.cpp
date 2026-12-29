@@ -5707,6 +5707,20 @@ void QPianoRoll::wheelEvent(QWheelEvent *event)
 
 	ofs = vbar->value();
 
+	if (kbModifiers & Qt::AltModifier)
+	{
+		// On most platforms Qt swaps the wheel axes while Alt is held,
+		// so a vertical wheel turn arrives as a horizontal one. Swap it back.
+		if (abs(numPixels.x()) > abs(numPixels.y()))
+		{
+			numPixels = numPixels.transposed();
+		}
+		if (abs(numDegrees.x()) > abs(numDegrees.y()))
+		{
+			numDegrees = numDegrees.transposed();
+		}
+	}
+
 	if (!numPixels.isNull())
 	{
 		wheelPixelCounter += numPixels.y();
@@ -5937,10 +5951,12 @@ bool QPianoRoll::checkIfTheresAnIconAtFrame(int frame)
 //----------------------------------------------------------------------------
 void QPianoRoll::crossGaps(int zDelta)
 {
-	int row_index = rowUnderMouse;
+	// The list may have scrolled since the last mouse move, so find the row again
+	int row_index = lineOffset + std::max( convPixToCursor( QPoint(mouse_x, mouse_y) ).y(), 0 );
 	int column_index = columnUnderMouse;
 
-	if (row_index >= 0 && column_index >= COLUMN_ICONS && column_index <= COLUMN_FRAMENUM2)
+	// ignore the empty space below the last frame
+	if (row_index < currMovieData.getNumRecords() && column_index >= COLUMN_ICONS && column_index <= COLUMN_FRAMENUM2)
 	{
 		if (column_index == COLUMN_ICONS)
 		{
@@ -5958,8 +5974,8 @@ void QPianoRoll::crossGaps(int zDelta)
 						if (checkIfTheresAnIconAtFrame(frame) != result_of_closest_frame)
 						{
 							// found different result, so we crossed the gap
-							//ListView_Scroll(hwndList, 0, listRowHeight * (frame - row_index));
-							centerListAroundLine(frame);
+							// bring it under the mouse, so that the next wheel step continues from it
+							vbar->setValue(lineOffset + frame - row_index);
 							break;
 						}
 					}
@@ -5978,8 +5994,8 @@ void QPianoRoll::crossGaps(int zDelta)
 						if (checkIfTheresAnIconAtFrame(frame) != result_of_closest_frame)
 						{
 							// found different result, so we crossed the gap
-							//ListView_Scroll(hwndList, 0, listRowHeight * (frame - row_index));
-							centerListAroundLine(frame);
+							// bring it under the mouse, so that the next wheel step continues from it
+							vbar->setValue(lineOffset + frame - row_index);
 							break;
 						}
 					}
@@ -6002,8 +6018,8 @@ void QPianoRoll::crossGaps(int zDelta)
 						if ((markersManager->getMarkerAtFrame(frame) != 0) != result_of_closest_frame)
 						{
 							// found different result, so we crossed the gap
-							//ListView_Scroll(hwndList, 0, listRowHeight * (frame - row_index));
-							centerListAroundLine(frame);
+							// bring it under the mouse, so that the next wheel step continues from it
+							vbar->setValue(lineOffset + frame - row_index);
 							break;
 						}
 					}
@@ -6022,8 +6038,8 @@ void QPianoRoll::crossGaps(int zDelta)
 						if ((markersManager->getMarkerAtFrame(frame) != 0) != result_of_closest_frame)
 						{
 							// found different result, so we crossed the gap
-							//ListView_Scroll(hwndList, 0, listRowHeight * (frame - row_index));
-							centerListAroundLine(frame);
+							// bring it under the mouse, so that the next wheel step continues from it
+							vbar->setValue(lineOffset + frame - row_index);
 							break;
 						}
 					}
@@ -6048,8 +6064,8 @@ void QPianoRoll::crossGaps(int zDelta)
 						if (currMovieData.records[frame].checkBit(joy, button) != result_of_closest_frame)
 						{
 							// found different result, so we crossed the gap
-							//ListView_Scroll(hwndList, 0, listRowHeight * (frame - row_index));
-							centerListAroundLine(frame);
+							// bring it under the mouse, so that the next wheel step continues from it
+							vbar->setValue(lineOffset + frame - row_index);
 							break;
 						}
 					}
@@ -6068,8 +6084,8 @@ void QPianoRoll::crossGaps(int zDelta)
 						if (currMovieData.records[frame].checkBit(joy, button) != result_of_closest_frame)
 						{
 							// found different result, so we crossed the gap
-							//ListView_Scroll(hwndList, 0, listRowHeight * (frame - row_index));
-							centerListAroundLine(frame);
+							// bring it under the mouse, so that the next wheel step continues from it
+							vbar->setValue(lineOffset + frame - row_index);
 							break;
 						}
 					}
