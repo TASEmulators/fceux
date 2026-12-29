@@ -26,6 +26,7 @@
 #include "Qt/throttle.h"
 #include "Qt/ConsoleViewerInterface.h"
 #include "Qt/ProfilerCapture.h"
+#include "Qt/TasEditor/TasEditorWindow.h"
 #include "../../profiler.h"
 #include "../../utils/timeStamp.h"
 #ifdef FCEUX_HAS_RETRO_ACHIEVEMENTS
@@ -635,6 +636,135 @@ void TestServer::handleRequest(QTcpSocket *socket, const QByteArray &line)
 		}
 	}
 #endif
+	else if (method == QStringLiteral("tas.open"))
+	{
+		int frames = 0;
+		if (params.contains(QStringLiteral("frames")) &&
+			!getInteger(params, QStringLiteral("frames"), 1, 10000000, frames))
+		{
+			errorMessage = QStringLiteral("frames must be 1..10000000");
+		}
+		else if (!fceuWrapperGameLoaded())
+		{
+			errorCode = -32011;
+			errorMessage = QStringLiteral("No ROM is loaded");
+		}
+		else if (consoleWindow == nullptr)
+		{
+			errorCode = -32016;
+			errorMessage = QStringLiteral("Main window is not available");
+		}
+		else
+		{
+			if (!tasWindowIsOpen())
+			{
+				QMetaObject::invokeMethod(consoleWindow, "openTasEditor", Qt::DirectConnection);
+			}
+			if (!tasWindowIsOpen())
+			{
+				errorCode = -32016;
+				errorMessage = QStringLiteral("TAS Editor could not be opened");
+			}
+			else
+			{
+				FCEU_WRAPPER_SCOPED_LOCK();
+				// A seek stops at the end of the movie, so give the movie the requested length.
+				// Blank frames are appended the way the emulator does when it runs past the end.
+				if (frames > currMovieData.getNumRecords())
+				{
+					currMovieData.insertEmpty(-1, frames - currMovieData.getNumRecords());
+				}
+				result = QJsonObject{{"open", true}, {"movieFrames", currMovieData.getNumRecords()}};
+			}
+		}
+	}
+	else if (method == QStringLiteral("tas.seek"))
+	{
+		int frame = 0;
+		if (!getInteger(params, QStringLiteral("frame"), 0, 10000000, frame) ||
+			!params.value(QStringLiteral("turbo")).isBool())
+		{
+			errorMessage = QStringLiteral("frame must be 0..10000000 and turbo must be boolean");
+		}
+		else if (!tasWindowIsOpen())
+		{
+			errorCode = -32017;
+			errorMessage = QStringLiteral("TAS Editor is not open");
+		}
+		else
+		{
+			// Sends the Playback cursor to the frame, as a click in the Piano Roll does.
+			// A frame past the Greenzone is reached by seeking, with or without turbo.
+			FCEU_WRAPPER_SCOPED_LOCK();
+			taseditorConfig->turboSeek = params.value(QStringLiteral("turbo")).toBool();
+			playback->jump(frame);
+			result = QJsonObject{{"target", frame}, {"frame", currFrameCounter}};
+		}
+	}
+	else if (method == QStringLiteral("tas.status"))
+	{
+		if (!tasWindowIsOpen())
+		{
+			errorCode = -32017;
+			errorMessage = QStringLiteral("TAS Editor is not open");
+		}
+		else
+		{
+			FCEU_WRAPPER_SCOPED_LOCK();
+			QJsonObject status;
+			status.insert("frame", currFrameCounter);
+			// -1 while no seek is in progress
+			status.insert("seekTarget", PLAYBACK::getPauseFrame());
+			status.insert("paused", FCEUI_EmulationPaused() != 0);
+			status.insert("movieFrames", currMovieData.getNumRecords());
+			status.insert("greenzoneSize", greenzone->getSize());
+			result = status;
+		}
+	}
+	else if (method == QStringLiteral("tas.greenzone"))
+	{
+		int first = 0;
+		int last = 0;
+		if (!getInteger(params, QStringLiteral("first"), 0, 10000000, first) ||
+			!getInteger(params, QStringLiteral("last"), first, 10000000, last))
+		{
+			errorMessage = QStringLiteral("first and last must be frame numbers with first <= last");
+		}
+		else if (!tasWindowIsOpen())
+		{
+			errorCode = -32017;
+			errorMessage = QStringLiteral("TAS Editor is not open");
+		}
+		else
+		{
+			// What the Greenzone holds for the frames first..last. The lag of a frame is logged by
+			// the editor update of the next frame, so "lagUnknown" counts the updates that did not run.
+			// Savestates are thinned out by the Greenzone cleaning, lag info is not.
+			FCEU_WRAPPER_SCOPED_LOCK();
+			int lagUnknown = 0, lagYes = 0, lagNo = 0, savestates = 0;
+			for (int frame = first; frame <= last; frame++)
+			{
+				switch (greenzone->lagLog.getLagInfoAtFrame(frame))
+				{
+					case LAGGED_YES: lagYes++; break;
+					case LAGGED_NO:  lagNo++;  break;
+					default:    lagUnknown++;  break;
+				}
+				if (!greenzone->isSavestateEmpty(frame))
+				{
+					savestates++;
+				}
+			}
+			QJsonObject counts;
+			counts.insert("first", first);
+			counts.insert("last", last);
+			counts.insert("lagUnknown", lagUnknown);
+			counts.insert("lagYes", lagYes);
+			counts.insert("lagNo", lagNo);
+			counts.insert("savestates", savestates);
+			result = counts;
+		}
+	}
 	else if (method == QStringLiteral("mem.read"))
 	{
 		int address = 0;
