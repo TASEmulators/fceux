@@ -457,6 +457,8 @@ class TasEditorWindow : public QDialog
 
 	protected:
 		bool event(QEvent *event) override;
+		bool eventFilter(QObject *obj, QEvent *event) override;
+		void mousePressEvent(QMouseEvent *event) override;
 		void closeEvent(QCloseEvent *event) override;
 		// QDialog calls this when Escape is pressed, which must not close the editor
 		void reject(void) override {}

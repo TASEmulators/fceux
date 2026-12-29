@@ -333,6 +333,37 @@ void TasEditorWindow::closeEvent(QCloseEvent *event)
 	event->accept();
 }
 //----------------------------------------------------------------------------
+// Middle click pauses or resumes emulation anywhere in the window.
+// Clicks that a child widget has no use for end up here.
+void TasEditorWindow::mousePressEvent(QMouseEvent *event)
+{
+	if ( event->button() == Qt::MiddleButton )
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+		playback.handleMiddleButtonClick();
+	}
+	else
+	{
+		QDialog::mousePressEvent(event);
+	}
+}
+//----------------------------------------------------------------------------
+// The History list would keep the middle click for itself and move its highlight
+bool TasEditorWindow::eventFilter(QObject *obj, QEvent *event)
+{
+	if ( (event->type() == QEvent::MouseButtonPress) || (event->type() == QEvent::MouseButtonDblClick) )
+	{
+		QMouseEvent *mouseEvent = static_cast<QMouseEvent*>(event);
+
+		if ( mouseEvent->button() == Qt::MiddleButton )
+		{
+			mousePressEvent(mouseEvent);
+			return true;
+		}
+	}
+	return QDialog::eventFilter(obj, event);
+}
+//----------------------------------------------------------------------------
 // Double tap of Shift scrolls to the Playback cursor, double tap of Ctrl scrolls to the Selection.
 // ShortcutOverride is used because the Piano Roll consumes the key press events.
 // Text fields are skipped, since typing capital letters there would look like a double tap.
@@ -1309,6 +1340,10 @@ void TasEditorWindow::buildSideControlPanel(void)
 	item->setText(0, QString::fromStdString("Time / Description"));
 
 	histTree->setHeaderItem(item);
+
+	// the list consumes all clicks, see eventFilter()
+	histTree->viewport()->installEventFilter(this);
+	histTree->header()->viewport()->installEventFilter(this);
 
 	prevMkrBtn = new QPushButton();
 	nextMkrBtn = new QPushButton();
