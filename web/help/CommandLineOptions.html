@@ -192,13 +192,23 @@
 <p class="rvps2"><span class="rvts6">All commands are case sensitive.</span></p>
 <p class="rvps2"><span class="rvts6"><br/></span></p>
 <p class="rvps2"><span class="rvts21">ROM name</span></p>
-<p class="rvps2"><span class="rvts6">Plays specified ROM (ROM name must always be put last in command line arguments)</span></p>
+<p class="rvps2"><span class="rvts6">Plays specified ROM. The ROM can be given as the last positional argument, or via the </span><span class="rvts44">-rom</span><span class="rvts6"> option (which may appear anywhere on the command line).</span></p>
 <p class="rvps2"><span class="rvts6"><br/></span></p>
-<p class="rvps2"><span class="rvts49">fceux path\rom.nes</span><span class="rvts6"> (or </span><span class="rvts49">rom.zip</span><span class="rvts6">)</span></p>
+<p class="rvps2"><span class="rvts45">fceux path\rom.nes</span><span class="rvts6"> (or </span><span class="rvts45">rom.zip</span><span class="rvts6">)</span></p>
+<p class="rvps2"><span class="rvts45">fceux -rom path\rom.nes</span></p>
 <p class="rvps2"><span class="rvts6"><br/></span></p>
-<p class="rvps2"><span class="rvts6"> &nbsp; &nbsp; &nbsp; &nbsp;</span><span class="rvts48">fceux smb.nes</span></p>
-<p class="rvps2"><span class="rvts48"> &nbsp; &nbsp; &nbsp; &nbsp;</span><span class="rvts48">fceux c:\fceux\roms\smb.zip</span></p>
+<p class="rvps2"><span class="rvts6"> &nbsp; &nbsp; &nbsp; &nbsp;</span><span class="rvts44">fceux smb.nes</span></p>
+<p class="rvps2"><span class="rvts44"> &nbsp; &nbsp; &nbsp; &nbsp;</span><span class="rvts44">fceux c:\fceux\roms\smb.zip</span></p>
+<p class="rvps2"><span class="rvts44"> &nbsp; &nbsp; &nbsp; &nbsp;</span><span class="rvts44">fceux -rom smb.nes</span></p>
+<p class="rvps2"><span class="rvts44"> &nbsp; &nbsp; &nbsp; &nbsp;</span><span class="rvts44">fceux -rom c:\fceux\roms\smb.zip</span></p>
 <p class="rvps2"><span class="rvts6"><br/></span></p>
+<p class="rvps2"><span class="rvts21">Fullscreen Mode</span></p>
+<p class="rvps2"><span class="rvts6">Starts FCEUX in fullscreen mode. 1 enables fullscreen, 0 disables it. Requires a ROM to be specified; without a ROM the option is ignored. When specified, overrides the fullscreen setting from the default fceux.cfg file. If a custom configuration file is loaded with -cfg, the fullscreen setting in that file takes precedence over this option.</span></p>
+<p class="rvps2"><span class="rvts6"><br/></span></p>
+<p class="rvps2"><span class="rvts45">fceux -fullscreen flag</span></p>
+<p class="rvps2"><span class="rvts6"><br/></span></p>
+<p class="rvps2"><span class="rvts6"> &nbsp; &nbsp; &nbsp; &nbsp;</span><span class="rvts44">fceux -fullscreen 1 smb.nes</span></p>
+<p class="rvps2"><span class="rvts44"> &nbsp; &nbsp; &nbsp; &nbsp;</span><span class="rvts44">fceux -fullscreen 0 smb.nes</span></p>
 <p class="rvps2"><span class="rvts6"><br/></span></p>
 <p class="rvps2"><span class="rvts21">Play Movie File</span></p>
 <p class="rvps2"><span class="rvts6">Plays a specified movie (.fm2) file. &nbsp;A valid ROM must be specified or movie will not be played.</span></p>
