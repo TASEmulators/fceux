@@ -25,6 +25,7 @@ class LowerMarkerNoteEdit : public QLineEdit
 		void focusOutEvent(QFocusEvent *event) override;
 		void keyPressEvent(QKeyEvent *event) override;
 		void mousePressEvent(QMouseEvent * event) override;
+		bool focusNextPrevChild(bool next) override;
 };
 
 class SELECTION

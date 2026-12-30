@@ -789,6 +789,7 @@ void LowerMarkerNoteEdit::keyPressEvent(QKeyEvent *event)
 	if ( event->key() == Qt::Key_Escape)
 	{
 		setText( QString::fromStdString(markersManager->getNoteCopy(selection->displayedMarkerNumber)) );
+		tasWin->pianoRoll->setFocus();
 		event->accept();
 	}
 	else if ( (event->key() == Qt::Key_Enter) || (event->key() == Qt::Key_Return) )
@@ -821,6 +822,20 @@ void LowerMarkerNoteEdit::mousePressEvent(QMouseEvent * event)
 		{
 			tasWin->pianoRoll->followMarker(selection->displayedMarkerNumber);
 		}
+		// let the text field place its cursor
+		QLineEdit::mousePressEvent(event);
 	}
+}
+// -------------------------------------------------------------------------
+bool LowerMarkerNoteEdit::focusNextPrevChild(bool next)
+{
+	// Tab switches to the upper Marker Note (leaving this one saves its text)
+	tasWin->upperMarkerNote->setFocus();
+	// scroll to the Marker
+	if (taseditorConfig->followMarkerNoteContext)
+	{
+		tasWin->pianoRoll->followMarker(playback->displayedMarkerNumber);
+	}
+	return true;
 }
 // -------------------------------------------------------------------------

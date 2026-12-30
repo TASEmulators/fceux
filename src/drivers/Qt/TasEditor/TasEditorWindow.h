@@ -683,6 +683,8 @@ class TasEditorWindow : public QDialog
 	friend class MARKERS_MANAGER;
 	friend class TASEDITOR_PROJECT;
 	friend class QPianoRoll;
+	friend class UpperMarkerNoteEdit;
+	friend class LowerMarkerNoteEdit;
 };
 
 extern TASEDITOR_PROJECT *project;
