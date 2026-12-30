@@ -586,7 +586,7 @@ static QByteArray getNoteBytes(const QLineEdit *edit)
 	while (bytes.size() >= MAX_NOTE_LEN)
 	{
 		text.chop(1);
-		if (!text.isEmpty() && text.back().isHighSurrogate())
+		if (!text.isEmpty() && text.at(text.size() - 1).isHighSurrogate())
 		{
 			// the other half of the character that was just cut
 			text.chop(1);
