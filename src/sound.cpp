@@ -72,6 +72,10 @@ static uint8 SweepReload[2];
 static uint16 nreg=0;
 
 static uint8 fcnt=0;
+static uint8 frameIRQClearPending=0;
+static uint8 dmcLoadDelay=0;
+static uint8 dmcStopDelay=0;
+static uint8 dmcReloadHaltPending=0, dmcReloadHalt=0;
 static int32 fhcnt=0;
 static int32 fhinc=0;
 
@@ -313,8 +317,12 @@ static DECLFW(Write_DMCRegs)
 	switch(A)
 	{
 	case 0x00:
+	{
 		DoPCM();
-	    LoadDMCPeriod(V&0xF);
+	    // A rate write coincident with the timer reload supplies the new period.
+    const bool reloadedThisCycle = newppu && DMCacc == DMCPeriod;
+    LoadDMCPeriod(V&0xF);
+    if(reloadedThisCycle) DMCacc=DMCPeriod;
 	
 	    if(SIRQStat&0x80)
 	    {
@@ -327,6 +335,7 @@ static DECLFW(Write_DMCRegs)
 	    }
 		DMCFormat=V;
 		break;
+	}
 	case 0x01:
 		DoPCM();
 		InitialRawDALatch=V&0x7F;
@@ -360,6 +369,7 @@ static DECLFW(StatusWrite)
     for(x=0;x<4;x++)
 		if(!(V&(1<<x))) lengthcount[x]=0;   /* Force length counters to 0. */
 
+    if(!newppu) {
     if(V&0x10)
     {
 		if(!DMCSize)
@@ -369,6 +379,37 @@ static DECLFW(StatusWrite)
 	{
 		DMCSize=0;
 	}
+    } else {
+    if(V&0x10)
+    {
+		if(!DMCSize || dmcStopDelay)
+		{
+			PrepDPCM();
+			// Enable takes effect after the phase-dependent load delay, even
+			// if the existing sample buffer is about to empty.
+			dmcLoadDelay=((timestampbase + timestamp)&1) ? 3 : 2;
+			// A load DMA ending just ahead of the output unit's byte reload
+			// may leave a one-cycle RDY request even though the reader has
+			// already exhausted the sample. Account for the load alignment.
+			if(DMCBitCount==7 && DMCacc==dmcLoadDelay+5)
+			 dmcReloadHaltPending=1;
+		}
+		dmcStopDelay=0;
+    }
+	else
+	{
+		// The reader stops on a later APU phase. A reload already
+		// requesting the CPU bus may begin before the stop takes effect.
+		// RDY may already have been requested when the output clock
+		// emptied the sample buffer. Keep that request alive through
+		// the current APU phase before disabling the reader.
+		dmcReloadHaltPending=dmcReloadHalt=0;
+		dmcStopDelay=((timestampbase + timestamp)&1) ? 3 : 2;
+		if(DMCBitCount==0 && (DMCacc==DMCPeriod || DMCacc==DMCPeriod-1))
+		 dmcStopDelay+=2;
+		dmcLoadDelay=0;
+	}
+    }
 	SIRQStat&=~0x80;
 	X6502_IRQEnd(FCEU_IQDPCM);
 	EnabledChannels=V&0x1F;
@@ -379,17 +420,18 @@ static DECLFR(StatusRead)
    int x;
    uint8 ret;
 
-   ret=SIRQStat;
+   // Bit 5 is undriven by the APU status register.
+   ret=SIRQStat | (newppu ? (X.internalDB & 0x20) : 0);
 
    for(x=0;x<4;x++) ret|=lengthcount[x]?(1<<x):0;
-   if(DMCSize) ret|=0x10;
+   if(DMCSize && (!newppu || !dmcStopDelay)) ret|=0x10;
 
    #ifdef FCEUDEF_DEBUGGER
    if(!fceuindbg)
    #endif
    {
-    SIRQStat&=~0x40;
-    X6502_IRQEnd(FCEU_IQFCOUNT);
+    if(newppu) frameIRQClearPending=true;
+    else { SIRQStat&=~0x40; X6502_IRQEnd(FCEU_IQFCOUNT); }
    }
    return ret;
 }
@@ -483,6 +525,7 @@ static void FrameSoundStuff(int V)
 
 void FrameSoundUpdate(void)
 {
+ if (!newppu) {
  // Linear counter:  Bit 0-6 of $4008
  // Length counter:  Bit 4-7 of $4003, $4007, $400b, $400f
 
@@ -499,6 +542,61 @@ void FrameSoundUpdate(void)
  }
  FrameSoundStuff(fcnt);
  fcnt=(fcnt+1)&3;
+
+  return;
+ }
+
+ // fcnt 0-3 are the existing quarter/half-frame events. The two
+ // additional steps expose the IRQ flag on the cycles around step 0.
+ if(fcnt==4)
+ {
+  SIRQStat|=0x40;
+  fcnt=0;
+  fhcnt+=48;
+  return;
+ }
+ if(fcnt==5)
+ {
+  if(IRQFrameMode&1)
+   SIRQStat&=~0x40;
+  else
+   SIRQStat|=0x40;
+  fcnt=1;
+  fhcnt+=(PAL ? 8313 : 7457)*48;
+  return;
+ }
+ if(!fcnt && !(IRQFrameMode&2))
+ {
+  SIRQStat|=0x40;
+  if(!(IRQFrameMode&1))
+   X6502_IRQBegin(FCEU_IQFCOUNT);
+  FrameSoundStuff(0);
+  fcnt=5;
+  fhcnt+=48;
+  return;
+ }
+ // The sequencer intervals are not all equal. Odd steps clock
+ // envelopes/linear counter; even steps also clock length/sweep.
+ static const int ntscIntervals[4] = {7458, 7456, 7458, 7458};
+ static const int palIntervals[4] = {8314, 8314, 8312, 8314};
+ int interval = (PAL ? palIntervals : ntscIntervals)[fcnt&3];
+ FrameSoundStuff(fcnt);
+ if(fcnt==3)
+ {
+  if(IRQFrameMode&2)
+  {
+   interval = PAL ? 16626 : 14910;
+   fcnt=0;
+  }
+  else
+  {
+   --interval;
+   fcnt=4;
+  }
+ }
+ else
+  fcnt=(fcnt+1)&3;
+ fhcnt+=interval*48;
 }
 
 
@@ -506,6 +604,11 @@ static INLINE void tester(void)
 {
  if(DMCBitCount==0)
  {
+  if(newppu && dmcReloadHaltPending)
+  {
+   dmcReloadHaltPending=0;
+   if(!DMCSize && DMCHaveDMA) dmcReloadHalt=1;
+  }
   if(!DMCHaveDMA)
    DMCHaveSample=0;
   else
@@ -514,6 +617,45 @@ static INLINE void tester(void)
    DMCShift=DMCDMABuf;
    DMCHaveDMA=0;
   }
+ }
+}
+
+bool FCEU_DMCConsumeReloadHalt()
+{
+ const bool halt=dmcReloadHalt!=0;
+ dmcReloadHalt=0;
+ return halt;
+}
+
+bool FCEU_DMCReady()
+{
+ return DMCSize && !DMCHaveDMA && !dmcLoadDelay;
+}
+
+void FCEU_DMCFetch()
+{
+  if(DMCSize && !DMCHaveDMA)
+  {
+   DMCDMABuf = X6502_DMR(0x8000+DMCAddress);
+   DMCHaveDMA=1;
+   DMCAddress=(DMCAddress+1)&0x7fff;
+   // The disable may become effective during the fetch bus cycle.
+   // In that case the reader is already idle; do not underflow the count
+   // or restart a looping sample after its enable has been cleared.
+   if(!DMCSize) return;
+   DMCSize--;
+   if(!DMCSize)
+   {
+    if(DMCFormat&0x40)
+     PrepDPCM();
+    else
+    {
+     if(DMCFormat&0x80) {
+      SIRQStat|=0x80;
+      X6502_IRQBegin(FCEU_IQDPCM);
+     }
+    }
+   }
  }
 }
 
@@ -545,6 +687,7 @@ static INLINE void DMCDMA(void)
 
 void FCEU_SoundCPUHook(int cycles)
 {
+ if (!newppu) {
  fhcnt-=cycles*48;
  if(fhcnt<=0)
  {
@@ -553,6 +696,26 @@ void FCEU_SoundCPUHook(int cycles)
  }
 
  DMCDMA();
+ } else {
+ // A status read acknowledges the frame IRQ on the next get cycle.
+ if(frameIRQClearPending && ((timestampbase + timestamp)&1))
+ {
+  frameIRQClearPending=false;
+  SIRQStat&=~0x40;
+  X6502_IRQEnd(FCEU_IQFCOUNT);
+ }
+ if(dmcLoadDelay) dmcLoadDelay = cycles >= dmcLoadDelay ? 0 : dmcLoadDelay-cycles;
+ if(dmcStopDelay)
+ {
+  dmcStopDelay = cycles >= dmcStopDelay ? 0 : dmcStopDelay-cycles;
+  if(!dmcStopDelay) DMCSize=0;
+ }
+ fhcnt-=cycles*48;
+ while(fhcnt<=0)
+ {
+  FrameSoundUpdate();
+ }
+ }
  DMCacc-=cycles;
 
  while(DMCacc<=0)
@@ -1012,6 +1175,7 @@ static void RDoNoise(void)
 
 DECLFW(Write_IRQFM)
 {
+ if (!newppu) {
  V=(V&0xC0)>>6;
  fcnt=0;
  if(V&0x2)
@@ -1020,6 +1184,26 @@ DECLFW(Write_IRQFM)
  fhcnt=fhinc;
  X6502_IRQEnd(FCEU_IQFCOUNT);
  SIRQStat&=~0x40;
+ IRQFrameMode=V;
+
+  return;
+ }
+
+ V=(V&0xC0)>>6;
+ // Writes reset the divider after 3 (put) or 4 (get) CPU cycles.
+ // The CPU currently batches instructions, so the immediate half/quarter
+ // clock remains approximate; the following clocks include the reset delay.
+ const int delay = ((timestampbase + timestamp) & 1) ? 4 : 3;
+ if(V&2)
+  FrameSoundStuff(0);
+ fcnt=1;
+ fhcnt=((PAL ? 8313 : 7457)+delay)*48;
+ if(V&1)
+ {
+  X6502_IRQEnd(FCEU_IQFCOUNT);
+  SIRQStat&=~0x40;
+  frameIRQClearPending=false;
+ }
  IRQFrameMode=V;
 }
 
@@ -1124,6 +1308,10 @@ void FCEUSND_Reset(void)
 	int x;
 
 	IRQFrameMode=0x0;
+	frameIRQClearPending=false;
+	dmcLoadDelay=0;
+	dmcStopDelay=0;
+	dmcReloadHaltPending=dmcReloadHalt=0;
 	fhcnt=fhinc;
 	fcnt=0;
 	nreg=1;
@@ -1319,10 +1507,20 @@ void FCEUI_SetPCMVolume(uint32 volume)
 	FSettings.PCMVolume=volume;
 }
 
+static SFORMAT AccuracySoundState[] = {
+ { &frameIRQClearPending, 1, "FICP"},
+ { &dmcLoadDelay, 1, "DMLD"},
+ { &dmcStopDelay, 1, "DMSD"},
+ { &dmcReloadHaltPending, 1, "DRHP"},
+ { &dmcReloadHalt, 1, "DRHL"},
+	{ 0 }
+};
+
 SFORMAT FCEUSND_STATEINFO[]={
 
  { &fhcnt, 4|FCEUSTATE_RLSB,"FHCN"},
  { &fcnt, 1, "FCNT"},
+	{ AccuracySoundState, ~0u, "ACCU" },
  { PSG, 0x10, "PSG"},
  { &EnabledChannels, 1, "ENCH"},
  { &IRQFrameMode, 1, "IQFM"},
@@ -1378,8 +1576,28 @@ void FCEUSND_SaveState(void)
 
 }
 
+// Older states omit the timing latches. Start them clear before reading
+// sound state fields, rather than retaining values from the running game.
+void FCEUSND_PreLoadState(void)
+{
+ frameIRQClearPending=0;
+ dmcLoadDelay=0;
+ dmcStopDelay=0;
+ dmcReloadHaltPending=dmcReloadHalt=0;
+}
+
+void FCEUSND_AccuracyModeChanged()
+{
+ // The accurate frame sequencer uses two intermediate IRQ phases.
+ // Translate those phases back to the original four-step range.
+ if(fcnt>=4) fcnt &= 3;
+ if(!newppu && dmcStopDelay) DMCSize=0;
+ FCEUSND_PreLoadState();
+}
+
 void FCEUSND_LoadState(int version)
 {
+ if(!newppu && fcnt>=4) fcnt &= 3;
  LoadDMCPeriod(DMCFormat&0xF);
  RawDALatch&=0x7F;
  DMCAddress&=0x7FFF;

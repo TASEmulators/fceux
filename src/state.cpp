@@ -109,10 +109,19 @@ static int SFEXINDEX;
 extern SFORMAT FCEUPPU_STATEINFO[];
 extern SFORMAT FCEU_NEWPPU_STATEINFO[];
 extern SFORMAT FCEUSND_STATEINFO[];
+extern void FCEUSND_PreLoadState(void);
+extern uint8 X6502_BranchIRQPoll;
+extern uint8 X6502_OAMDMAPending, X6502_OAMDMAPage;
+extern uint8 X6502_PpuNmiLine, X6502_NMIDeferred;
 extern SFORMAT FCEUCTRL_STATEINFO[];
 extern SFORMAT FCEUMOV_STATEINFO[];
 
 //why two separate CPU structs?? who knows
+
+static SFORMAT AccuracyCPUState[] = {
+	{ &X.internalDB, 1, "IDB"},
+	{ 0 }
+};
 
 SFORMAT SFCPU[]={
 	{ &X.PC, 2|RLSB, "PC\0"},
@@ -122,7 +131,17 @@ SFORMAT SFCPU[]={
 	{ &X.S, 1, "S\0\0"},
 	{ &X.P, 1, "P\0\0"},
 	{ &X.DB, 1, "DB\0"},
+	{ AccuracyCPUState, ~0u, "ACCU" },
 	{ &RAM, 0x800 | FCEUSTATE_INDIRECT, "RAM", },
+	{ 0 }
+};
+
+static SFORMAT AccuracyCPUTimingState[] = {
+	{ &X6502_BranchIRQPoll, 1, "BQPL"},
+	{ &X6502_OAMDMAPending, 1, "ODPN"},
+	{ &X6502_OAMDMAPage, 1, "ODPG"},
+	{ &X6502_PpuNmiLine, 1, "PNML"},
+	{ &X6502_NMIDeferred, 1, "NMDF"},
 	{ 0 }
 };
 
@@ -132,6 +151,7 @@ SFORMAT SFCPUC[]={
 	{ &X.tcount, 4|RLSB, "ICoa"},
 	{ &X.count,  4|RLSB, "ICou"},
 	{ &timestampbase, sizeof(timestampbase) | RLSB, "TSBS"},
+	{ AccuracyCPUTimingState, ~0u, "ACCU" },
 	{ &X.mooPI, 1, "MooP"}, // alternative to the "quick and dirty hack"
 	{ 0 }
 };
@@ -146,6 +166,8 @@ static int SubWrite(EMUFILE* os, SFORMAT *sf)
 	{
 		if(sf->s==~0u)		//Link to another struct
 		{
+			// The original state layout is retained in Default PPU mode.
+			if(!newppu && sf->desc && !strcmp(sf->desc,"ACCU")) { sf++; continue; }
 			uint32 tmp;
 
 			if(!(tmp=SubWrite(os,(SFORMAT *)sf->v)))
@@ -204,6 +226,7 @@ static SFORMAT *CheckS(SFORMAT *sf, uint32 tsize, char *desc)
 	{
 		if(sf->s==~0u)		// Link to another SFORMAT structure.
 		{
+			if(!newppu && sf->desc && !strcmp(sf->desc,"ACCU")) { sf++; continue; }
 			SFORMAT *tmp;
 			if((tmp= CheckS((SFORMAT *)sf->v, tsize, desc) ))
 				return(tmp);
@@ -225,6 +248,7 @@ static bool ReadStateChunk(EMUFILE* is, SFORMAT *sf, int size)
 {
 	SFORMAT *tmp;
 	int temp = is->ftell();
+	bool internalBusRead = false;
 
 	while(is->ftell()<temp+size)
 	{
@@ -237,6 +261,7 @@ static bool ReadStateChunk(EMUFILE* is, SFORMAT *sf, int size)
 
 		if((tmp=CheckS(sf,tsize,toa)))
 		{
+			if(sf == SFCPU && tmp->v == &X.internalDB) internalBusRead = true;
 			if(tmp->s&FCEUSTATE_INDIRECT)
 				is->fread(*(char **)tmp->v,tmp->s&(~FCEUSTATE_FLAGS));
 			else
@@ -250,6 +275,9 @@ static bool ReadStateChunk(EMUFILE* is, SFORMAT *sf, int size)
 		else
 			is->fseek(tsize,SEEK_CUR);
 	} // while(...)
+	// Older states only contain the external bus. Use it as the best
+	// available initial CPU bus value until the next CPU access.
+	if(sf == SFCPU && !internalBusRead) X.internalDB = X.DB;
 	return true;
 }
 
@@ -269,6 +297,10 @@ static bool ReadStateChunks(EMUFILE* is, int32 totalsize)
 
 	read_sfcpuc=0;
 	read_snd=0;
+	X6502_BranchIRQPoll=0;
+	X6502_OAMDMAPending=X6502_OAMDMAPage=0;
+	X6502_PpuNmiLine=X6502_NMIDeferred=0;
+	FCEUSND_PreLoadState();
 
 	//mbg 6/16/08 - wtf
 	//// int moo=X.mooPI;
@@ -285,7 +317,12 @@ static bool ReadStateChunks(EMUFILE* is, int32 totalsize)
 		switch(t)
 		{
 		case 1:if(!ReadStateChunk(is,SFCPU,size)) ret=false;break;
-		case 3:if(!ReadStateChunk(is,FCEUPPU_STATEINFO,size)) ret=false;break;
+		case 3:{
+			void FCEUPPU_PreLoadState();
+			FCEUPPU_PreLoadState();
+			if(!ReadStateChunk(is,FCEUPPU_STATEINFO,size)) ret=false;
+			break;
+		}
 		case 31:if(!ReadStateChunk(is,FCEU_NEWPPU_STATEINFO,size)) ret=false;break;
 		case 4:if(!ReadStateChunk(is,FCEUCTRL_STATEINFO,size)) ret=false;break;
 		case 7:
