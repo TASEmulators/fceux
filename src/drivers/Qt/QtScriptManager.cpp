@@ -1348,6 +1348,11 @@ int MovieScriptObject::mode()
 //----------------------------------------------------
 void MovieScriptObject::stop()
 {
+	// There is no movie to stop while the TAS Editor is open
+	if ( !FCEU_IsValidUI( FCEUI_STOPMOVIE ) )
+	{
+		return;
+	}
 	FCEUI_StopMovie();
 }
 //----------------------------------------------------

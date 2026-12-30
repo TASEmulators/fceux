@@ -5424,6 +5424,12 @@ void consoleWin_t::playMovieFromBeginning(void)
 
 void consoleWin_t::stopMovie(void)
 {
+	// The hotkey bypasses the disabled menu action
+	if ( !FCEU_IsValidUI( FCEUI_STOPMOVIE ) )
+	{
+		return;
+	}
+
 	{
 		FCEU_WRAPPER_SCOPED_LOCK();
 		FCEUI_StopMovie();
