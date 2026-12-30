@@ -732,6 +732,13 @@ void TestServer::handleRequest(QTcpSocket *socket, const QByteArray &line)
 					status.insert("recordingChecked", checkBox->isChecked());
 				}
 			}
+			// the seeking progressbar
+			const QProgressBar *progressBar = tasWin->findChild<QProgressBar*>();
+			if (progressBar != nullptr)
+			{
+				status.insert("progressValue", progressBar->value());
+				status.insert("progressMaximum", progressBar->maximum());
+			}
 			result = status;
 		}
 	}

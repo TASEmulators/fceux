@@ -25,6 +25,7 @@ Playback - Player of emulation states
 #include "fceu.h"
 #include "driver.h"
 #include "Qt/ConsoleWindow.h"
+#include "Qt/fceuWrapper.h"
 #include "Qt/TasEditor/taseditor_project.h"
 #include "Qt/TasEditor/TasEditorWindow.h"
 
@@ -520,7 +521,13 @@ void PLAYBACK::jump(int frame, bool forceStateReload, bool executeLua, bool foll
 	}
 
 	// follow the Playback cursor, and optionally follow pauseframe (if seeking was launched)
-	tasWin->pianoRoll->followPlaybackCursorIfNeeded(followPauseframe);
+	// Emulation thread cannot update graphics, a Lua script can call this from there.
+	// This runs at once on the GUI thread, from any other thread it is queued to the GUI thread.
+	QMetaObject::invokeMethod( tasWin->pianoRoll, [followPauseframe]()
+	{
+		FCEU_WRAPPER_SCOPED_LOCK();
+		tasWin->pianoRoll->followPlaybackCursorIfNeeded(followPauseframe);
+	});
 
 	// redraw respective Piano Roll lines if needed
 	if (lastCursor != currFrameCounter)
@@ -602,8 +609,13 @@ void PLAYBACK::setProgressbar(int a, int b)
 		{
 			b = 1;
 		}
-		tasWin->progBar->setRange(0,b);
-		tasWin->progBar->setValue(a);
+		// Emulation thread cannot update graphics, a Lua script can call this from there.
+		// This runs at once on the GUI thread, from any other thread it is queued to the GUI thread.
+		QMetaObject::invokeMethod( tasWin->progBar, [a, b]()
+		{
+			tasWin->progBar->setRange(0,b);
+			tasWin->progBar->setValue(a);
+		});
 	}
 	//SendMessage(hwndProgressbar, PBM_SETPOS, PROGRESSBAR_WIDTH * a / b, 0);
 }
