@@ -722,7 +722,37 @@ void TestServer::handleRequest(QTcpSocket *socket, const QByteArray &line)
 			status.insert("cursorVisible", tasWin->pianoRoll->lineIsVisible(currFrameCounter));
 			status.insert("seekTargetVisible", (PLAYBACK::getPauseFrame() >= 0) &&
 				tasWin->pianoRoll->lineIsVisible(PLAYBACK::getPauseFrame()));
+			// the recording state, and what the "Recording" checkbox shows
+			status.insert("recording", !movie_readonly);
+			const QList<QCheckBox*> checkBoxes = tasWin->findChildren<QCheckBox*>();
+			for (const QCheckBox *checkBox : checkBoxes)
+			{
+				if (checkBox->text().startsWith(QStringLiteral("Recording")))
+				{
+					status.insert("recordingChecked", checkBox->isChecked());
+				}
+			}
 			result = status;
+		}
+	}
+	else if (method == QStringLiteral("tas.setRecording"))
+	{
+		if (!params.value(QStringLiteral("on")).isBool())
+		{
+			errorMessage = QStringLiteral("on must be boolean");
+		}
+		else if (!tasWindowIsOpen())
+		{
+			errorCode = -32017;
+			errorMessage = QStringLiteral("TAS Editor is not open");
+		}
+		else
+		{
+			// Changes the recording state without telling the editor, as loading a project
+			// or a Lua script does. The editor has to notice the change by itself.
+			FCEU_WRAPPER_SCOPED_LOCK();
+			movie_readonly = !params.value(QStringLiteral("on")).toBool();
+			result = QJsonObject{{"recording", !movie_readonly}};
 		}
 	}
 	else if (method == QStringLiteral("tas.greenzone"))

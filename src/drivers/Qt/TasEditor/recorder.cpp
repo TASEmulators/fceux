@@ -132,7 +132,7 @@ void RECORDER::update()
 	// update "Recording" checkbox state
 	if (oldStateOfMovieReadonly != movie_readonly)
 	{
-		//Button_SetCheck(hwndRecordingCheckbox, movie_readonly?BST_UNCHECKED : BST_CHECKED);
+		tasWin->recRecordingCbox->setChecked( !movie_readonly );
 		oldStateOfMovieReadonly = movie_readonly;
 		if (movie_readonly)
 		{
