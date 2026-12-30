@@ -7941,6 +7941,13 @@ void TasFindNoteWindow::closeWindow(void)
 	deleteLater();
 }
 //----------------------------------------------------------------------------
+void TasFindNoteWindow::reject(void)
+{
+	// The Escape key ends up here. Close the window the same way as the Close button,
+	// the default handling only hides it and it could not be opened again.
+	closeWindow();
+}
+//----------------------------------------------------------------------------
 void TasFindNoteWindow::matchCaseChanged(bool val)
 {
 	taseditorConfig->findnoteMatchCase = val;

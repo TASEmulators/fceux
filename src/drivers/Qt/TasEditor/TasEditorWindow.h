@@ -375,6 +375,7 @@ class TasFindNoteWindow : public QDialog
 
 	protected:
 		void closeEvent(QCloseEvent *event) override;
+		void reject(void) override;
 
 		QLineEdit     *searchPattern;
 		QCheckBox     *matchCase;
