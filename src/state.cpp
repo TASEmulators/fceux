@@ -1489,6 +1489,12 @@ class StateRecorder
 				FCEU_DispMessage("Rewind is disabled in Hardcore mode.", 0);
 				return -1;
 			}
+			if (FCEUMOV_Mode(MOVIEMODE_TASEDITOR))
+			{
+				// TAS Editor is not told about the load, its Greenzone would keep states that do not match the movie
+				FCEU_DispMessage("Rewind is disabled in TAS Editor.", 0);
+				return -1;
+			}
 
 			if (snapIdx < 0)
 			{
