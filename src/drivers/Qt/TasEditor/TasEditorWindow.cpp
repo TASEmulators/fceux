@@ -5422,22 +5422,34 @@ void QPianoRoll::contextMenuEvent(QContextMenuEvent *event)
 	{
 		return;
 	}
-	int mkr;
 	QAction *act;
 	QMenu menu(this);
 	FCEU_WRAPPER_SCOPED_LOCK();
 
-	mkr = markersManager->getMarkerAtFrame( rowUnderMouse );
+	// inspect current Selection and disable inappropriate menu items
+	bool set_found = false, unset_found = false;
+	const RowsSelection* current_selection = selection->getCopyOfCurrentRowsSelection();
+	for (const int frame : *current_selection)
+	{
+		if (markersManager->getMarkerAtFrame(frame))
+		{
+			set_found = true;
+		}
+		else
+		{
+			unset_found = true;
+		}
+	}
 
 	act = new QAction(tr("Set Markers\tDbl-Clk"), &menu);
 	menu.addAction(act);
-	act->setEnabled( mkr == 0 );
+	act->setEnabled( unset_found );
 	//act->setShortcut(QKeySequence(tr("Double Click")));
 	connect(act, SIGNAL(triggered(void)), tasWin, SLOT(setMarkers(void)));
 
 	act = new QAction(tr("Remove Markers"), &menu);
 	menu.addAction(act);
-	act->setEnabled( mkr > 0 );
+	act->setEnabled( set_found );
 	//act->setShortcut(QKeySequence(tr("Dbl-clk")));
 	connect(act, SIGNAL(triggered(void)), tasWin, SLOT(removeMarkers(void)));
 
