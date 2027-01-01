@@ -1522,8 +1522,9 @@ void TasEditorWindow::buildSideControlPanel(void)
 	connect( runLuaBtn  , SIGNAL(clicked(void)), this, SLOT(manLuaRun(void)) );
 	connect( autoLuaCBox, SIGNAL(clicked(bool)), this, SLOT(autoLuaRunChanged(bool)) );
 
-	connect( prevMkrBtn, SIGNAL(clicked(void)), this, SLOT(jumpToPreviousMarker(void)) );
-	connect( nextMkrBtn, SIGNAL(clicked(void)), this, SLOT(jumpToNextMarker(void)) );
+	// The first jump is made on press, SELECTION::update() repeats it while the button is held
+	connect( prevMkrBtn, SIGNAL(pressed(void)), this, SLOT(jumpToPreviousMarker(void)) );
+	connect( nextMkrBtn, SIGNAL(pressed(void)), this, SLOT(jumpToNextMarker(void)) );
 	connect( similarBtn, SIGNAL(clicked(void)), this, SLOT(findSimilarNote(void)) );
 	connect( moreBtn   , SIGNAL(clicked(void)), this, SLOT(findNextSimilarNote(void)) );
 

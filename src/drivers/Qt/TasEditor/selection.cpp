@@ -86,26 +86,26 @@ void SELECTION::update()
 
 	// update << and >> buttons
 	previousMarkerButtonOldState = previousMarkerButtonState;
-	//previousMarkerButtonState = ((Button_GetState(hwndPreviousMarkerButton) & BST_PUSHED) != 0);
+	previousMarkerButtonState = tasWin->prevMkrBtn->isDown();
 	if (previousMarkerButtonState)
 	{
 		if (!previousMarkerButtonOldState)
 		{
 			buttonHoldTimer = getTasEditorTime();
-			jumpToPreviousMarker();
+			//jumpToPreviousMarker();	// the button's pressed signal makes the first jump
 		} else if (buttonHoldTimer + BUTTON_HOLD_REPEAT_DELAY < getTasEditorTime())
 		{
 			jumpToPreviousMarker();
 		}
 	}
 	nextMarkerButtonOldState = nextMarkerButtonState;
-	//nextMarkerButtonState = (Button_GetState(hwndNextMarkerButton) & BST_PUSHED) != 0;
+	nextMarkerButtonState = tasWin->nextMkrBtn->isDown();
 	if (nextMarkerButtonState)
 	{
 		if (!nextMarkerButtonOldState)
 		{
 			buttonHoldTimer = getTasEditorTime();
-			jumpToNextMarker();
+			//jumpToNextMarker();	// the button's pressed signal makes the first jump
 		}
 		else if (buttonHoldTimer + BUTTON_HOLD_REPEAT_DELAY < getTasEditorTime())
 		{
