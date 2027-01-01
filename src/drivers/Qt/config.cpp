@@ -1091,6 +1091,8 @@ InitConfig()
 	config->addOption("SDL.TasSaveCompact_SavePianoRoll"               , tasCfg.saveCompact_SavePianoRoll  );
 	config->addOption("SDL.TasSaveCompact_SaveSelection"               , tasCfg.saveCompact_SaveSelection  );
 	config->addOption("SDL.TasSaveCompact_GreenzoneSavingMode"         , tasCfg.saveCompact_GreenzoneSavingMode  );
+	config->addOption("SDL.TasFindnoteMatchCase"                       , tasCfg.findnoteMatchCase  );
+	config->addOption("SDL.TasFindnoteSearchUp"                        , tasCfg.findnoteSearchUp  );
 	config->addOption("SDL.TasLastAuthorName" , "");
 
 	config->addOption("_useNativeFileDialog", "SDL.UseNativeFileDialog", false);

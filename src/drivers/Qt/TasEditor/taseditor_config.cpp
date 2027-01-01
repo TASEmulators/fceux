@@ -152,6 +152,8 @@ void TASEDITOR_CONFIG::load(void)
 	g_config->getOption("SDL.TasSaveCompact_SavePianoRoll"               , &saveCompact_SavePianoRoll  );
 	g_config->getOption("SDL.TasSaveCompact_SaveSelection"               , &saveCompact_SaveSelection  );
 	g_config->getOption("SDL.TasSaveCompact_GreenzoneSavingMode"         , &saveCompact_GreenzoneSavingMode  );
+	g_config->getOption("SDL.TasFindnoteMatchCase"                       , &findnoteMatchCase  );
+	g_config->getOption("SDL.TasFindnoteSearchUp"                        , &findnoteSearchUp  );
 	g_config->getOption("SDL.TasLastAuthorName" , &s);
 
 	strncpy( lastAuthorName, s.c_str(), AUTHOR_NAME_MAX_LEN );
@@ -209,6 +211,8 @@ void TASEDITOR_CONFIG::save(void)
 	g_config->setOption("SDL.TasSaveCompact_SavePianoRoll"               , saveCompact_SavePianoRoll  );
 	g_config->setOption("SDL.TasSaveCompact_SaveSelection"               , saveCompact_SaveSelection  );
 	g_config->setOption("SDL.TasSaveCompact_GreenzoneSavingMode"         , saveCompact_GreenzoneSavingMode  );
+	g_config->setOption("SDL.TasFindnoteMatchCase"                       , findnoteMatchCase  );
+	g_config->setOption("SDL.TasFindnoteSearchUp"                        , findnoteSearchUp  );
 	g_config->setOption("SDL.TasLastAuthorName" , lastAuthorName);
 
 	g_config->save();
