@@ -1461,7 +1461,8 @@ void TasEditorWindow::buildSideControlPanel(void)
 
 	applyHistoryLayout();
 
-	taseditorConfig.displayBranchesTree = 0;
+	// show the Bookmarks List or the Branches Tree, as it was when the TAS Editor was closed
+	bkmkBrnchStack->setCurrentIndex( taseditorConfig.displayBranchesTree ? 1 : 0 );
 
 	vbox = new QVBoxLayout();
 	vbox->setContentsMargins( rowSpacing, rowSpacing, rowSpacing, rowSpacing );

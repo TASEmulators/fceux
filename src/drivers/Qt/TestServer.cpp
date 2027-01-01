@@ -732,6 +732,17 @@ void TestServer::handleRequest(QTcpSocket *socket, const QByteArray &line)
 					status.insert("recordingChecked", checkBox->isChecked());
 				}
 			}
+			// which tab of the Bookmarks/Branches panel is showing: 0 Bookmarks, 1 Branches
+			const QList<QTabWidget*> tabWidgets = tasWin->findChildren<QTabWidget*>();
+			for (const QTabWidget *tabWidget : tabWidgets)
+			{
+				if ((tabWidget->count() > 0) && (tabWidget->tabText(0) == QStringLiteral("Bookmarks")))
+				{
+					status.insert("bookmarksTab", tabWidget->currentIndex());
+				}
+			}
+			// 0 Bookmarks, 1 both, 2 Branches
+			status.insert("bookmarksEditMode", bookmarks->editMode);
 			// the seeking progressbar
 			const QProgressBar *progressBar = tasWin->findChild<QProgressBar*>();
 			if (progressBar != nullptr)
