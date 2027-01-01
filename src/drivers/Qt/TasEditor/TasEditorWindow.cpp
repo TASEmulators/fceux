@@ -2027,7 +2027,12 @@ bool TasEditorWindow::saveProjectAs(bool save_compact)
 
 	rom = getRomFile();
 
-	if ( rom )
+	if (!project.getProjectName().empty())
+	{
+		// suggest current name
+		dialog.selectFile( QString::fromLocal8Bit( project.getProjectName().c_str() ) + ".fm3" );
+	}
+	else if ( rom )
 	{
 		char baseName[512];
 		getFileBaseName( rom, baseName );
@@ -2689,7 +2694,12 @@ void TasEditorWindow::exportMovieFile(void)
 
 	rom = getRomFile();
 
-	if ( rom )
+	if (!project.getFM2Name().empty())
+	{
+		// suggest the name of the project
+		dialog.selectFile( QString::fromLocal8Bit( project.getFM2Name().c_str() ) );
+	}
+	else if ( rom )
 	{
 		char baseName[512];
 		getFileBaseName( rom, baseName );
