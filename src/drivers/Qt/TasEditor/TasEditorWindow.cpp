@@ -363,6 +363,12 @@ bool TasEditorWindow::eventFilter(QObject *obj, QEvent *event)
 			mousePressEvent(mouseEvent);
 			return true;
 		}
+		if ( (obj == progBar) && (mouseEvent->button() == Qt::LeftButton) )
+		{
+			// clicking the progress bar aborts the seeking
+			cancelSeeking();
+			return true;
+		}
 	}
 	return QDialog::eventFilter(obj, event);
 }
@@ -1324,6 +1330,8 @@ void TasEditorWindow::buildSideControlPanel(void)
 
 	progBar = new QProgressBar();
 	progBar->setRange( 0, 1 );
+	// a click on it cancels seeking, see eventFilter()
+	progBar->installEventFilter(this);
 
 	followCursorCbox = new QCheckBox( tr("Follow Cursor") );
 	   turboSeekCbox = new QCheckBox( tr("Turbo Seek") );
@@ -3593,6 +3601,7 @@ void TasEditorWindow::updateToolTips(void)
 		playPauseBtn->setToolTip( tr("Pause/Unpause Emulation (mouse: Middle button)") );
 		   advFrmBtn->setToolTip( tr("Advance 1 frame (mouse: Right button+Wheel down) (hotkey: Shift+Down)") );
 		   advMkrBtn->setToolTip( tr("Send Playback to next Marker (mouse: Shift+Wheel down) (hotkey: Shift+PageDown)") );
+		     progBar->setToolTip( tr("Click here when you want to abort seeking") );
 
 		followCursorCbox->setToolTip( tr("The Piano Roll will follow Playback cursor movements") );
 		   turboSeekCbox->setToolTip( tr("Uncheck when you need to watch seeking in slow motion") );
@@ -3630,6 +3639,7 @@ void TasEditorWindow::updateToolTips(void)
 		playPauseBtn->setToolTip( QStringLiteral("") );
 		   advFrmBtn->setToolTip( QStringLiteral("") );
 		   advMkrBtn->setToolTip( QStringLiteral("") );
+		     progBar->setToolTip( QStringLiteral("") );
 
 		followCursorCbox->setToolTip( QStringLiteral("") );
 		   turboSeekCbox->setToolTip( QStringLiteral("") );
