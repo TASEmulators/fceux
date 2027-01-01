@@ -5319,8 +5319,11 @@ void QPianoRoll::mouseDoubleClickEvent(QMouseEvent * event)
 	{
 		if (col == COLUMN_ICONS)
 		{
-			// clicked on the "icons" column
-			startDraggingPlaybackCursor();
+			// clicked on the "icons" column, its header does nothing
+			if (!headerClicked)
+			{
+				startDraggingPlaybackCursor();
+			}
 		}
 		else if ( headerClicked && (col == COLUMN_FRAMENUM) )
 		{
@@ -5533,8 +5536,11 @@ void QPianoRoll::mousePressEvent(QMouseEvent * event)
 	{
 		if (col == COLUMN_ICONS)
 		{
-			// clicked on the "icons" column
-			startDraggingPlaybackCursor();
+			// clicked on the "icons" column, its header does nothing
+			if (!headerClicked)
+			{
+				startDraggingPlaybackCursor();
+			}
 		}
 		else if ( headerClicked && (col == COLUMN_FRAMENUM) )
 		{
