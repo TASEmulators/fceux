@@ -755,21 +755,21 @@ QMenuBar *TasEditorWindow::buildMenuBar(void)
 
 	viewMenu->addSeparator();
 
-	// View -> Follow Undo Content
-	followUndoAct = act = new QAction(tr("Follow Undo Content"), this);
+	// View -> Follow Undo context
+	followUndoAct = act = new QAction(tr("Follow Undo context"), this);
 	act->setCheckable(true);
 	//act->setShortcut(QKeySequence(tr("Ctrl+F")));
-	act->setStatusTip(tr("Follow Undo Content"));
+	act->setStatusTip(tr("Follow Undo context"));
 	//act->setIcon( style()->standardIcon( QStyle::SP_FileDialogStart ) );
 	connect(act, SIGNAL(triggered(bool)), this, SLOT(followUndoActChanged(bool)) );
 
 	viewMenu->addAction(act);
 
-	// View -> Follow Marker Note Content
-	followMkrAct = act = new QAction(tr("Follow Marker Note Content"), this);
+	// View -> Follow Marker Note context
+	followMkrAct = act = new QAction(tr("Follow Marker Note context"), this);
 	act->setCheckable(true);
 	//act->setShortcut(QKeySequence(tr("Ctrl+F")));
-	act->setStatusTip(tr("Follow Marker Note Content"));
+	act->setStatusTip(tr("Follow Marker Note context"));
 	//act->setIcon( style()->standardIcon( QStyle::SP_FileDialogStart ) );
 	connect(act, SIGNAL(triggered(bool)), this, SLOT(followMkrActChanged(bool)) );
 
