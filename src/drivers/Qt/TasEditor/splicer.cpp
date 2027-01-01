@@ -230,7 +230,7 @@ void SPLICER::insertNumberOfFrames(void)
 	dialog.setLabelText( QObject::tr("Insert number of Frames") );
 	dialog.setOkButtonText( QObject::tr("Ok") );
 	dialog.setInputMode( QInputDialog::IntInput );
-	dialog.setIntRange( 1, 10000 );
+	dialog.setIntRange( 1, 10000000 );
 	dialog.setIntValue( frames );
 	
 	ret = dialog.exec();
