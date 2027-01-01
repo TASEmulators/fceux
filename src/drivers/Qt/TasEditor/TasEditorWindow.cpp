@@ -2299,6 +2299,8 @@ void TasEditorWindow::createNewProject(void)
 	mainLayout->addLayout( hbox );
 
 	authorEdit = new QLineEdit();
+	// offer the author name of the previous project
+	authorEdit->setText( QString::fromUtf8( taseditorConfig.lastAuthorName ) );
 	hbox->addWidget( new QLabel( tr("Author") ), 1 );
 	hbox->addWidget( authorEdit, 5 );
 
@@ -2346,6 +2348,22 @@ void TasEditorWindow::createNewProject(void)
 
 	if ( QDialog::Accepted == ret )
 	{
+		// remember the author name for the next project, cut to whole characters that fit
+		QString authorName = authorEdit->text();
+		QByteArray authorBytes = authorName.toUtf8();
+
+		while (authorBytes.size() >= AUTHOR_NAME_MAX_LEN)
+		{
+			authorName.chop(1);
+			if (!authorName.isEmpty() && authorName.at(authorName.size() - 1).isHighSurrogate())
+			{
+				// the other half of the character that was just cut
+				authorName.chop(1);
+			}
+			authorBytes = authorName.toUtf8();
+		}
+		strcpy( taseditorConfig.lastAuthorName, authorBytes.constData() );
+
 		FCEUMOV_CreateCleanMovie();
 		// apply selected options
 		setInputType(currMovieData, params.inputType);
